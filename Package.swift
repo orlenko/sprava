@@ -77,7 +77,7 @@ let package = Package(
         // A sandboxed command-line tool needs an embedded Info.plist, or the sandbox stops it at launch.
         .executableTarget(name: "sprava", dependencies: ["Services", "Brains", "Hub", "Capture", "Clerk", "Extract", "Shelf",
                                                          "BinderStore", "BinderFormat", "SpravaKit"]),
-        .executableTarget(name: "SpravaApp", dependencies: ["Sparkle", "Services", "Shelf", "BinderStore", "BinderFormat", "SpravaKit"],
+        .executableTarget(name: "SpravaApp", dependencies: ["Sparkle", "Extract", "Services", "Shelf", "BinderStore", "BinderFormat", "SpravaKit"],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .testTarget(name: "SpravaAppTests", dependencies: ["SpravaApp", "Services", "Shelf", "SpravaTestSupport", "SpravaKit"]),
         .executableTarget(name: "sprava-runtime", dependencies: ["Services", "Backup", "Brains", "Clerk", "Capture", "Shelf", "BinderStore", "SpravaKit"]),
