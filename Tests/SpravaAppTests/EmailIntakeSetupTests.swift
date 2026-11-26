@@ -1,6 +1,7 @@
 import Foundation
 @testable import SpravaApp
 import SpravaKit
+import SwiftUI
 import Testing
 
 @MainActor @Suite(.serialized) struct EmailIntakeSetupTests {
@@ -38,6 +39,13 @@ import Testing
         #expect(runtime.last("imap_draft_discard") == nil)
         await model.apply(.discard, draft: draft, folder: Self.folder)
         #expect(runtime.last("imap_draft_discard")?["id"] == .str("one") && model.drafts.isEmpty)
+    }
+
+    @Test func historyNamesTheFieldsSpravaCompared() {
+        let value = JSONValue.obj([("id", .str("invented")), ("subject", .str("Greenhouse")),
+                                   ("status", .str("matched")), ("differences", .array([]))])
+        let row = BinderHistoryList<EmptyView>.row(value)
+        #expect(row?.line == "Recipient addresses, subject, body text and attachment contents match the approved draft.")
     }
 
     @Test func theThreeStepsUnlockInOrderAndOnlyTheConnectionCarriesThePasswordAfterThePersonConfirms() async throws {
