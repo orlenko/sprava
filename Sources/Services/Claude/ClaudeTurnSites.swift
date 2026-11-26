@@ -21,6 +21,21 @@ final class ClaudeTurnSites: Sendable {
     ])
     /// The most refused sites kept for one turn; a script cycling through names fills no more.
     static let maximumRefusals = 20
+    /// Which documents a turn's searches could not read in full, as the line its summary shows. In a file of its own
+    /// for the same reason.
+    private let coverage: StateStore
+    private static let coverageSchema = StateStore.Schema(version: 1, statements: [
+        "CREATE TABLE turn_coverage (turn TEXT PRIMARY KEY NOT NULL, conversation TEXT NOT NULL, line TEXT NOT NULL) STRICT",
+        "CREATE INDEX turn_coverage_conversation ON turn_coverage (conversation)"
+    ])
+
+    func noteCoverage(conversation: UUID, turn: UUID, line: String) throws {
+        _ = try coverage.write { try $0.execute("INSERT OR REPLACE INTO turn_coverage VALUES (?, ?, ?)", .text(turn.uuidString), .text(conversation.uuidString), .text(line)) }
+    }
+
+    func coverageLine(turn: UUID) throws -> String? {
+        try coverage.read { try $0.rows("SELECT line FROM turn_coverage WHERE turn = ?", .text(turn.uuidString)).first?.first?.text }
+    }
 
     struct Refusal: Sendable, Equatable {
         let host: String
@@ -31,6 +46,7 @@ final class ClaudeTurnSites: Sendable {
     init(at url: URL) throws {
         store = try StateStore.open(url, schema: Self.schema)
         refusals = try StateStore.open(url.deletingLastPathComponent().appendingPathComponent("turn-site-refusals.sqlite"), schema: Self.refusalSchema)
+        coverage = try StateStore.open(url.deletingLastPathComponent().appendingPathComponent("turn-coverage.sqlite"), schema: Self.coverageSchema)
     }
 
     /// What of a turn's uses the person can still allow: a site never reached in the turn and refused with no answer
@@ -87,6 +103,7 @@ final class ClaudeTurnSites: Sendable {
     func clear(conversation: UUID) throws {
         _ = try store.write { try $0.execute("DELETE FROM turn_sites WHERE conversation = ?", .text(conversation.uuidString)) }
         _ = try refusals.write { try $0.execute("DELETE FROM turn_refusals WHERE conversation = ?", .text(conversation.uuidString)) }
+        _ = try coverage.write { try $0.execute("DELETE FROM turn_coverage WHERE conversation = ?", .text(conversation.uuidString)) }
     }
 
     /// "Reached docs.example.test (Claude, 14 KB in); api.example.test (a command, 3 KB out, 1 KB in). Refused
