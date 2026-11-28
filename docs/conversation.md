@@ -1121,6 +1121,13 @@ changing the binder after its turn is recorded.
 
 ### 18.3.1 Web access (designed 2026-11-16, D42)
 
+**Open by default (decisions.md D52, built 2026-11-28).** A binder's Claude and its commands reach any site without a
+question, as a terminal agent started in the binder's folder would. The proxy and its checks 1 to 4, 6 and 7 below
+stay, and the turn's line still says what was reached. Check 5 and everything under "The hold" apply only to a binder
+whose person turned on **Ask before a new site** in its Claude settings (`chat_sites_ask`, kept in `Brains` in a
+table of its own, `claude_site_asking`; no row means open). That choice survives a change of the sharing choices and
+a disconnect. The binder's list of sites is used only while asking is on. What follows describes a binder that asks.
+
 The case that settled it: the person asked a binder's Claude to read an invoicing service's API documentation and write
 billing scripts (expenses, and conversion at an official daily exchange rate). It could not reach the web.
 

@@ -10,7 +10,8 @@ extension ClaudeConversationRuntime {
     nonisolated func siteGate(scope: ClaudeReadConnections.Connection, asks: Bool) -> AgentSiteGate {
         let connections = self.connections
         return AgentSiteGate(asks: asks, listed: { host, caller in
-            (try? connections.allowsSite(scope, host: host, caller: caller)) == true
+            // Any site while the binder is open, which it is unless its person turned on asking (decisions.md D52).
+            (try? connections.reachesSite(scope, host: host, caller: caller)) == true
         }, remember: { host, caller in
             (try? connections.allowSite(scope, host: host, commands: caller == .command)) != nil
         })
@@ -51,8 +52,14 @@ extension ClaudeConversationRuntime {
     /// `chat_sites` lists the binder's sites; `chat_site_remove` removes one and lists what is left; `chat_site_add`
     /// adds the one the person named or tapped Allow for, and lists them. An add answers `added`, with the site in its
     /// one form as `host`, or `refused`: `name` when what was typed names no site Sprava lists, `full` at the limit.
+    /// `chat_sites_ask` turns asking before a new site on or off for the binder (`asks`); off is how a binder starts,
+    /// and then every site is reached. Each of these replies says which it is, as `asks`.
     func sites(_ command: String, _ request: JSONObject, scope: ClaudeReadConnections.Connection) throws -> JSONObject {
         var reply = JSONObject()
+        if command == "chat_sites_ask" {
+            guard let asks = request["asks"]?.boolValue else { throw Refused.invalidRequest }
+            try connections.setAsksAboutSites(scope, asks)
+        }
         if command == "chat_site_remove" {
             guard let host = request["host"]?.stringValue, host.utf8.count <= 253 else { throw Refused.invalidRequest }
             try connections.removeSite(scope, host: host)
@@ -78,6 +85,7 @@ extension ClaudeConversationRuntime {
             .obj([("host", .str(site.host)), ("commands", .bool(site.commands)), ("added", .str(ISOTime.string(site.added)))])
         }
         reply.set("sites", .array(rows))
+        reply.set("asks", .bool(try connections.asksAboutSites(scope)))
         return reply
     }
 

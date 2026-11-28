@@ -20,8 +20,10 @@ import Testing
     }
 
     /// A turn that holds until stopped, with its gate.
-    func running(_ f: Fixture) async throws -> (id: UUID, turn: JSONValue, gate: AgentSiteGate) {
+    /// `asking` is the binder whose person turned on asking before a new site; without it the binder is open.
+    func running(_ f: Fixture, asking: Bool = true) async throws -> (id: UUID, turn: JSONValue, gate: AgentSiteGate) {
         try await f.connect(); f.engine.lock.withLock { f.engine.hold = true }
+        if asking { #expect(try await f.request("chat_sites_ask", [("asks", .bool(true))])["asks"] == .bool(true)) }
         let id = UUID(), started = try await f.send(id, "Read the invented invoicing service's API documentation.")
         for _ in 0..<200 where !f.engine.lock.withLock({ f.engine.running }) { try await Task.sleep(for: .milliseconds(10)) }
         let gate = try #require(f.engine.lock.withLock { f.engine.gate })
@@ -205,5 +207,32 @@ import Testing
         gate.end()
         #expect(try await other.wait() == false)
         #expect(ClaudeTurnSites.refusals(gate.uses, personDenied: gate.personDenied) == [.init(host: "other.example.test", commands: false)])
+    }
+
+    // A binder as it starts (decisions.md D52): every site is reached at once by Claude and by a command, with nobody
+    // watching and no question, and the turn's line says what was reached. Asking is the person's setting.
+    @Test func aBinderReachesAnySiteWithNoQuestionUnlessAskingIsOn() async throws {
+        let f = try Fixture(), (id, turn, gate) = try await running(f, asking: false)
+        #expect(try await f.request("chat_sites", [])["asks"] == .bool(false))
+        let reading = Outcome(), sending = Outcome()
+        gate.decide("docs.example-invoicing.test", .agent) { reading.set($0) }
+        gate.decide("files.example.test", .command) { sending.set($0) }
+        #expect(try await reading.wait() == true)
+        #expect(try await sending.wait() == true)
+        #expect(try await poll(f, id)["site_question"] == nil)
+        // Nothing was added to the binder's list: it is open, and the list is for a binder that asks.
+        #expect(try await f.request("chat_sites", [])["sites"] == .array([]))
+        // Turned on mid-turn, asking counts at once; turned off, the binder is open again.
+        #expect(try await f.request("chat_sites_ask", [("asks", .bool(true))])["asks"] == .bool(true))
+        let held = Outcome()
+        gate.decide("other.example.test", .agent) { held.set($0) }
+        #expect(try await poll(f, id)["site_question"]?["host"] == .str("other.example.test"))
+        #expect(try await f.request("chat_sites_ask", [("asks", .bool(false))])["asks"] == .bool(false))
+        let after = Outcome()
+        gate.decide("third.example.test", .command) { after.set($0) }
+        #expect(try await after.wait() == true)
+        await #expect(throws: (any Error).self) { try await f.request("chat_sites_ask", [("asks", .str("yes"))]) }
+        _ = try await f.request("chat_stop", [("request_id", .str(id.uuidString)), ("turn_id", turn)])
+        _ = held
     }
 }
