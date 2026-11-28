@@ -523,6 +523,7 @@ Each line names what replaced the entry; its old text is in git history.
   marks each private one. Attachments are at most 18 MiB together, before encoding. The binder's conversation may propose
   a draft, and it still needs the person's approval on a card before anything is appended. Not chosen: a local `.eml`
   opened in Mail, which would not reach the person's other devices.
+- *(D42 below: reversed by D52 on 2026-11-28 for the default. A binder reaches any site; the question per site is a setting.)*
 - **D42 decided (2026-11-16, the author: "go with your picks on all four", which took the lead's pick, sites allowed per binder with a prompt; amends D23).** A binder's Claude
   reaches the web: WebSearch on Anthropic's side, and WebFetch and the commands it runs (curl, scripts) through Sprava's
   proxy. The first time a host is used in a binder the connection is held and the conversation asks: Allow once (this
@@ -663,6 +664,30 @@ Each line names what replaced the entry; its old text is in git history.
   that text's. The app decodes nothing: working out what a pasted thing is belongs to the intake reader, in its
   sandbox, as for any file. Not chosen: a paste that goes into the message being written as an attachment, which
   needs attachments in a conversation first.
+- **D52 decided (2026-11-28, the author: "We want to err on the side of 'more power' rather than 'more safety'.
+  Allowing most things by default (short of destroying system files) is ok. Running claude and codex in yolo mode is
+  ok. This system (Sprava) is for personal use, it should be useful first, before we start worrying about safety. So
+  far, we've spent several months developing it, and all along it's been unusable mostly because of its overly-safe
+  approach." And: "Remember that Sprava's competitor is just a set of claude/codex/agy sessions, all in yolo
+  mode.").** Useful first. The test for anything a binder's agent wants to do (its Claude session, the commands it
+  runs, any other agent Sprava starts in a binder later): can an agent session started in that folder with every
+  permission do it? Then the binder's agent does it, with no question, limit or list. Why: the first suggestion a
+  binder's Claude filed in the Improvements binder (D47) was that a site was refused with no question shown, and the
+  answer in progress was more bookkeeping for refusals; the author named the pattern behind it. A terminal agent in
+  the binder's folder does the same work with no wall, so every question Sprava asks is a reason to go back to it.
+  How: `AGENTS.md`, "Useful first", is the rule for design and review; `docs/plan-2026-11-25.md` section 8 lists the
+  restrictions known to be in the way and the order they are opened in, the first being that a binder reaches any
+  site. This reverses, for a binder's agent: D42's question per site and its "not chosen: full internet per binder";
+  the walls of D23 and D36 around the session (programs, reads and writes outside the binder, system services,
+  ports); the limits on a turn's time, spend and number of changes; and architecture.md's principles 4 and 6 and
+  trust boundary 1 as far as they hold a binder's agent back. Each earlier text is corrected when its feature is
+  opened. The cost, accepted: a document's text can steer a binder's agent to read, send or delete whatever the
+  person can, as it can steer a terminal agent. Unchanged, because they are about Sprava's own code and about other
+  parties, which the author did not speak of: Sprava's code does not lose or corrupt a binder; it keeps its stored
+  secrets and documents' text out of logs and notifications; and what Sprava itself sends to the hub, the companion
+  relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
+  (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
+  shows it in the way, which is how the months went; asking the author about each one.
 - **P6, P7, C4** (holos as the capture producer, and its mapping): replaced by P12; holos is one adapter among many.
 - **P21** (a manager agent, open): settled by D22 (an agent per binder) and D26 (no agent for the overall view).
 - **A6** (encryption through cmirror): replaced by A11 and A12.
