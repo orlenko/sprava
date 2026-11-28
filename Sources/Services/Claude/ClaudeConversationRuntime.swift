@@ -431,8 +431,8 @@ public actor ClaudeConversationRuntime {
         if command == "chat_site_answer" { return answerSite(request, scope: scope, turn: record.turnID) }
         if command == "chat_browser_result" {
             // The app did, or could not do, what a browser tool asked. `taken` false when the call no longer waits.
-            guard let id = request["id"]?.stringValue.flatMap(UUID.init(uuidString:)), let result = ClaudeBrowser.result(request) else { throw Refused.invalidRequest }
-            let taken = active[scope.id].flatMap { $0.turn == record.turnID ? $0.browser?.finish(id, result) : nil } ?? false
+            guard let id = request["id"]?.stringValue.flatMap(UUID.init(uuidString:)) else { throw Refused.invalidRequest }
+            let taken = active[scope.id].flatMap { $0.turn == record.turnID ? $0.browser?.finish(id, ClaudeBrowser.result(request)) : nil } ?? false
             return .init([(key: "taken", value: .bool(taken))])
         }
         return recordJSON(record).objectValue!

@@ -36,8 +36,8 @@ import Testing
         #expect(request.action == "open" && request.fields == ["url": "https://records.example.test/search?q=1"])
         // Returned again until answered, so an app that lost its view finds it.
         #expect(browser.request() == request && call.answer == nil)
-        let result = try #require(ClaudeBrowser.result(JSONObject([(key: "url", value: .str("https://records.example.test/search?q=1")),
-                                                                    (key: "title", value: .str("Invented records")), (key: "text", value: .str("Two entries found."))])))
+        let result = ClaudeBrowser.result(JSONObject([(key: "url", value: .str("https://records.example.test/search?q=1")),
+                                                     (key: "title", value: .str("Invented records")), (key: "text", value: .str("Two entries found."))]))
         #expect(browser.finish(request.id, result))
         let answer = try #require(try await call.wait())
         #expect(!answer.refused && answer.content["title"] == .str("Invented records") && answer.content["text"] == .str("Two entries found."))
@@ -65,7 +65,7 @@ import Testing
         #expect(request.action == "ask" && request.fields["message"] == "Pass the check on this page, then tap Done.")
         try await Task.sleep(for: .milliseconds(400))
         #expect(ask.answer == nil)
-        #expect(browser.finish(request.id, try #require(ClaudeBrowser.result(JSONObject([(key: "done", value: .bool(true))])))))
+        #expect(browser.finish(request.id, ClaudeBrowser.result(JSONObject([(key: "done", value: .bool(true))]))))
         #expect(try await ask.wait()?.content["done"] == .bool(true))
         // Stop: a call that waits is answered at once, and no new one is taken.
         let waiting = Call(browser, "browser_ask_person", [(key: "message", value: .str("Sign in, then tap Done."))])
@@ -126,13 +126,20 @@ import Testing
         #expect(browser.request() == nil)
     }
 
-    @Test func aResultIsCutToWhatASessionIsGiven() throws {
+    // A page chooses its own title, address and text. A result refused for its size left the call waiting for good,
+    // so every result is cut to fit and settles the call.
+    @Test func aResultIsCutToWhatASessionIsGivenAndNeverRefused() {
         let long = String(repeating: "x", count: ClaudeBrowser.maximumText + 10)
-        let cut = try #require(ClaudeBrowser.result(JSONObject([(key: "text", value: .str(long)), (key: "other", value: .str("dropped"))])))
+        let cut = ClaudeBrowser.result(JSONObject([(key: "text", value: .str(long)), (key: "other", value: .str("dropped"))]))
         #expect(cut["text"]?.stringValue?.utf8.count == ClaudeBrowser.maximumText && cut["truncated"] == .bool(true) && cut["other"] == nil)
-        let failed = try #require(ClaudeBrowser.result(JSONObject([(key: "error", value: .str("The page did not load."))])))
-        #expect(failed["error"] == .str("refused") && failed["message"] == .str("The page did not load."))
-        #expect(ClaudeBrowser.result(JSONObject([(key: "url", value: .str(String(repeating: "u", count: 9_000)))])) == nil)
+        let failed = ClaudeBrowser.result(JSONObject([(key: "error", value: .str(String(repeating: "e", count: 5_000)))]))
+        #expect(failed["error"] == .str("refused") && failed["message"]?.stringValue?.utf8.count == 2_000)
+        let titled = ClaudeBrowser.result(JSONObject([(key: "url", value: .str("https://records.example.test/" + String(repeating: "u", count: 9_000))),
+                                                      (key: "title", value: .str(String(repeating: "t", count: 9_000))), (key: "done", value: .bool(true))]))
+        #expect(titled["title"]?.stringValue?.utf8.count == ClaudeBrowser.maximumAddress && titled["url"]?.stringValue?.utf8.count == ClaudeBrowser.maximumAddress)
+        #expect(titled["done"] == .bool(true) && titled["truncated"] == nil)
+        // The app cut the text itself and says so.
+        #expect(ClaudeBrowser.result(JSONObject([(key: "text", value: .str("part")), (key: "truncated", value: .bool(true))]))["truncated"] == .bool(true))
     }
 
     @Test func theSessionIsToldWhenToUseTheBrowser() {
@@ -163,7 +170,7 @@ import Testing
         let request = try #require(wanted)
         #expect(request["action"] == .str("text"))
         let reply = try await f.request("chat_browser_result", [("request_id", .str(id.uuidString)), ("id", try #require(request["id"])),
-                                                               ("url", .str("https://records.example.test/")), ("title", .str("Invented")), ("text", .str("One entry."))])
+                                                               ("url", .str("https://records.example.test/")), ("title", .str(String(repeating: "t", count: 9_000))), ("text", .str("One entry."))])
         #expect(reply["taken"] == .bool(true))
         for _ in 0..<300 where box.lock.withLock({ box.answer }) == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(box.lock.withLock { box.answer }?.content["text"] == .str("One entry."))

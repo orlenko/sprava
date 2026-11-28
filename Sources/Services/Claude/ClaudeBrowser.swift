@@ -132,26 +132,25 @@ final class ClaudeBrowser: @unchecked Sendable {
     }
 
     /// What the app sent back, cut to what a session is given: the page's address, title and text, a script's value,
-    /// or the reason it could not be done. Text past the limit is cut and marked.
-    static func result(_ request: JSONObject) -> JSONObject? {
+    /// or the reason it could not be done. A page chooses its own title, address and text, so nothing here refuses
+    /// for size: whatever is too long is cut, and cut text is marked. A result always settles the call that waits.
+    static func result(_ request: JSONObject) -> JSONObject {
+        func cut(_ text: String, _ limit: Int) -> String { text.utf8.count <= limit ? text : String(decoding: text.utf8.prefix(limit), as: UTF8.self) }
         var result = JSONObject()
         if let error = request["error"]?.stringValue {
-            guard error.utf8.count <= 2_000 else { return nil }
-            result.set("error", .str("refused")); result.set("message", .str(error))
+            result.set("error", .str("refused")); result.set("message", .str(cut(error, 2_000)))
             return result
         }
         for name in ["url", "title"] {
-            if let value = request[name]?.stringValue { guard value.utf8.count <= maximumAddress else { return nil }; result.set(name, .str(value)) }
+            if let value = request[name]?.stringValue { result.set(name, .str(cut(value, maximumAddress))) }
         }
+        var truncated = request["truncated"] == .bool(true)
         for name in ["text", "value"] {
             guard let value = request[name]?.stringValue else { continue }
-            if value.utf8.count > maximumText {
-                result.set(name, .str(String(decoding: value.utf8.prefix(maximumText), as: UTF8.self)))
-                result.set("truncated", .bool(true))
-            } else {
-                result.set(name, .str(value))
-            }
+            if value.utf8.count > maximumText { truncated = true }
+            result.set(name, .str(cut(value, maximumText)))
         }
+        if truncated { result.set("truncated", .bool(true)) }
         if request["done"] == .bool(true) { result.set("done", .bool(true)) }
         return result
     }
