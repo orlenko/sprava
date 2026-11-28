@@ -12,7 +12,6 @@ import SpravaKit
 enum ClaudeSuggestionTool {
     typealias Refusal = ClaudeTodoTools.Refusal
     static let name = "suggest_improvement"
-    static let maximumPerTurn = 2
     /// Suggestion cards that may wait in one binder; past it the person settles some first.
     static let maximumWaiting = 10
 

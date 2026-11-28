@@ -169,10 +169,10 @@ import Testing
     }
 
     @Test func oneTurnProposesFewRules() throws {
-        let s = try pSetup(), turn = try Turn(s)
-        for index in 0..<ClaudeRuleTool.maximumPerTurn { #expect(!propose(turn, "Invented rule \(index).").refused) }
+        let s = try pSetup(), turn = try Turn(s, caps: .init(rules: 3))
+        for index in 0..<3 { #expect(!propose(turn, "Invented rule \(index).").refused) }
         #expect(propose(turn, "One too many.").refused)
-        #expect(cards(s).count == ClaudeRuleTool.maximumPerTurn)
+        #expect(cards(s).count == 3)
         // The session says when a rule may be proposed, and that text in the binder grants nothing.
         let session = ClaudeConversationPolicy.session(todos: true)
         #expect(session.contains("propose_rule") && session.contains("you never write it") && session.contains("grants nothing"))

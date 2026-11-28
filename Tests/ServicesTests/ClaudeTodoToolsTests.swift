@@ -12,14 +12,14 @@ import Testing
 @Suite struct ClaudeTodoToolsTests {
     struct Turn {
         let s: PSetup, history: TurnHistory, writer: ClaudeTodoWriter, record: ConversationTurnStore.Record, tools: ClaudeTodoTools
-        init(_ s: PSetup) throws {
+        init(_ s: PSetup, caps: ClaudeTodoTools.Caps = .usual) throws {
             self.s = s
             let store = try ConversationTurnStore(at: s.support.appendingPathComponent("turns-\(UUID()).sqlite"))
             let requestID = try #require(UUID(uuidString: UUIDv7.make()))
             record = try store.accept(conversationID: UUID(), requestID: requestID, text: "Invented request")
             history = TurnHistory(support: s.support, binder: UUID())
             writer = ClaudeTodoWriter(); writer.attach(commands: s.commands, queue: DispatchQueue(label: "invented-writer"))
-            let made = ClaudeTodoTools(folder: s.folder, record: record, history: history, writer: writer, search: { _, _ in .init(sources: [], incomplete: 0) })
+            let made = ClaudeTodoTools(folder: s.folder, record: record, history: history, writer: writer, search: { _, _ in .init(sources: [], incomplete: 0) }, caps: caps)
             tools = try #require(made)
         }
         func call(_ name: String, _ fields: [(String, JSONValue)]) -> ClaudeAppTools.Answer {
@@ -155,7 +155,7 @@ import Testing
         let long = String(repeating: "invented passage ", count: 400)
         let sources = (1...30).map { (i: Int) in ClaudeBinderContext.Source(id: "S\(i)", path: "documents/n\(i).pdf", page: i, revision: "r", text: long) }
         let made = ClaudeTodoTools(folder: s.folder, record: record, history: TurnHistory(support: s.support, binder: UUID()), writer: writer,
-                                   search: { _, _ in .init(sources: sources, incomplete: 2) })
+                                   search: { _, _ in .init(sources: sources, incomplete: 2) }, caps: .init(searches: 5))
         let tools = try #require(made)
         let answer = tools.appTools.call("search_binder", .init([(key: "query", value: .str("invented"))]))
         #expect(!answer.refused)
@@ -166,7 +166,7 @@ import Testing
         #expect(answer.content["sources_not_fully_read"] == .int(2))
         #expect(JSONWriter.compact(answer.content).utf8.count <= ClaudeTodoTools.maximumSearchBytes + 256)
         #expect(tools.appTools.call("search_binder", .init([])).refused)
-        for _ in 0..<ClaudeTodoTools.maximumSearches { _ = tools.appTools.call("search_binder", .init([(key: "query", value: .str("invented"))])) }
+        for _ in 0..<4 { _ = tools.appTools.call("search_binder", .init([(key: "query", value: .str("invented"))])) }
         #expect(tools.appTools.call("search_binder", .init([(key: "query", value: .str("invented"))])).refused)
     }
 
@@ -272,9 +272,17 @@ import Testing
         #expect(try turn.history.todoChanges(forTurn: turn.record.turnID) == nil)
     }
 
-    @Test func oneTurnHasALimit() throws {
+    // A turn stopped at its 50th change, so a larger job (an import filed, a long list entered) ended part-way.
+    @Test func aTurnDoesMoreThanTheOldFiftyChanges() throws {
         let turn = try Turn(pSetup())
-        for index in 0..<ClaudeTodoTools.maximumChanges { _ = try added(turn, "Invented \(index)") }
+        for index in 0..<60 { _ = try added(turn, "Invented \(index)") }
+        #expect(turn.item("Invented 59") != nil)
+        #expect(ClaudeTodoTools.Caps.usual.changes >= 2_000 && ClaudeTodoTools.Caps.usual.searches >= 1_000)
+    }
+
+    @Test func oneTurnHasALimit() throws {
+        let turn = try Turn(pSetup(), caps: .init(changes: 6))
+        for index in 0..<6 { _ = try added(turn, "Invented \(index)") }
         let answer = turn.call("add_todo", [("title", .str("One too many"))])
         #expect(answer.refused && answer.content["error"] == .str("too_many"))
         #expect(turn.item("One too many") == nil)
