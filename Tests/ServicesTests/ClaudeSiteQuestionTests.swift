@@ -91,7 +91,10 @@ import Testing
         gate.decide("upload.example.test", .command) { sending.set($0) }
         #expect(try await reading.wait() == false)
         #expect(try await sending.wait() == false)
-        // One the person sees and denies.
+        // One the person sees and denies, after a command was refused it unwatched: neither is offered.
+        let early = Outcome()
+        gate.decide("tracker.example.test", .command) { early.set($0) }
+        #expect(try await early.wait() == false)
         _ = try await poll(f, id)
         gate.decide("tracker.example.test", .agent) { denied.set($0) }
         let question = try #require(try await poll(f, id)["site_question"]?["id"])
@@ -143,6 +146,11 @@ import Testing
             use("listed.example.test", .agent, .listed, reached: 2, refused: 0),
         ])
         #expect(found == [.init(host: "a.example.test", commands: false), .init(host: "a.example.test", commands: true), .init(host: "b.example.test", commands: true)])
+        // A Deny is for the host: a command refused the same site unwatched in that turn is not offered either, while
+        // other sites still are.
+        let mixed = ClaudeTurnSites.refusals([use("both.example.test", .command, .refused), use("both.example.test", .agent, .denied),
+                                              use("other.example.test", .command, .refused), use("late.example.test", .agent, .unanswered)])
+        #expect(mixed == [.init(host: "late.example.test", commands: false), .init(host: "other.example.test", commands: true)])
         let many = (0..<50).map { use(String(format: "s%02d.example.test", $0), .agent, .refused) }
         #expect(ClaudeTurnSites.refusals(many).count == ClaudeTurnSites.maximumRefusals)
     }
