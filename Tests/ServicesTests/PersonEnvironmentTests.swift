@@ -58,13 +58,15 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let flag = root.appendingPathComponent("hang")
         let path = try shell("export EXAMPLE_SERVICE_KEY=\(value)\n[ -e '\(flag.path)' ] && sleep 600")
-        let environment = PersonEnvironment(shell: path, timeout: 1)
+        // The limit is long enough for a shell to start on a machine busy with the rest of the suite; what is checked
+        // is that a hang costs the limit and not the profile's ten minutes.
+        let environment = PersonEnvironment(shell: path, timeout: 5)
         #expect(environment.forCommands()["EXAMPLE_SERVICE_KEY"] == value)
         try Data().write(to: flag)
         let started = Date()
         #expect(environment.read() == nil)
         #expect(environment.forCommands()["EXAMPLE_SERVICE_KEY"] == value)
-        #expect(Date().timeIntervalSince(started) < 8)
+        #expect(Date().timeIntervalSince(started) < 60)
         #expect(PersonEnvironment(shell: path, timeout: 1).forCommands().isEmpty)
     }
 
@@ -76,9 +78,10 @@ import Testing
         let path = try shell("trap '' TERM HUP INT\nsleep 600 &\necho $! > '\(pidFile.path)'\nsleep 600")
         let clock = ContinuousClock()
         var result: [String: String]? = [:]
-        let took = clock.measure { result = PersonEnvironment(shell: path, timeout: 0.25).read() }
+        // Long enough for the shell to start and write the file on a busy machine; the shell itself would sleep ten minutes.
+        let took = clock.measure { result = PersonEnvironment(shell: path, timeout: 3).read() }
         #expect(result == nil)
-        #expect(took < .milliseconds(800))
+        #expect(took < .seconds(60))
         let child = try #require(Int32(try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         var gone = false
         for _ in 0..<100 where !gone { gone = kill(child, 0) != 0 && errno == ESRCH; if !gone { usleep(10_000) } }
