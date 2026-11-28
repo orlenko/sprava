@@ -146,4 +146,17 @@ import Testing
         #expect(BinderSites.addProblem(JSONObject([(key: "added", value: .bool(false)), (key: "refused", value: .str("name"))])) == BinderSites.notASite)
         #expect(BinderSites.addProblem(JSONObject([(key: "added", value: .bool(false)), (key: "refused", value: .str("full"))])) == BinderSites.listFull)
     }
+
+    // The field stays editable while an add is on its way: what the person typed for the next site meanwhile is kept.
+    @Test func anAddThatAnswersLateLeavesWhatWasTypedMeanwhile() {
+        let after = BinderSitesList.afterAdd
+        #expect(after("docs.example.test", true, ("docs.example.test", true), true) == ("", false))
+        #expect(after("docs.example.test", false, ("docs.example.test", false), true) == ("", false))
+        // The next site was typed, or its box ticked, while the first was being added.
+        #expect(after("archive.example.test", true, ("docs.example.test", false), true) == ("archive.example.test", true))
+        #expect(after("archive.example.test", false, ("docs.example.test", true), true) == ("archive.example.test", false))
+        #expect(after("docs.example.test", true, ("docs.example.test", false), true) == ("", true))
+        // Nothing was added: the person corrects what they typed.
+        #expect(after("docs example", true, ("docs example", true), false) == ("docs example", true))
+    }
 }

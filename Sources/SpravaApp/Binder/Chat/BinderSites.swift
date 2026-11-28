@@ -127,7 +127,17 @@ struct BinderSitesList: View {
 
     private func add() {
         let name = typed, commands = commandsToo
-        Task { if await model.add(name, commands: commands, in: folder) { typed = ""; commandsToo = false } }
+        Task {
+            let added = await model.add(name, commands: commands, in: folder)
+            (typed, commandsToo) = Self.afterAdd(typed: typed, commandsToo: commandsToo, sent: (name, commands), added: added)
+        }
+    }
+
+    /// What the field and the box hold once an add has answered. They empty only after a site was added and only if
+    /// they still hold what was sent: what the person typed or ticked meanwhile, for the next site, stays.
+    nonisolated static func afterAdd(typed: String, commandsToo: Bool, sent: (name: String, commands: Bool), added: Bool) -> (String, Bool) {
+        guard added, typed == sent.name else { return (typed, commandsToo) }
+        return ("", commandsToo == sent.commands ? false : commandsToo)
     }
 
     var body: some View {
