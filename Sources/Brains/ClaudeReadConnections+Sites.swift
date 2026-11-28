@@ -12,6 +12,29 @@ extension ClaudeReadConnections {
         package let added: Date
     }
     package static let maximumSites = 200
+
+    /// The site a person named, in the one form every list and check uses, or nil when what they typed names no site
+    /// Sprava can list. They may type a name (`Docs.Example.test`) or paste a page's address
+    /// (`https://docs.example.test/guide?x=1`): the scheme, the path, the query and port 443 are dropped. Nil
+    /// for an address that is not https, another port, a name with a user or password in front, an IP address, a
+    /// local name, a pattern such as `*.example.test`, and the vendor's own hosts, which are never listed.
+    package static func siteName(typed: String) -> String? {
+        var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...2_048).contains(text.utf8.count), !text.unicodeScalars.contains(where: { $0.value < 0x21 || $0.value == 0x7F }) else { return nil }
+        if let scheme = text.range(of: "://") {
+            guard text[..<scheme.lowerBound].lowercased() == "https" else { return nil }
+            text = String(text[scheme.upperBound...])
+        }
+        // The authority ends at the first of these; nothing after it names the site.
+        if let end = text.firstIndex(where: { "/?#".contains($0) }) { text = String(text[..<end]) }
+        guard !text.contains("@") else { return nil }
+        if let colon = text.lastIndex(of: ":") {
+            guard text[text.index(after: colon)...] == "443" else { return nil }
+            text = String(text[..<colon])
+        }
+        guard let host = AgentEgressProxy.canonical(text), !AgentEgressProxy.isVendor(host) else { return nil }
+        return host
+    }
     static let sitesTable = "CREATE TABLE IF NOT EXISTS claude_allowed_sites (id TEXT NOT NULL, host TEXT NOT NULL, commands INTEGER NOT NULL CHECK(commands IN (0, 1)), added REAL NOT NULL, PRIMARY KEY (id, host)) STRICT"
 
     package func sites(_ connection: Connection) throws -> [Site] {

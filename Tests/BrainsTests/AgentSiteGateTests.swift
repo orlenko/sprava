@@ -198,4 +198,26 @@ import Testing
         #expect(throws: ClaudeReadConnections.Refused.tooManySites) { try f.connections.allowSite(scope, host: "more.example.test", commands: false) }
         try f.connections.allowSite(scope, host: "s1.example.test", commands: true)
     }
+
+    // What a person types or pastes to allow a site ahead of time becomes the one form the lists use, or names no site.
+    @Test func aTypedNameOrAPastedAddressBecomesTheSitesOneForm() {
+        let name = ClaudeReadConnections.siteName(typed:)
+        #expect(name("docs.example.test") == "docs.example.test")
+        #expect(name("  Docs.Example.TEST\n") == "docs.example.test")
+        #expect(name("https://docs.example.test/guide/start?x=1#top") == "docs.example.test")
+        #expect(name("HTTPS://docs.example.test") == "docs.example.test")
+        #expect(name("docs.example.test:443/guide") == "docs.example.test")
+        #expect(name("docs.example.test/guide") == "docs.example.test")
+        #expect(name("xn--e1afmkfd.example.test") == "xn--e1afmkfd.example.test")
+        // Nothing that is not one https site by name.
+        for bad in ["", "   ", "example", "http://docs.example.test", "ftp://docs.example.test", "docs.example.test:8443",
+                    "person:secret@docs.example.test", "https://person@docs.example.test/", "*.example.test", "docs.example.test.",
+                    "192.0.2.7", "https://192.0.2.7/", "[2001:db8::1]", "localhost", "printer.local", "nas.home.arpa",
+                    "docs example.test", "docs.example.test\u{0}", "при\u{43A}лад.example.test", "-docs.example.test",
+                    "api.anthropic.com", "https://claude.ai/chat", String(repeating: "a", count: 2_049)] {
+            #expect(name(bad) == nil, "\(bad.prefix(40))")
+        }
+        // What it gives is what the list takes.
+        #expect(AgentEgressProxy.canonical("docs.example.test") == name("https://Docs.example.test/"))
+    }
 }
