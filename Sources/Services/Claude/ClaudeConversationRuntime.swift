@@ -84,6 +84,8 @@ public actor ClaudeConversationRuntime {
         var driver: Driver?
         var indexing = true
         var gate: AgentSiteGate?
+        /// The binder's browser as this turn's tools reach it (decisions.md D53).
+        var browser: ClaudeBrowser?
     }
     var active: [UUID: Active] = [:]
     /// Intake readings under way (decisions.md D40), by their own home id, so a withdrawal can stop them.
@@ -219,7 +221,7 @@ public actor ClaudeConversationRuntime {
         return try ClaudeIntakeReading.answer(reply)
     }
 
-    public static let commands: Set<String> = ["chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
+    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
 
     public func respond(_ text: String) async -> String {
         guard text.utf8.count <= 5 * 1024 * 1024,
@@ -386,6 +388,10 @@ public actor ClaudeConversationRuntime {
             if let current = active[id], current.turn == record.turnID, let question = current.gate?.question() {
                 reply.set("site_question", Self.siteQuestionJSON(question))
             }
+            // What the turn's browser tools wait for the app to do; the app answers with `chat_browser_result`.
+            if let current = active[id], current.turn == record.turnID, let wanted = current.browser?.request() {
+                reply.set("browser_request", ClaudeBrowser.requestJSON(wanted))
+            }
             return reply
         }
         guard let scope = try connections.connection(for: folder) else { throw Refused.notConnected }
@@ -410,7 +416,7 @@ public actor ClaudeConversationRuntime {
         if command == "chat_stop" {
             guard request["turn_id"]?.stringValue.flatMap(UUID.init(uuidString:)) == record.turnID else { throw Refused.invalidRequest }
             if let current = active[scope.id], current.turn == record.turnID {
-                current.signal.stop(); current.gate?.end(); current.driver?.stop()
+                current.signal.stop(); current.gate?.end(); current.browser?.end(); current.driver?.stop()
                 if current.indexing {
                     // A sandboxed document reader may finish the file it already received. No more
                     // sources are read and no model is started; its slot stays held until it finishes.
@@ -423,6 +429,12 @@ public actor ClaudeConversationRuntime {
             return .init()
         }
         if command == "chat_site_answer" { return answerSite(request, scope: scope, turn: record.turnID) }
+        if command == "chat_browser_result" {
+            // The app did, or could not do, what a browser tool asked. `taken` false when the call no longer waits.
+            guard let id = request["id"]?.stringValue.flatMap(UUID.init(uuidString:)), let result = ClaudeBrowser.result(request) else { throw Refused.invalidRequest }
+            let taken = active[scope.id].flatMap { $0.turn == record.turnID ? $0.browser?.finish(id, result) : nil } ?? false
+            return .init([(key: "taken", value: .bool(taken))])
+        }
         return recordJSON(record).objectValue!
     }
 
@@ -509,7 +521,9 @@ public actor ClaudeConversationRuntime {
                      session: ClaudeConversationState.Session, lease: AgentSessionAdmission.Lease,
                      account: ClaudeConversationState.Account, tried: Set<String>, signal: StopSignal) async {
         var keep = false, driver: Driver?, used: String?, gate: AgentSiteGate?, counted = false
-        defer { gate?.end() }
+        // A session with tools has the binder's browser too. Its calls end with the turn.
+        let browser = ClaudeBrowser(stopped: { signal.stopped })
+        defer { gate?.end(); browser.end() }
         var mayRelease = true
         let turnHistory = TurnHistory(support: support, binder: scope.id)
         do {
@@ -546,7 +560,9 @@ public actor ClaudeConversationRuntime {
             let line = reach != nil ? ClaudeConversationPolicy.message(record.text, revision: revision, history: session.resumed ? [] : history.map { ($0.text, $0.reply) },
                                                                        corrections: corrections) : record.text
             active[scope.id]?.indexing = false
-            let made = try await makeDriver(account.program, credential, scope.id, session.native, policy, reach, todos?.appTools, { [state] pid in
+            if reach != nil { active[scope.id]?.browser = browser }
+            let made = try await makeDriver(account.program, credential, scope.id, session.native, policy, reach,
+                                            reach != nil ? browser.appTools(with: todos?.appTools) : todos?.appTools, { [state] pid in
                 guard !signal.stopped else { throw Refused.stopped }
                 try state.spawned(session, pid: pid)
             })

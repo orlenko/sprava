@@ -1359,6 +1359,38 @@ they are in no process's arguments.
 the binder allows for commands. The walls of §18.3 are unchanged: no site the person did not allow, nothing outside the
 binder. The session is told to use a variable by its name and never to print, store or repeat a value.
 
+### 18.3.4 The binder's browser (D53, built 2026-11-28)
+
+Some sites answer WebFetch and commands with a check that the visitor is human, or need a sign-in. For those a binder
+has a browser, a window of the app that the person and the binder's Claude both use: the person passes the check or
+signs in, and Claude then reads and works in the same pages, at a person's pace.
+
+- **The window.** One per binder, opened by Claude's first use or by the globe button above the conversation. It has
+  back, forward, reload and an address field (an address, a site's name, or words to search for). Its cookies and
+  site data are the binder's own (a WebKit data store named by the binder's id): apart from Safari's and from other
+  binders', and kept between conversations, so a check passed or a sign-in made there still holds next time.
+- **The tools**, for a session that has tools: `browser_open(url)` loads an http or https address and returns the
+  page's address, title and visible text; `browser_text()` returns the same for the page now shown;
+  `browser_run(javascript)` runs the body of an async function in the page and returns its value as text;
+  `browser_ask_person(message)` shows one line above the page with a Done button, brings the window forward, and
+  returns when the person taps Done. No question is asked and no site list applies (D52).
+- **The path.** The browser is in the app, the session's tools are answered in the runtime. A tool call waits in the
+  runtime; `chat_poll`, with which the app already watches a running turn, carries `browser_request` (`id`,
+  `action`, and `url`, `javascript` or `message`), repeated until answered; the app does it once and sends
+  `chat_browser_result` with the same `id` and `url`, `title`, `text`, `value`, `done` or `error`. Text is cut at
+  256 KB and marked `truncated`.
+- **When nobody watches.** The tools work while the app shows the binder with its turn running. A request nobody
+  picked up in 20 seconds tells the session the binder's window is not open; one picked up and not finished in 2
+  minutes says the browser was slow. Waiting for the person has no limit of its own while the app keeps polling;
+  a request the app took and has not polled about for a minute is answered as a closed window. A call waits on the
+  thread that watches the session's process, so the wait reads the turn's stop flag itself: Stop, disconnecting,
+  or the turn's end answers every waiting call, and the app takes the line away.
+- **What Sprava's code owes.** A page's address, text and scripts go between the session, the runtime and the app
+  only: none of it is logged, shown in a notification or put in the heartbeat. What a page shows Claude is content
+  like a fetched page's, and can steer it as any page can (D52).
+- **Not built.** Screenshots of a page for Claude; downloads from the browser into the binder (a command can fetch a
+  file once the site lets it); several tabs; the browser while the binder's window is closed.
+
 ### 18.4 Undo by version history
 
 Each binder gets a version history kept outside the folder, in Sprava's support folder

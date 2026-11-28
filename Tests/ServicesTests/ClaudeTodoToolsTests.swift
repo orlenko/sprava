@@ -431,10 +431,11 @@ import Testing
         #expect(!policy.contains("Add To-do") && !policy.contains("\"task\""))
     }
 
-    @Test func withNoWriterTheAgentHasNoToolsAndIsToldSo() async throws {
+    @Test func withNoWriterTheAgentHasOnlyTheBrowserAndIsToldSo() async throws {
         let c = try await Conversation(attach: false)
         _ = try await c.turn { _ in }
-        #expect(c.engine.lock.withLock { c.engine.appTools } == nil)
+        // The binder's browser is all it is offered (decisions.md D53): none of the tools that change the binder.
+        #expect(Set(c.engine.lock.withLock { c.engine.appTools }?.tools.map(\.name) ?? []) == ClaudeBrowser.names)
         #expect(try #require(c.engine.lock.withLock { c.engine.policies.last }).contains("You cannot change to-dos in this turn"))
     }
 
