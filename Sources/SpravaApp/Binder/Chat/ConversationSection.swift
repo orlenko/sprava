@@ -19,6 +19,10 @@ struct ConversationSection: View {
                 Text("Talk to Sprava").font(.headline)
                 Spacer()
                 if let hide { Button("Hide") { hide() } }
+                if model.folder == row.folder, let binder = model.scopeID {
+                    Button { BinderBrowser.of(binder: binder, name: row.folder.lastPathComponent).show(front: true) } label: { Image(systemName: "globe") }
+                        .help("This binder's browser: Claude reads pages here, and you sign in or pass a site's check")
+                }
                 ConversationSharingControls(model: model, sharing: model.sharing, folder: row.folder)
             }
             if model.folder == row.folder, model.chat.folder == row.folder {
