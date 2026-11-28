@@ -34,10 +34,12 @@ final class ClaudeTurnSites: Sendable {
     }
 
     /// What of a turn's uses the person can still allow: a site never reached in the turn and refused with no answer
-    /// of theirs (nobody watching, no answer in time, the turn's limits). One they denied is not offered again.
+    /// of theirs (nobody watching, no answer in time, the turn's limits). One they denied is not offered again, for
+    /// Claude or for a command: the gate's Deny is for the host, whoever asked.
     static func refusals(_ uses: [AgentSiteGate.Use]) -> [Refusal] {
+        let denied = Set(uses.filter { $0.how == .denied }.map(\.host))
         var found: [Refusal] = []
-        for use in uses where use.connections == 0 && use.refused > 0 && (use.how == .refused || use.how == .unanswered) {
+        for use in uses where use.connections == 0 && use.refused > 0 && (use.how == .refused || use.how == .unanswered) && !denied.contains(use.host) {
             let refusal = Refusal(host: use.host, commands: use.caller == .command)
             if !found.contains(refusal) { found.append(refusal) }
         }
