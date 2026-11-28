@@ -187,31 +187,23 @@ import Testing
         #expect(try await f.completed(id)["refused_sites"] == .array([.obj([("host", .str("slow.example.test")), ("commands", .bool(false))])]))
     }
 
-    // Two questions about one site, one denied and one out of time, then the denied caller tries again: the turn's
-    // record offers that site to nobody, in either order.
-    @Test func aDeniedSiteIsNotOfferedAfterItsOtherQuestionRanOutOfTime() async throws {
-        for denyFirst in [true, false] {
-            let gate = AgentSiteGate(asks: true, timeout: 0.3, listed: { _, _ in false }, remember: { _, _ in false })
-            _ = gate.question()
-            let reading = Outcome(), sending = Outcome(), again = Outcome(), other = Outcome()
-            gate.decide("both.example.test", .agent) { reading.set($0) }
-            gate.decide("both.example.test", .command) { sending.set($0) }
-            gate.decide("other.example.test", .agent) { other.set($0) }
-            let first = try #require(gate.question())
-            if denyFirst {
-                #expect(gate.answer(first.id, .deny))
-            } else {
-                #expect(try await reading.wait() == false)
-                var next = try #require(gate.question())
-                for _ in 0..<100 where next.caller != .command { try await Task.sleep(for: .milliseconds(10)); next = try #require(gate.question()) }
-                #expect(gate.answer(next.id, .deny))
-            }
-            #expect(try await sending.wait() == false)
-            gate.decide("both.example.test", denyFirst ? .agent : .command) { again.set($0) }
-            #expect(try await again.wait() == false)
-            gate.end()
-            #expect(try await other.wait() == false)
-            #expect(ClaudeTurnSites.refusals(gate.uses, personDenied: gate.personDenied) == [.init(host: "other.example.test", commands: false)], "deny first: \(denyFirst)")
-        }
+    // Two questions about one site, Claude's and a command's: the person denies the first, which ends both, and the
+    // denied caller tries again. The turn's record offers that site to nobody, and still offers another. (A Deny that
+    // comes after the other question ran out of time is tested at the gate, in BrainsTests, where the clock is short.)
+    @Test func aDeniedSiteIsNotOfferedWhateverElseAskedAboutIt() async throws {
+        let gate = AgentSiteGate(asks: true, listed: { _, _ in false }, remember: { _, _ in false })
+        _ = gate.question()
+        let reading = Outcome(), sending = Outcome(), again = Outcome(), other = Outcome()
+        gate.decide("both.example.test", .agent) { reading.set($0) }
+        gate.decide("both.example.test", .command) { sending.set($0) }
+        gate.decide("other.example.test", .agent) { other.set($0) }
+        #expect(gate.answer(try #require(gate.question()).id, .deny))
+        #expect(try await reading.wait() == false)
+        #expect(try await sending.wait() == false)
+        gate.decide("both.example.test", .command) { again.set($0) }
+        #expect(try await again.wait() == false)
+        gate.end()
+        #expect(try await other.wait() == false)
+        #expect(ClaudeTurnSites.refusals(gate.uses, personDenied: gate.personDenied) == [.init(host: "other.example.test", commands: false)])
     }
 }
