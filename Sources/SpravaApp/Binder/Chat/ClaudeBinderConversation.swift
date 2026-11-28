@@ -293,8 +293,9 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                             // What a browser tool of this turn waits for: done in the binder's browser, once per request.
                             if let wanted = BinderBrowser.request(value) {
                                 BinderBrowser.of(binder: turn.binderID, name: folder.lastPathComponent).take(wanted) { [weak self] id, result in
-                                    _ = try? await self?.client.command("chat_browser_result", binder: folder,
-                                        [("request_id", .str(turn.requestID.uuidString)), ("id", .str(id.uuidString))] + result, timeout: 30)
+                                    // Arrived when the runtime answered at all: it settles the call or says it no longer waits.
+                                    (try? await self?.client.command("chat_browser_result", binder: folder,
+                                        [("request_id", .str(turn.requestID.uuidString)), ("id", .str(id.uuidString))] + result, timeout: 30)) != nil
                                 }
                             }
                         default: throw ChatCommandFailure.unavailable

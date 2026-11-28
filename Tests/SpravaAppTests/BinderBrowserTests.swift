@@ -56,7 +56,7 @@ import WebKit
         // Asked once however often the poll repeats the request; the result goes back when the person taps Done.
         final class Sent { var results: [(UUID, [(String, JSONValue)])] = [] }
         let sent = Sent(), ask = BinderBrowser.Request(id: UUID(), action: "ask", fields: ["message": "Pass the check, then tap Done."])
-        for _ in 0..<3 { browser.take(ask) { id, result in sent.results.append((id, result)) } }
+        for _ in 0..<3 { browser.take(ask) { id, result in sent.results.append((id, result)); return true } }
         for _ in 0..<200 where browser.asking == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(browser.asking == BinderBrowser.Asking(id: ask.id, message: "Pass the check, then tap Done.") && sent.results.isEmpty)
         browser.done()
@@ -65,8 +65,21 @@ import WebKit
         #expect(sent.results.first?.1.first { $0.0 == "done" }?.1 == .bool(true))
         #expect(sent.results.first?.1.first { $0.0 == "text" }?.1.stringValue?.contains("changed") == true)
 
+        // A result that did not reach the runtime is sent again when the poll repeats the request, and the page is
+        // not read or changed a second time. One that reached it is not sent again.
+        final class Tries { var count = 0; var texts: [String] = [] }
+        let tries = Tries(), run = BinderBrowser.Request(id: UUID(), action: "run", fields: ["javascript": "window.total += 1; return window.total"])
+        let lossy: @MainActor (UUID, [(String, JSONValue)]) async -> Bool = { _, result in
+            tries.count += 1
+            tries.texts.append(result.first { $0.0 == "value" }?.1.stringValue ?? "")
+            return tries.count >= 3
+        }
+        for _ in 0..<400 where tries.count < 3 { browser.take(run, send: lossy); try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<5 { browser.take(run, send: lossy); try await Task.sleep(for: .milliseconds(10)) }
+        #expect(tries.count == 3 && tries.texts == ["3", "3", "3"])
+
         // A turn that ends while the person is asked lets the line go.
-        browser.take(.init(id: UUID(), action: "ask", fields: ["message": "Sign in, then tap Done."])) { _, _ in }
+        browser.take(.init(id: UUID(), action: "ask", fields: ["message": "Sign in, then tap Done."])) { _, _ in true }
         for _ in 0..<200 where browser.asking == nil { try await Task.sleep(for: .milliseconds(10)) }
         browser.turnEnded()
         #expect(browser.asking == nil)

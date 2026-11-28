@@ -41,6 +41,9 @@ final class BinderBrowser: NSObject, ObservableObject, WKNavigationDelegate, NSW
     private var loads: [CheckedContinuation<String?, Never>] = []
     private var answers: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var doing: Set<UUID> = []
+    /// What a finished request found, kept until the turn ends, and the requests whose result is on its way.
+    private var results: [UUID: [(String, JSONValue)]] = [:]
+    private var sending: Set<UUID> = []
 
     /// `store` is given by tests, which keep nothing on disk.
     init(binder id: String, name: String, store: WKWebsiteDataStore? = nil) {
@@ -75,13 +78,25 @@ final class BinderBrowser: NSObject, ObservableObject, WKNavigationDelegate, NSW
     }
 
     /// Does what a turn's tool asked, once per request however often the poll repeats it, and hands the result to
-    /// `send`, which takes it to the runtime.
-    func take(_ request: Request, send: @escaping @MainActor (UUID, [(String, JSONValue)]) async -> Void) {
-        guard doing.insert(request.id).inserted else { return }
-        Task { @MainActor in
-            let result = await perform(request)
-            await send(request.id, result)
+    /// `send`, which takes it to the runtime and says whether it arrived. The poll repeats a request until the
+    /// runtime has its result, so a result that did not arrive is sent again on the next poll, with nothing done
+    /// twice in the page.
+    func take(_ request: Request, send: @escaping @MainActor (UUID, [(String, JSONValue)]) async -> Bool) {
+        if doing.insert(request.id).inserted {
+            Task { @MainActor in
+                let result = await perform(request)
+                results[request.id] = result
+                await deliver(request.id, result, send)
+            }
+        } else if let result = results[request.id] {
+            Task { @MainActor in await deliver(request.id, result, send) }
         }
+    }
+
+    private func deliver(_ id: UUID, _ result: [(String, JSONValue)], _ send: @MainActor (UUID, [(String, JSONValue)]) async -> Bool) async {
+        guard sending.insert(id).inserted else { return }
+        defer { sending.remove(id) }
+        if await send(id, result) { results[id] = nil }
     }
 
     func perform(_ request: Request) async -> [(String, JSONValue)] {
@@ -122,6 +137,7 @@ final class BinderBrowser: NSObject, ObservableObject, WKNavigationDelegate, NSW
     /// The turn that asked is over: its line goes, and whatever it waited for is let go.
     func turnEnded() {
         asking = nil
+        results = [:]
         let waiting = answers
         answers = [:]
         for continuation in waiting.values { continuation.resume() }
@@ -158,6 +174,7 @@ final class BinderBrowser: NSObject, ObservableObject, WKNavigationDelegate, NSW
         var result: [(String, JSONValue)] = [("url", .str(web.url?.absoluteString ?? "")), ("title", .str(web.title ?? ""))]
         if text.utf8.count > Self.maximumText {
             result.append(("text", .str(String(decoding: text.utf8.prefix(Self.maximumText), as: UTF8.self))))
+            result.append(("truncated", .bool(true)))
         } else {
             result.append(("text", .str(text)))
         }
