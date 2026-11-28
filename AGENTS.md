@@ -2,6 +2,40 @@
 
 Read this first; then `docs/code-structure.md` for which target owns what.
 
+## Useful first (decisions.md D52)
+
+Sprava is one person's tool on their own Mac. Its competitor is a set of Claude, Codex and agy sessions started in
+a binder's folder with every permission given. A binder in Sprava has to do what such a session does, or the person
+goes back to the terminal. The author, 2026-11-28: "We want to err on the side of 'more power' rather than 'more
+safety'. Allowing most things by default (short of destroying system files) is ok. Running claude and codex in yolo
+mode is ok. This system (Sprava) is for personal use, it should be useful first, before we start worrying about
+safety. So far, we've spent several months developing it, and all along it's been unusable mostly because of its
+overly-safe approach."
+
+**The test.** Can an agent session started in the binder's folder with every permission do this? If yes, a
+binder's agent in Sprava does it too, with no question, limit or list in the way. "A binder's agent" is the Claude
+session Sprava starts for a binder, the commands it runs, and any other agent Sprava starts there later (Codex, agy).
+
+For design, code and review this means:
+
+- **The default is to act:** reach any site, run any program, read what the person can read, write, change and delete
+  what the person can, in the binder and outside it. The one limit the author named is destroying system files.
+- **Add no restriction on a binder's agent:** no permission question, limit, allow-list, or capability that is off
+  until the person turns it on. Do not ask the owner whether to remove one that fails the test: remove it. The
+  open questions for the owner are listed in `docs/plan-2026-11-25.md` section 8, and only those wait.
+- **An old restriction** is removed, or kept as a setting the person can turn on when that costs nothing. A hole in a
+  restriction the person turned on is no blocker, and it gets no review rounds of its own.
+- **What Sprava's own code still owes the person** (this is about Sprava's code, never about what an agent may do):
+  it does not lose or corrupt a binder (the op log, the guard, atomic writes, undo of a turn, backups); it does not
+  put its stored secrets (the Claude sign-in, the mail password, the backup key) or a document's text into a log, a
+  notification or the heartbeat; and what Sprava itself sends elsewhere is unchanged: to the hub, the companion
+  relay, offsite storage, outside MCP clients, and this public repository. A site a binder's agent chooses to reach
+  is none of these.
+- **Older documents lose to D52.** A design document written before 2026-11-28 that asks, refuses or holds back a
+  binder's agent by default is out of date on that point, whatever it says about being the source of truth. Section
+  8 of the plan lists the restrictions known to be in the way, their order and their state; correct a document when
+  its feature is opened.
+
 ## The repository is public
 
 - No personal data in code, tests, docs or commit messages: no real names, addresses, account numbers,
@@ -43,8 +77,8 @@ Read this first; then `docs/code-structure.md` for which target owns what.
      `threads.sh file` to record it in an issue;
    - after a fix to a blocker, `./scripts/dev/review.sh <reviewed commit>` reviews only the fix: at most 1 such
      round in tier C, 2 in tier B. When rounds keep finding new cases of one kind, change the design so the
-     kind cannot occur (one safe reader for a file every caller uses; a feature off until it can be made safe)
-     instead of patching each caller;
+     kind cannot occur (one safe reader for a file every caller uses; a restriction on a binder's agent removed
+     when the cases are all in its bookkeeping, "Useful first" above) instead of patching each caller;
    - a conflict-free rebase onto main needs no new review. `./scripts/merge-pr.sh <number>` still refuses a tip
      that does not contain the current main (so the tree tested is the tree merged) or has unresolved review
      threads; it runs the whole suite once on the tip when the PR changes Swift inputs, unless the passed-trees
@@ -75,7 +109,8 @@ Sprava's part. Sprava has no tier A.
     `Sources/Services/Claude/ClaudeNativeConversation.swift`, `Sources/AgentSandboxProbe/**`, `Sources/Extract/ExtractHelper.swift`.
 - **Triggers**, also tier B: the change parses model output into actions or to-dos the person relies on; or it
   changes behavior across a restart, an update or a change of signing identity.
-- **Round-1 question:** what deletes or loses a user file or a stored secret?
+- **Round-1 question:** what in Sprava's own code deletes or loses a user file or a stored secret? What a binder's
+  agent can delete, being able to do what the person can, is no answer to it (decisions.md D52).
 - **Reviewers:** tier C, the local review; tier B, the local review and the cloud review (step 4). When one is out
   of quota, use the other; `review.sh --claude` runs the local review through Claude instead of Codex.
 - **Tests:** while working, `./scripts/test.sh --filter '<pattern>'` with the pattern that
@@ -105,15 +140,17 @@ Sprava's part. Sprava has no tier A.
 
 ## Review guidelines
 
-For every reviewer, human or model. Sprava has no users yet; it is built for the MVP (`docs/mvp.md`).
+For every reviewer, human or model. Sprava has no users yet; it is built for the MVP (`docs/mvp.md`), for one person
+on their own Mac, useful first ("Useful first" above, decisions.md D52).
 Report a finding only when it can cause, in ordinary use or from an untrusted input (files in a binder's
 `intake/`, capture events, the hub's outbox, MCP requests, anything from the companion relay):
 
-- loss or corruption of a binder, its documents or its backups;
+- loss or corruption of a binder, its documents or its backups by Sprava's own code;
 - a privacy leak: more than a binder's disclosure reaching the hub, anything outside a brain's scope
   reaching a brain, titles or content in logs, notifications or the heartbeat, anything the relay can read;
-- a security hole reachable from an untrusted input: a path escape, reading credential files, a sandbox
-  bypass, code execution;
+- a security hole reachable by someone other than the person and a binder's agent: a path escape or code execution
+  from a capture event, the hub's outbox, an outside MCP client's request or the companion relay; or Sprava's own
+  code putting one of its stored secrets where another party reads it;
 - a crash or hang from an untrusted input or ordinary use;
 - a silent failure that loses something the person wrote or approved;
 - a dependency on a higher layer (`docs/code-structure.md`).
@@ -123,19 +160,18 @@ matches.
 
 Do not report:
 
+- anything a binder's agent can reach, read, run, send, write, change or delete, in the binder or outside it, where
+  an agent session started in that folder with every permission could do the same, also when a document's text
+  steered it there: the author chose that (decisions.md D52). Nor a missing permission question, limit or
+  allow-list for it, nor a way past a restriction the person turned on;
 - races that need another program running as the same user (a link swapped in, a rename or a write between
   Sprava's check and its use, a file grown or replaced under it). The threat model (`docs/architecture.md`
   section 1) does not defend against them; they are collected in issue #227;
 - missing migrations or backward compatibility for Sprava's own state in the support folder: there is no
   installed base (decisions.md A14). Binders do keep compatibility (binder-v0, lifeproj);
-- what a binder's Claude session can do with the whole shell the person gives it by allowing file changes, while
-  the walls of its sandbox hold: starting any program the system or Homebrew installed, running scripts with them,
-  or reading what other programs show in their environment, which no sandbox rule stops. The author accepted this
-  (decisions.md D36). A way past those walls still counts: reading outside the binder, writing outside it, the
-  network beyond the proxy, the person's other apps, clipboard or Keychain, or running a program from a writable folder;
-- that a binder's commands, and so its Claude, can read the person's shell environment and send a value from it to a
-  site that binder allows for commands: the author chose that (decisions.md D50). A value in a log, a notification or
-  an argument, one written into the binder by Sprava itself, or one reaching a site the binder does not allow still counts;
+- that a binder's commands, and so its Claude, can read the person's shell environment and send a value from it
+  anywhere (decisions.md D50, D52). A value that Sprava's own code puts in a log, a notification or an argument, or
+  writes into the binder, still counts;
 - a hang or delay from a slow, stalled, network or removable volume: binders are ordinary local folders, offloaded
   when not in use and restored when needed (decisions.md A15);
 - wording in a doc that differs from the code, unless the code breaks a rule the doc states;
@@ -149,4 +185,5 @@ Do not report:
   `ObservableObject` models with `@Published`.
 - `./scripts/build-app.sh` builds `build/Sprava.app`, signed with an Apple-issued identity, or ad-hoc with
   `SPRAVA_SIGN_IDENTITY=-` (`docs/manual-checks.md`, "Signing"). It refuses to run while the app is open.
-- The design docs in `docs/` are the source of truth for behavior; `docs/decisions.md` is the decision log.
+- The design docs in `docs/` are the source of truth for behavior, after "Useful first" above; `docs/decisions.md`
+  is the decision log.

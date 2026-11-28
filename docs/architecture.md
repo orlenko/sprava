@@ -24,6 +24,13 @@ The work is split into three tiers (decisions.md P1). Tier 0 is plain code with 
 
 ### 1.2 Principles
 
+Read with decisions.md D52 (2026-11-28), "useful first": a binder's agent (the Claude session Sprava starts for a
+binder, its commands, any other agent started there later) does what an agent session started in that folder with
+every permission does, with no question, limit or list. Principles 4 and 6, trust boundary 1 and the prompt-injection
+row of the threat model hold such an agent back by default; on that point D52 wins and they are out of date until
+corrected. They stand for everything else: Sprava's own code, outside MCP clients (boundary 5), the hub, the relay and
+backups.
+
 1. The folder stays readable. Sprava owns its binders and keeps them in `~/Sprava`; a binder made elsewhere is imported as a copy, and the original is never written (decisions.md P20). A binder is still an ordinary folder, readable with any text editor and by terminal agents. Sprava keeps one hidden folder, `.sprava/`, writes `catalog.json` only through ops, keeps `DASHBOARD.md`, `AGENTS.md` and `CLAUDE.md` as its own files, creates `.teka.lock`, writes `intake/_converted/` and files documents into document folders; beyond these it never deletes or overwrites a file (decisions.md F13, F14; binder-v0 §9.7). The visible `captures/` folder of filed captures is deferred (section 13 item 36).
 2. One process to watch. There is one runtime. It writes a heartbeat. The app shows its age, and a tiny second job catches some failures while the app is closed (3.3). If the heartbeat is old, that is the alarm (decisions.md A1, M3).
 3. Every job is boring. A job has a name, a trigger, a time budget and a rule that makes running it twice safe. A job that overruns is cut off and counted. Repeated failures pause it and the Health page names it.
