@@ -41,7 +41,12 @@ enum ClaudeNativeConversation {
             case .text(let text): return text
             case .interrupted: return nil
             }
-        }, stop: { runner.stop() }, exited: { runner.processExitConfirmed }, hash: prepared.programHash, context: { runner.lastContext },
+        }, stop: { runner.stop() }, exited: {
+            // An agent that has ended is let nothing more through the proxy, which other binders' agents still use.
+            let exited = runner.processExitConfirmed
+            if exited, let pid = sites.lock.withLock({ sites.pid }) { proxy?.release(pid) }
+            return exited
+        }, hash: prepared.programHash, context: { runner.lastContext },
                      activity: { runner.currentActivity }, useSites: { gate in
             sites.lock.withLock { sites.gate = gate; if let pid = sites.pid { proxy?.use(gate, for: pid) } }
         }, searches: { runner.lastSearches }, ran: { runner.lastRan })
