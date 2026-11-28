@@ -151,6 +151,9 @@ import Testing
         let mixed = ClaudeTurnSites.refusals([use("both.example.test", .command, .refused), use("both.example.test", .agent, .denied),
                                               use("other.example.test", .command, .refused), use("late.example.test", .agent, .unanswered)])
         #expect(mixed == [.init(host: "late.example.test", commands: false), .init(host: "other.example.test", commands: true)])
+        // Tried again after nobody answered, a site is still offered: the gate records each try as unanswered.
+        #expect(ClaudeTurnSites.refusals([use("slow.example.test", .agent, .unanswered, refused: 3), use("slow.example.test", .command, .unanswered)])
+                == [.init(host: "slow.example.test", commands: false), .init(host: "slow.example.test", commands: true)])
         let many = (0..<50).map { use(String(format: "s%02d.example.test", $0), .agent, .refused) }
         #expect(ClaudeTurnSites.refusals(many).count == ClaudeTurnSites.maximumRefusals)
     }
@@ -159,5 +162,25 @@ import Testing
         let rule = ClaudeConversationPolicy.toolRule
         #expect(rule.contains("the person can allow it under your reply or in this binder's Claude settings"))
         #expect(rule.contains("a check that the visitor is human"))
+    }
+
+    // Through a running turn: a question shown and never answered, then tried again by the session, is still offered
+    // when the turn ends.
+    @Test func aSiteTriedAgainAfterNoAnswerIsStillOffered() async throws {
+        let f = try Fixture(), (id, turn, _) = try await running(f)
+        let gate = AgentSiteGate(asks: true, timeout: 0.2, listed: { _, _ in false }, remember: { _, _ in false })
+        _ = gate.question()
+        let first = Outcome(), again = Outcome()
+        gate.decide("slow.example.test", .agent) { first.set($0) }
+        _ = gate.question()
+        #expect(try await first.wait() == false)
+        gate.decide("slow.example.test", .agent) { again.set($0) }
+        #expect(try await again.wait() == false)
+        #expect(ClaudeTurnSites.refusals(gate.uses) == [.init(host: "slow.example.test", commands: false)])
+        // Kept with the turn and carried by its record.
+        let turnID = try #require(turn.stringValue.flatMap(UUID.init(uuidString:)))
+        try f.runtime.turnSites.note(conversation: UUID(), turn: turnID, uses: gate.uses, searches: 0)
+        _ = try await f.request("chat_stop", [("request_id", .str(id.uuidString)), ("turn_id", turn)])
+        #expect(try await f.completed(id)["refused_sites"] == .array([.obj([("host", .str("slow.example.test")), ("commands", .bool(false))])]))
     }
 }
