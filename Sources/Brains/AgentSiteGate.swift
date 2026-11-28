@@ -37,6 +37,9 @@ package final class AgentSiteGate: @unchecked Sendable {
     private var held: [Held] = []
     private var granted: [String: Bool] = [:] // host: whether commands too
     private var denied = Set<String>()
+    /// The hosts among `denied` that no one answered about. They are refused for the rest of the turn like a Deny, but
+    /// every use of one is recorded as unanswered, so the turn's summary never takes a silence for the person's no.
+    private var unanswered = Set<String>()
     private var noes = 0, ended = false
     private var watched: Date?
     private var tally: [Use] = []
@@ -57,7 +60,7 @@ package final class AgentSiteGate: @unchecked Sendable {
         let verdict: Verdict = lock.withLock {
             if ended { return .decided(false, .refused) }
             if let commands = granted[host], commands || caller == .agent { return .decided(true, .once) }
-            if denied.contains(host) { return .decided(false, .denied) }
+            if denied.contains(host) { return .decided(false, unanswered.contains(host) ? .unanswered : .denied) }
             if let index = held.firstIndex(where: { $0.question.host == host && ($0.question.caller == .command || caller == .agent) }) {
                 held[index].waiting.append((caller, done)); return .joined
             }
@@ -149,6 +152,7 @@ package final class AgentSiteGate: @unchecked Sendable {
                 return []
             case .deny?, nil:
                 denied.insert(host); noes += 1
+                if answer == nil { unanswered.insert(host) }
                 if noes >= Self.noesLimit {
                     defer { held = [] }
                     return held.flatMap { other in other.waiting.map { (other.question.host, $0.caller, $0.done) } }
