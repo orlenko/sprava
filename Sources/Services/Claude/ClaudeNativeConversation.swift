@@ -4,6 +4,11 @@ import Foundation
 /// All effective local checks precede a person/binder turn. The only initial model request when the
 /// person presses Enable is a fixed data-free canary, through the same launch and framing contract.
 enum ClaudeNativeConversation {
+    /// The limits of a turn that has tools: silence a little longer than the longest command, and a day in all.
+    static func workingLimits() throws -> TurnSupervisorLimits {
+        try .init(inactivity: .seconds(ClaudeReadLaunch.commandSeconds.most + 600), overall: .seconds(24 * 60 * 60), terminationGrace: .seconds(2))
+    }
+
     /// `binder` gives the session its tools inside that folder; nil keeps it tool-free.
     static func driver(program: URL, support: URL, credential: String, connection: UUID, session: UUID,
                        policy: String, binder: URL?, appTools: ClaudeAppTools?, model: ClaudeReadLaunch.Model = .opus,
@@ -25,10 +30,12 @@ enum ClaudeNativeConversation {
             try onSpawn(pid)
         })
         try await ClaudeReadAccount.verify(prepared)
-        // A command the agent runs can take minutes; a turn of reading and filing can take many.
+        // A session with tools works as long as a terminal session would (decisions.md D52): the person stops a turn
+        // that should end. Nothing arrives from the CLI while one command runs, so the silence allowed is longer than
+        // the longest command; the limit on the whole turn is a day, there only so a turn nobody watches ends at all.
         let runner = ClaudeReadOnlyTurn(launch: prepared.launch,
             limits: try binder == nil && appTools == nil ? .init(inactivity: .seconds(90), overall: .seconds(240), terminationGrace: .seconds(2))
-                                      : .init(inactivity: .seconds(300), overall: .seconds(1200), terminationGrace: .seconds(2)))
+                                      : Self.workingLimits())
         return .init(run: { line, resume in
             switch try await runner.run(line, resume: resume) {
             case .text(let text): return text

@@ -1218,8 +1218,10 @@ there." The tap goes back as `chat_site_answer` (the request id, the question id
   other time (the window closed, closing notes, anything else no one is watching) a host not on the list is refused at
   once.
 - **Stop** on the turn refuses everything held.
-- **Timings.** The CLI's Bash tool ends a command after 2 minutes by default, as long as a hold, so the launch sets
-  `BASH_DEFAULT_TIMEOUT_MS` to 4 minutes, under the turn's inactivity limit of 5. Some clients give up sooner (pip after
+- **Timings.** Since D52 (2026-11-28) a command runs for 30 minutes by default and up to 2 hours when Claude asks
+  (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`), a turn with tools ends only after 2 hours 10 minutes with no
+  event or a day in all, and it has no limit on spend; the person stops a turn. Before that the launch set
+  `BASH_DEFAULT_TIMEOUT_MS` to 4 minutes, under a turn's inactivity limit of 5. Some clients give up sooner (pip after
   15 seconds); the policy tells the agent to run a command again after the person answers, since the answer counts for
   the rest of the turn.
 
