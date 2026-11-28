@@ -1209,6 +1209,26 @@ Claude may reach", each marked "Claude reads" or "Claude and its commands", with
 `chat_site_remove`. A removal stops new connections; one already open runs until it closes, and the turn's end closes
 those its commands held.
 
+**Allowing afterwards, and ahead of time (built 2026-11-28).** A site refused with no answer from the person (nobody was
+watching, the two minutes ran out, the turn's limits) used to leave one trace, "Refused …" in the turn's line, and no
+way to allow it but to ask again while watching. Now:
+
+- the turn keeps those sites, at most 20, with whether a command asked (`runtime/turn-site-refusals.sqlite`, cleared
+  with the conversation), and its record carries them as `refused_sites`. The reply shows "Allow for this binder" for
+  each. A site the person denied is not offered;
+- `chat_site_add` adds a site to the binder's list: the one tapped, or one the person names in the binder's Claude
+  settings, as a name or a pasted https address (`ClaudeReadConnections.siteName(typed:)` gives its one form). It is
+  for Claude alone unless `commands` says its commands too, which the reply's button sends when a command asked. What
+  names no site (another scheme or port, an IP address, a local name, a pattern, the vendor's hosts) is refused in
+  words and adds nothing;
+- an added site counts at once, in a running turn too, as a removal does. The session is told that a refused site can
+  be allowed this way, and that a site answering with a check for robots has given its own answer, which Sprava cannot
+  change.
+
+Where this came from: a suggestion a binder's Claude filed in the Improvements binder (D47) after a refusal the
+person never saw. Not built: holding the question and notifying the person when nobody is watching, and allowing a
+whole domain or every site for reading, which wait for the author's decision.
+
 **The summary.** The proxy counts, per turn and host: who reached it, the connections, the bytes each way, and how it was
 allowed (always, once, denied, no answer). The turn's line says "reached 2 sites" and opens to that list, with searches
 counted beside it ("searched the web 3 times"). The line is kept by turn in

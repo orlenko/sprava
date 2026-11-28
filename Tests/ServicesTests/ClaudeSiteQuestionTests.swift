@@ -80,4 +80,76 @@ import Testing
         #expect(try await outcome.wait() == false)
         #expect(try await f.request("chat_sites")["sites"] == .array([]))
     }
+
+    // A site refused while nobody watched is offered under the turn's reply, and allowing it there (or naming it in the
+    // binder's settings) puts it on the binder's list for the next message. One the person denied is not offered.
+    @Test func aSiteRefusedWithNoAnswerCanBeAllowedAfterwards() async throws {
+        let f = try Fixture(), (id, turn, gate) = try await running(f)
+        // Nobody has polled, so nobody is watching: refused at once, for Claude and for a command.
+        let reading = Outcome(), sending = Outcome(), denied = Outcome()
+        gate.decide("archive.example.test", .agent) { reading.set($0) }
+        gate.decide("upload.example.test", .command) { sending.set($0) }
+        #expect(try await reading.wait() == false)
+        #expect(try await sending.wait() == false)
+        // One the person sees and denies.
+        _ = try await poll(f, id)
+        gate.decide("tracker.example.test", .agent) { denied.set($0) }
+        let question = try #require(try await poll(f, id)["site_question"]?["id"])
+        _ = try await f.request("chat_site_answer", [("request_id", .str(id.uuidString)), ("question_id", question), ("answer", .str("deny"))])
+        #expect(try await denied.wait() == false)
+        _ = try await f.request("chat_stop", [("request_id", .str(id.uuidString)), ("turn_id", turn)])
+        let done = try await f.completed(id)
+        #expect(done["changes"]?["summary"]?.stringValue?.contains("Refused archive.example.test, tracker.example.test, upload.example.test") == true)
+        #expect(done["refused_sites"] == .array([.obj([("host", .str("archive.example.test")), ("commands", .bool(false))]),
+                                                 .obj([("host", .str("upload.example.test")), ("commands", .bool(true))])]))
+
+        // A pasted address is taken in the site's one form; Claude alone may read it.
+        let added = try await f.request("chat_site_add", [("host", .str("https://Archive.example.test/records?page=2"))])
+        #expect(added["added"] == .bool(true) && added["host"] == .str("archive.example.test"))
+        #expect(added["sites"]?.arrayValue?.map { $0["host"] } == [.str("archive.example.test")])
+        #expect(added["sites"]?.arrayValue?.first?["commands"] == .bool(false))
+        #expect(try await f.completed(id)["refused_sites"] == .array([.obj([("host", .str("upload.example.test")), ("commands", .bool(true))])]))
+        // Allowed for Claude alone, a command's refusal of the same site would still be offered.
+        _ = try await f.request("chat_site_add", [("host", .str("upload.example.test"))])
+        #expect(try await f.completed(id)["refused_sites"] == .array([.obj([("host", .str("upload.example.test")), ("commands", .bool(true))])]))
+        let both = try await f.request("chat_site_add", [("host", .str("upload.example.test")), ("commands", .bool(true))])
+        #expect(both["added"] == .bool(true))
+        #expect(both["sites"]?.arrayValue?.first { $0["host"] == .str("upload.example.test") }?["commands"] == .bool(true))
+        #expect(try await f.completed(id)["refused_sites"] == nil)
+
+        // What names no site is refused in words, and changes nothing.
+        for typed in ["http://plain.example.test", "192.0.2.7", "*.example.test", "api.anthropic.com", "printer.local", ""] {
+            let answer = try await f.request("chat_site_add", [("host", .str(typed))])
+            #expect(answer["added"] == .bool(false) && answer["refused"] == .str("name"), "\(typed)")
+            #expect(answer["sites"]?.arrayValue?.count == 2)
+        }
+        // The binder's list now holds both, each for who may use it; the next turn's gate reads that list.
+        let listed = try await f.request("chat_sites")["sites"]?.arrayValue ?? []
+        #expect(listed.map { [$0["host"], $0["commands"]] } == [[.str("archive.example.test"), .bool(false)], [.str("upload.example.test"), .bool(true)]])
+        // Clearing the conversation clears what its turns were refused.
+        let turnID = try #require(turn.stringValue.flatMap(UUID.init(uuidString:)))
+        gate.decide("late.example.test", .agent) { _ in }
+        _ = try await f.request("chat_clear")
+        #expect(try f.runtime.turnSites.refusals(turn: turnID).isEmpty)
+    }
+
+    @Test func whatAPersonCanStillAllowIsWhatWasRefusedWithoutTheirNo() {
+        func use(_ host: String, _ caller: AgentSiteGate.Caller, _ how: AgentSiteGate.How, reached: Int = 0, refused: Int = 1) -> AgentSiteGate.Use {
+            AgentSiteGate.Use(host: host, caller: caller, connections: reached, refused: refused, how: how)
+        }
+        let found = ClaudeTurnSites.refusals([
+            use("b.example.test", .command, .refused), use("a.example.test", .agent, .unanswered), use("a.example.test", .command, .refused),
+            use("denied.example.test", .agent, .denied), use("reached.example.test", .agent, .refused, reached: 1),
+            use("listed.example.test", .agent, .listed, reached: 2, refused: 0),
+        ])
+        #expect(found == [.init(host: "a.example.test", commands: false), .init(host: "a.example.test", commands: true), .init(host: "b.example.test", commands: true)])
+        let many = (0..<50).map { use(String(format: "s%02d.example.test", $0), .agent, .refused) }
+        #expect(ClaudeTurnSites.refusals(many).count == ClaudeTurnSites.maximumRefusals)
+    }
+
+    @Test func theSessionIsToldWhatARefusalAndARobotCheckMean() {
+        let rule = ClaudeConversationPolicy.toolRule
+        #expect(rule.contains("the person can allow it under your reply or in this binder's Claude settings"))
+        #expect(rule.contains("a check that the visitor is human"))
+    }
 }

@@ -48,15 +48,43 @@ extension ClaudeConversationRuntime {
         return .init([(key: "answered", value: .bool(gate.answer(id, answer)))])
     }
 
-    /// `chat_sites` lists the binder's sites; `chat_site_remove` removes one and lists what is left.
+    /// `chat_sites` lists the binder's sites; `chat_site_remove` removes one and lists what is left; `chat_site_add`
+    /// adds the one the person named or tapped Allow for, and lists them. An add answers `added`, with the site in its
+    /// one form as `host`, or `refused`: `name` when what was typed names no site Sprava lists, `full` at the limit.
     func sites(_ command: String, _ request: JSONObject, scope: ClaudeReadConnections.Connection) throws -> JSONObject {
+        var reply = JSONObject()
         if command == "chat_site_remove" {
             guard let host = request["host"]?.stringValue, host.utf8.count <= 253 else { throw Refused.invalidRequest }
             try connections.removeSite(scope, host: host)
         }
+        if command == "chat_site_add" {
+            guard let typed = request["host"]?.stringValue, typed.utf8.count <= 4_096,
+                  request["commands"] == nil || request["commands"]?.boolValue != nil else { throw Refused.invalidRequest }
+            let commands = request["commands"] == .bool(true)
+            if let host = ClaudeReadConnections.siteName(typed: typed) {
+                do {
+                    try connections.allowSite(scope, host: host, commands: commands)
+                    // The replies that offered it stop offering it; a list that could not be changed only repeats the offer.
+                    try? turnSites.forget(conversation: scope.id, host: host, commands: commands)
+                    reply.set("added", .bool(true)); reply.set("host", .str(host))
+                } catch ClaudeReadConnections.Refused.tooManySites {
+                    reply.set("added", .bool(false)); reply.set("refused", .str("full"))
+                }
+            } else {
+                reply.set("added", .bool(false)); reply.set("refused", .str("name"))
+            }
+        }
         let rows: [JSONValue] = try connections.sites(scope).map { site in
             .obj([("host", .str(site.host)), ("commands", .bool(site.commands)), ("added", .str(ISOTime.string(site.added)))])
         }
-        return .init([(key: "sites", value: .array(rows))])
+        reply.set("sites", .array(rows))
+        return reply
+    }
+
+    /// The sites a turn was refused that the person can allow now, for its reply: `host`, and `commands` when a command
+    /// asked. Hosts go to the app only.
+    nonisolated func refusedSitesJSON(turn: UUID) -> JSONValue? {
+        guard let refused = try? turnSites.refusals(turn: turn), !refused.isEmpty else { return nil }
+        return .array(refused.map { .obj([("host", .str($0.host)), ("commands", .bool($0.commands))]) })
     }
 }
