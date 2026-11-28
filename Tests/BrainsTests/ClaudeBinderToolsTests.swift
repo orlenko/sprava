@@ -494,7 +494,9 @@ import Testing
         // Commands find the proxy in every spelling they read; nothing tells them to go around it.
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] { #expect(tools.environment[name] == "http://127.0.0.1:4242") }
         #expect(tools.environment["NODE_USE_ENV_PROXY"] == "1" && tools.environment["NO_PROXY"] == nil && tools.environment["no_proxy"] == nil)
-        #expect(tools.environment["BASH_DEFAULT_TIMEOUT_MS"] == "240000")
+        // A command runs as long as in a terminal session, and a session with tools has no limit on spend (D52).
+        #expect(tools.environment["BASH_DEFAULT_TIMEOUT_MS"] == "1800000" && tools.environment["BASH_MAX_TIMEOUT_MS"] == "7200000")
+        #expect(!tools.arguments.contains("--max-budget-usd"))
         #expect(!tools.arguments.contains("*") && !tools.arguments.contains("Task"))
         let allowed = try #require(tools.arguments.firstIndex(of: "--allowedTools").map { tools.arguments[$0 + 1] })
         #expect(allowed.split(separator: ",").contains("WebFetch") && allowed.split(separator: ",").contains("WebSearch"))

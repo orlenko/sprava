@@ -257,7 +257,8 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                 var shown = Self.activityLine(doing: nil, steps: 0, elapsed: .zero)
                 var asked: ChatSiteQuestion?
                 continuation.yield(.activity(shown))
-                defer { continuation.finish() }
+                // However the watching ends, a line Claude asked with in the binder's browser goes with it.
+                defer { BinderBrowser.existing(binder: turn.binderID)?.turnEnded(); continuation.finish() }
                 while !Task.isCancelled {
                     do {
                         let value = try await self.client.command("chat_poll", binder: folder, [("request_id", .str(turn.requestID.uuidString))])
@@ -289,6 +290,14 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                             if line != shown { shown = line; continuation.yield(.activity(line)) }
                             let question = Self.siteQuestion(value)
                             if question != asked { asked = question; continuation.yield(.siteQuestion(question)) }
+                            // What a browser tool of this turn waits for: done in the binder's browser, once per request.
+                            if let wanted = BinderBrowser.request(value) {
+                                BinderBrowser.of(binder: turn.binderID, name: folder.lastPathComponent).take(wanted) { [weak self] id, result in
+                                    // Arrived when the runtime answered at all: it settles the call or says it no longer waits.
+                                    (try? await self?.client.command("chat_browser_result", binder: folder,
+                                        [("request_id", .str(turn.requestID.uuidString)), ("id", .str(id.uuidString))] + result, timeout: 30)) != nil
+                                }
+                            }
                         default: throw ChatCommandFailure.unavailable
                         }
                         try await Task.sleep(for: .milliseconds(750))

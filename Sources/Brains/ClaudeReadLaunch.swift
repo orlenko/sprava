@@ -27,6 +27,9 @@ package enum ClaudeReadLaunch {
         package var customMirror: Mirror { Mirror(self, children: ["folder": folder.path, "proxyPort": proxyPort, "variables": variables.count]) }
     }
     static let tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"]
+    /// How long one command of a binder's session may run, in seconds: by default, and at most when Claude asks for
+    /// longer. A turn's own limit on silence has to be longer than `most` (`ClaudeNativeConversation`).
+    package static let commandSeconds = (usual: 30 * 60, most: 2 * 60 * 60)
     /// The agent's shell is a whole one (decisions.md D36): what holds it is the sandbox, not a list of commands. Its programs are those
     /// the system or Homebrew installed (`programFolders`), and nothing written to the binder or the session's home can run or load. It can
     /// start other programs, and through a program able to make arbitrary system calls read what the person's other programs show in their
@@ -148,8 +151,10 @@ package enum ClaudeReadLaunch {
             // Every spelling clients read, and Node's switch to read them; a program that ignores them cannot connect at all.
             for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] { environment[name] = proxy }
             environment["NODE_USE_ENV_PROXY"] = "1"
-            // A command may wait up to two minutes on the person's answer about a site; the turn's inactivity limit is five.
-            environment["BASH_DEFAULT_TIMEOUT_MS"] = "240000"
+            // A command runs as long as it would in the person's terminal session (decisions.md D52): thirty minutes
+            // unless Claude asks for more, and up to two hours when it does. The person stops a turn that should end.
+            environment["BASH_DEFAULT_TIMEOUT_MS"] = String(commandSeconds.usual * 1000)
+            environment["BASH_MAX_TIMEOUT_MS"] = String(commandSeconds.most * 1000)
             // The person's token stays with the agent process. A process's environment can be read by another of the same user
             // whatever the sandbox says, so with commands running it arrives by pipe and is in no environment; the CLI also
             // strips such names from what its commands inherit.
@@ -173,7 +178,7 @@ package enum ClaudeReadLaunch {
                     "--safe-mode", "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--replay-user-messages"] + toolArguments + [
                     "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers,
-                    "--settings", "{\"disableAllHooks\":true}", "--model", model.rawValue, "--max-budget-usd", reach == nil ? "2" : "10",
+                    "--settings", "{\"disableAllHooks\":true}", "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
         return ClaudeReadOnlyTurn.Launch(executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,

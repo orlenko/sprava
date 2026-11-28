@@ -688,6 +688,20 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D53 decided (2026-11-28, the author: "we want a browser built in").** A binder has a browser that the person
+  and the binder's agent share. Why: a site that answers automated requests with a check that the visitor is human,
+  or that needs a sign-in, refuses WebFetch and commands alike, and a terminal agent gets past it by opening a
+  browser the person can use; a binder's session suggested exactly that (D47) after it could neither install a
+  browser driver nor open a window. How: a window in the app with a web view per binder, whose cookies and site
+  data are the binder's own and last between conversations; four tools for a session with tools (open an address,
+  read the page's text, run a script in the page, ask the person to do something there and wait for Done). A tool
+  call waits in the runtime, the app picks the request up with the poll it already watches a turn with and brings
+  the result back (conversation.md 18.3.4). No question and no list (D52): the session opens any address and runs
+  any script in a page, as a terminal agent driving a browser does. Sprava's own part: nothing of a page goes into
+  a log, a notification or the heartbeat. Not chosen: a browser driver installed into the session (a download per
+  binder, and a window the person cannot reach from Sprava); using the person's own Safari or Chrome with their
+  whole set of sign-ins (the author did not ask for that, and a binder's browser that keeps its own is enough for
+  the case); a browser in the runtime, which has no window for the person to pass a check in.
 - **P6, P7, C4** (holos as the capture producer, and its mapping): replaced by P12; holos is one adapter among many.
 - **P21** (a manager agent, open): settled by D22 (an agent per binder) and D26 (no agent for the overall view).
 - **A6** (encryption through cmirror): replaced by A11 and A12.
