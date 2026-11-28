@@ -30,11 +30,12 @@ final class PersonEnvironment: @unchecked Sendable {
         return shell.hasPrefix("/") ? shell : nil
     }
 
-    /// What commands get: the shell's exports cut by `CommandVariables.passable`. When the shell cannot be read now,
-    /// what it gave last time in this run of the runtime.
+    /// What commands get: the shell's exports cut by `CommandVariables.passable`, with the person's own path, home,
+    /// temporary folder, developer folder and ssh agent, which an open session's commands use as their terminal does
+    /// (decisions.md D52). When the shell cannot be read now, what it gave last time in this run of the runtime.
     func forCommands() -> [String: String] {
         guard let read = read() else { return lock.withLock { last } }
-        let kept = CommandVariables.passable(read)
+        let kept = CommandVariables.passable(read, personal: true)
         lock.withLock { last = kept }
         return kept
     }

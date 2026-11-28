@@ -169,6 +169,17 @@ import Testing
         #expect(rule.contains("a check that the visitor is human"))
     }
 
+    // An open session (decisions.md D52) is told what it can do, so it does not hold back or report walls that are
+    // gone: the person's own shell, other folders, direct connections, key files.
+    @Test func theSessionIsToldItIsOpen() {
+        let rule = ClaudeConversationPolicy.toolRule
+        for words in ["Your shell is the person's own", "You can read and write outside this binder", "connect directly",
+                      "Undo covers only what you change inside this binder", "Key files (.env, private keys, tokens) can be read"] {
+            #expect(rule.contains(words), "\(words)")
+        }
+        for words in ["You cannot reach other folders", "cannot be read here", "try to get past a wall"] { #expect(!rule.contains(words), "\(words)") }
+    }
+
     // Through a running turn: a question shown and never answered, then tried again by the session, is still offered
     // when the turn ends.
     @Test func aSiteTriedAgainAfterNoAnswerIsStillOffered() async throws {

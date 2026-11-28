@@ -45,7 +45,9 @@ import Testing
         }
         let given = environment.forCommands()
         #expect(given["EXAMPLE_SERVICE_KEY"] == value && given["EXAMPLE_REGION"] == "north")
-        for name in ["PATH", "HOME", "SHELL", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "EXAMPLE_LINES", "PWD"] { #expect(given[name] == nil) }
+        // The person's own path and home go along, for an open session's commands (decisions.md D52).
+        #expect(given["PATH"]?.hasPrefix("/invented/bin:") == true && given["HOME"] == NSHomeDirectory())
+        for name in ["SHELL", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "EXAMPLE_LINES", "PWD"] { #expect(given[name] == nil) }
         #expect(CommandVariables.usable(given))
     }
 
