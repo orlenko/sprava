@@ -132,6 +132,47 @@ import Testing
         #expect(gate.uses.last == AgentSiteGate.Use(host: "tracker.example.test", caller: .agent, refused: 2, how: .denied))
     }
 
+    // Two questions about one host, Claude's and a command's. The person's Deny is for the host: it ends both, and it
+    // stands for the rest of the turn whoever tries again, also when one of the two had already run out of time.
+    @Test func aDenyStandsForTheHostWhateverElseWasAskedAboutIt() throws {
+        // Deny on the first question ends the second without showing it.
+        let gate = Self.gate(timeout: 0.3)
+        _ = gate.question()
+        let reading = ask(gate, "both.example.test"), sending = ask(gate, "both.example.test", .command)
+        let first = try #require(gate.question())
+        #expect(first.caller == .agent)
+        #expect(gate.answer(first.id, .deny))
+        #expect(reading.wait() == false && sending.wait() == false)
+        #expect(gate.question() == nil)
+        #expect(ask(gate, "both.example.test").wait() == false)
+        #expect(ask(gate, "both.example.test", .command).wait() == false)
+        #expect(gate.personDenied == ["both.example.test"])
+        #expect(gate.uses.map(\.how) == [.denied, .denied])
+
+        // Claude's question runs out of time; the command's is then shown and denied. Tried again, both read denied.
+        let late = Self.gate(timeout: 0.3)
+        _ = late.question()
+        let slow = ask(late, "both.example.test"), after = ask(late, "both.example.test", .command)
+        _ = late.question()
+        #expect(slow.wait() == false)
+        #expect(late.personDenied.isEmpty)
+        let second = try #require(late.question())
+        #expect(second.caller == .command)
+        #expect(late.answer(second.id, .deny))
+        #expect(after.wait() == false)
+        #expect(ask(late, "both.example.test").wait() == false)
+        #expect(ask(late, "both.example.test", .command).wait() == false)
+        #expect(late.personDenied == ["both.example.test"])
+        #expect(late.uses.map(\.how) == [.denied, .denied])
+
+        // A silence alone is never the person's no.
+        let quiet = Self.gate(timeout: 0.2)
+        _ = quiet.question()
+        let held = ask(quiet, "slow.example.test")
+        _ = quiet.question()
+        #expect(held.wait() == false && quiet.personDenied.isEmpty)
+    }
+
     @Test func aWaitingQuestionIsNotTimedWhileTheFirstIsShown() throws {
         let gate = Self.gate(timeout: 0.3)
         _ = gate.question()
