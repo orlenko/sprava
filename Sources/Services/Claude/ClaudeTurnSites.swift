@@ -36,8 +36,9 @@ final class ClaudeTurnSites: Sendable {
     /// What of a turn's uses the person can still allow: a site never reached in the turn and refused with no answer
     /// of theirs (nobody watching, no answer in time, the turn's limits). One they denied is not offered again, for
     /// Claude or for a command: the gate's Deny is for the host, whoever asked.
-    static func refusals(_ uses: [AgentSiteGate.Use]) -> [Refusal] {
-        let denied = Set(uses.filter { $0.how == .denied }.map(\.host))
+    /// `personDenied` is the gate's own record of the hosts they said Deny to; a use that reads denied counts as well.
+    static func refusals(_ uses: [AgentSiteGate.Use], personDenied: Set<String> = []) -> [Refusal] {
+        let denied = personDenied.union(uses.filter { $0.how == .denied }.map(\.host))
         var found: [Refusal] = []
         for use in uses where use.connections == 0 && use.refused > 0 && (use.how == .refused || use.how == .unanswered) && !denied.contains(use.host) {
             let refusal = Refusal(host: use.host, commands: use.caller == .command)
@@ -64,12 +65,12 @@ final class ClaudeTurnSites: Sendable {
         }
     }
 
-    func note(conversation: UUID, turn: UUID, uses: [AgentSiteGate.Use], searches: Int) throws {
+    func note(conversation: UUID, turn: UUID, uses: [AgentSiteGate.Use], personDenied: Set<String> = [], searches: Int) throws {
         guard let line = Self.line(uses, searches: searches) else { return }
         try store.write { t in
             try t.execute("INSERT OR REPLACE INTO turn_sites VALUES (?, ?, ?)", .text(turn.uuidString), .text(conversation.uuidString), .text(line))
         }
-        let refused = Self.refusals(uses)
+        let refused = Self.refusals(uses, personDenied: personDenied)
         guard !refused.isEmpty else { return }
         try refusals.write { t in
             for refusal in refused {

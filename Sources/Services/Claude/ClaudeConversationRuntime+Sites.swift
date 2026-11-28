@@ -19,7 +19,7 @@ extension ClaudeConversationRuntime {
     /// The turn's sites and searches, kept before its phase is reported so the line arrives with the reply. Once per turn.
     func noteSites(_ record: ConversationTurnStore.Record, gate: AgentSiteGate?, driver: Driver?) {
         guard let gate, (try? turnSites.line(turn: record.turnID)) == nil else { return }
-        try? turnSites.note(conversation: record.conversationID, turn: record.turnID, uses: gate.uses, searches: driver?.searches() ?? 0)
+        try? turnSites.note(conversation: record.conversationID, turn: record.turnID, uses: gate.uses, personDenied: gate.personDenied, searches: driver?.searches() ?? 0)
     }
 
     /// The turn's counts by code (decisions.md D47): the scripts its commands started and the sites refused. Once per

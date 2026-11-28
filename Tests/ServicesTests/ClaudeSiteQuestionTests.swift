@@ -151,6 +151,9 @@ import Testing
         let mixed = ClaudeTurnSites.refusals([use("both.example.test", .command, .refused), use("both.example.test", .agent, .denied),
                                               use("other.example.test", .command, .refused), use("late.example.test", .agent, .unanswered)])
         #expect(mixed == [.init(host: "late.example.test", commands: false), .init(host: "other.example.test", commands: true)])
+        // The gate's own record of a Deny leaves the host out even where no use reads denied.
+        #expect(ClaudeTurnSites.refusals([use("said.example.test", .command, .unanswered), use("kept.example.test", .agent, .refused)],
+                                         personDenied: ["said.example.test"]) == [.init(host: "kept.example.test", commands: false)])
         // Tried again after nobody answered, a site is still offered: the gate records each try as unanswered.
         #expect(ClaudeTurnSites.refusals([use("slow.example.test", .agent, .unanswered, refused: 3), use("slow.example.test", .command, .unanswered)])
                 == [.init(host: "slow.example.test", commands: false), .init(host: "slow.example.test", commands: true)])
@@ -182,5 +185,33 @@ import Testing
         try f.runtime.turnSites.note(conversation: UUID(), turn: turnID, uses: gate.uses, searches: 0)
         _ = try await f.request("chat_stop", [("request_id", .str(id.uuidString)), ("turn_id", turn)])
         #expect(try await f.completed(id)["refused_sites"] == .array([.obj([("host", .str("slow.example.test")), ("commands", .bool(false))])]))
+    }
+
+    // Two questions about one site, one denied and one out of time, then the denied caller tries again: the turn's
+    // record offers that site to nobody, in either order.
+    @Test func aDeniedSiteIsNotOfferedAfterItsOtherQuestionRanOutOfTime() async throws {
+        for denyFirst in [true, false] {
+            let gate = AgentSiteGate(asks: true, timeout: 0.3, listed: { _, _ in false }, remember: { _, _ in false })
+            _ = gate.question()
+            let reading = Outcome(), sending = Outcome(), again = Outcome(), other = Outcome()
+            gate.decide("both.example.test", .agent) { reading.set($0) }
+            gate.decide("both.example.test", .command) { sending.set($0) }
+            gate.decide("other.example.test", .agent) { other.set($0) }
+            let first = try #require(gate.question())
+            if denyFirst {
+                #expect(gate.answer(first.id, .deny))
+            } else {
+                #expect(try await reading.wait() == false)
+                var next = try #require(gate.question())
+                for _ in 0..<100 where next.caller != .command { try await Task.sleep(for: .milliseconds(10)); next = try #require(gate.question()) }
+                #expect(gate.answer(next.id, .deny))
+            }
+            #expect(try await sending.wait() == false)
+            gate.decide("both.example.test", denyFirst ? .agent : .command) { again.set($0) }
+            #expect(try await again.wait() == false)
+            gate.end()
+            #expect(try await other.wait() == false)
+            #expect(ClaudeTurnSites.refusals(gate.uses, personDenied: gate.personDenied) == [.init(host: "other.example.test", commands: false)], "deny first: \(denyFirst)")
+        }
     }
 }
