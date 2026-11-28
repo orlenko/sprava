@@ -194,4 +194,35 @@ import Testing
         #expect(try status("model.example.test") == "403")
         #expect(try status("other.example.test") == "403")
     }
+
+    // A turn per binder at once (decisions.md D52): two agents use the proxy side by side, and a command's connection
+    // is judged by the gate of the session whose sandbox it runs in, never by the other binder's.
+    @Test func twoAgentsSideBySideEachReachTheirOwnBindersSites() throws {
+        let upstream = try Upstream(); defer { upstream.listener.cancel() }
+        let proxy = try AgentEgressProxy(allowed: ["model.example.test"], upstreamPort: upstream.port, resolve: { _ in [.ipv4(.loopback)] })
+        defer { proxy.stop() }
+        let one = try ClaudeBinderToolsTests.Fixture(proxyPort: proxy.port); defer { one.clean() }
+        let two = try ClaudeBinderToolsTests.Fixture(proxyPort: proxy.port); defer { two.clean() }
+        func status(_ f: ClaudeBinderToolsTests.Fixture, _ host: String) throws -> String {
+            let out = f.binder.appendingPathComponent("connect-\(UUID().uuidString).txt")
+            _ = try f.allowed("curl -sS -m 3 --proxy http://127.0.0.1:\(proxy.port) https://\(host)/ -o /dev/null -w '%{http_connect}' > '\(out.path)' || true")
+            return (try? String(contentsOf: out, encoding: .utf8)) ?? ""
+        }
+        // The second agent is another process: anything that lives through the test.
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/bin/sleep"); other.arguments = ["60"]
+        try other.run(); defer { other.terminate() }
+        proxy.authorize(getpid(), session: one.session, gate: Self.gate { host, _ in host == "one.example.test" })
+        proxy.authorize(other.processIdentifier, session: two.session, gate: Self.gate { host, _ in host == "two.example.test" })
+        #expect(try status(one, "one.example.test") == "200" && status(one, "two.example.test") == "403")
+        #expect(try status(two, "two.example.test") == "200" && status(two, "one.example.test") == "403")
+        // The second turn's gate arrives later and replaces only its own.
+        proxy.use(Self.gate { host, _ in host == "late.example.test" }, for: other.processIdentifier)
+        #expect(try status(two, "late.example.test") == "200" && status(two, "two.example.test") == "403")
+        #expect(try status(one, "one.example.test") == "200" && status(one, "late.example.test") == "403")
+        // An agent that ended is let nothing through; the other goes on.
+        proxy.release(other.processIdentifier)
+        #expect(try status(two, "late.example.test") == "403")
+        #expect(try status(one, "one.example.test") == "200")
+    }
 }
