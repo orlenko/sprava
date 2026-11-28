@@ -110,6 +110,28 @@ import Testing
         #expect(gate.question() == nil)
     }
 
+    // A question nobody answered refuses the site for the rest of the turn, as a Deny does, but it stays on record as
+    // unanswered however often the session tries again, for Claude and for a command: a silence is not the person's no.
+    @Test func aSiteNobodyAnsweredAboutStaysUnansweredWhenTriedAgain() throws {
+        let gate = Self.gate(timeout: 0.2)
+        _ = gate.question()
+        let first = ask(gate, "archive.example.test")
+        _ = gate.question()
+        #expect(first.wait() == false)
+        #expect(ask(gate, "archive.example.test").wait() == false)
+        #expect(ask(gate, "archive.example.test", .command).wait() == false)
+        #expect(gate.question() == nil)
+        #expect(gate.uses == [AgentSiteGate.Use(host: "archive.example.test", caller: .agent, refused: 2, how: .unanswered),
+                              AgentSiteGate.Use(host: "archive.example.test", caller: .command, refused: 1, how: .unanswered)])
+        // The person's own no is recorded as that, again and again.
+        _ = gate.question()
+        let other = ask(gate, "tracker.example.test")
+        #expect(gate.answer(try #require(gate.question()).id, .deny))
+        #expect(other.wait() == false)
+        #expect(ask(gate, "tracker.example.test").wait() == false)
+        #expect(gate.uses.last == AgentSiteGate.Use(host: "tracker.example.test", caller: .agent, refused: 2, how: .denied))
+    }
+
     @Test func aWaitingQuestionIsNotTimedWhileTheFirstIsShown() throws {
         let gate = Self.gate(timeout: 0.3)
         _ = gate.question()
