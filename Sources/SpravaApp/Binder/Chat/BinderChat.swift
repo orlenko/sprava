@@ -37,6 +37,8 @@ final class BinderChat: ObservableObject {
         /// A site new to the binder that the reply waits on the person to allow or refuse.
         var siteQuestion: ChatSiteQuestion?
         var changes: [ChatBinderChange] = []
+        /// Sites this turn was refused that the person can allow for the binder now.
+        var refusedSites: [ChatRefusedSite] = []
         /// A person's line: the request id a retry repeats. A reply: the request id of the line it answers.
         var requestID: UUID?
         /// Why this reply did not finish, and what the person can do about it.
@@ -272,6 +274,8 @@ final class BinderChat: ObservableObject {
                     entry.changes.append(Self.bounded(change))
                 }
                 changed(folder)
+            case .refusedSites(let sites):
+                update(reply, in: key) { $0.refusedSites = Self.bounded(sites) }
             case .finished(let how):
                 update(reply, in: key) { $0.state = how == .replied ? .replied : .stopped }
                 ended = true
@@ -344,6 +348,31 @@ final class BinderChat: ObservableObject {
             // Shown again, so the person can answer before it times out: polling repeats only a question that changed.
             update(entry.id, in: key) { if $0.siteQuestion == nil, $0.state == .replying { $0.siteQuestion = question } }
             threads[key]?.message = "Could not pass on your answer: \(Self.words(error))"
+        }
+    }
+
+    /// The most refused sites one reply offers, and what a host may be; the rest are in the turn's line.
+    nonisolated static let maximumRefusedSites = 20
+    nonisolated static func bounded(_ sites: [ChatRefusedSite]) -> [ChatRefusedSite] {
+        Array(sites.filter { (1...253).contains($0.host.utf8.count) }.prefix(maximumRefusedSites))
+    }
+
+    /// The person's tap on Allow for a site a turn was refused: the binder keeps it, and every reply on the page stops
+    /// offering it. A site allowed for Claude's reading is still offered where a command asked for it.
+    func allow(_ site: ChatRefusedSite) async {
+        guard let folder, let commands, let binder = binderID(folder) else { return }
+        let key = key(folder)
+        do {
+            guard try await commands.allowSite(binderID: binder, site: site) else {
+                threads[key]?.message = "\(site.host) was not added: this binder's list of sites is full. Remove one in the binder's Claude settings."
+                return
+            }
+            for index in threads[key]?.entries.indices ?? 0..<0 {
+                threads[key]?.entries[index].refusedSites.removeAll { $0.host == site.host && (site.byCommand || !$0.byCommand) }
+            }
+            threads[key]?.message = "\(site.host) is allowed for this binder. Ask again and Claude can \(site.byCommand ? "use" : "read") it."
+        } catch {
+            threads[key]?.message = "Could not allow \(site.host): \(Self.words(error))"
         }
     }
 

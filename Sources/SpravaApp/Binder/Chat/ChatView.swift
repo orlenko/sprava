@@ -167,6 +167,7 @@ private struct EntryView: View {
                     }
                 }
             }
+            ForEach(entry.refusedSites) { site in RefusedSiteView(site: site, chat: chat) }
             if entry.changesCut {
                 Text("More changes were made than this page shows; the binder's history has them all.")
                     .font(.caption).foregroundStyle(.secondary)

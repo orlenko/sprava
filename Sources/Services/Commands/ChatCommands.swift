@@ -32,6 +32,16 @@ public struct ChatSiteQuestion: Sendable, Equatable {
 }
 public enum ChatSiteAnswer: String, Sendable, Equatable { case once, always, deny }
 
+/// A site a turn was refused with no answer from the person, which they can allow for the binder under the reply
+/// (conversation.md 18.3.1, "Allowing afterwards"). The host is for this binder's page only.
+public struct ChatRefusedSite: Sendable, Equatable, Identifiable {
+    public let host: String
+    /// A command asked, not Claude reading: allowing it lets commands use it too.
+    public let byCommand: Bool
+    public var id: String { (byCommand ? "command " : "reads ") + host }
+    public init(host: String, byCommand: Bool) { self.host = host; self.byCommand = byCommand }
+}
+
 /// Text is for this binder's UI only, never logging, notifications or the heartbeat (§3.3).
 /// End-of-stream without finished/failed is an incomplete turn, never a successful reply.
 public enum ChatReplyEvent: Sendable, Equatable {
@@ -40,6 +50,8 @@ public enum ChatReplyEvent: Sendable, Equatable {
     /// The question the turn waits on now, or nil once there is none.
     case siteQuestion(ChatSiteQuestion?)
     case binderChanged(ChatBinderChange)
+    /// The sites the turn was refused that the person can still allow, sent once the turn has ended.
+    case refusedSites([ChatRefusedSite])
     case finished(ChatTurnCompletion)
     case failed(ChatCommandFailure)
 }
@@ -63,13 +75,16 @@ public struct ChatCommands: Sendable {
     public typealias Send = @Sendable (ChatSendRequest) async throws -> ChatTurn
     public typealias Interrupt = @Sendable (_ binderID: String, _ turnID: UUID) async throws -> Void
     public typealias AnswerSite = @Sendable (_ binderID: String, _ turnID: UUID, _ question: UUID, _ answer: ChatSiteAnswer) async throws -> Void
+    /// Adds a site to the binder's list; false when the binder's list would not take it.
+    public typealias AllowSite = @Sendable (_ binderID: String, _ site: ChatRefusedSite) async throws -> Bool
     public static let maximumLineBytes = 4 * 1024 * 1024
     public static let maximumAttachments = 64
     private let sendLine: Send
     private let interruptTurn: Interrupt
     private let answerSiteQuestion: AnswerSite?
-    public init(send: @escaping Send, interrupt: @escaping Interrupt, answerSite: AnswerSite? = nil) {
-        sendLine = send; interruptTurn = interrupt; answerSiteQuestion = answerSite
+    private let allowRefusedSite: AllowSite?
+    public init(send: @escaping Send, interrupt: @escaping Interrupt, answerSite: AnswerSite? = nil, allowSite: AllowSite? = nil) {
+        sendLine = send; interruptTurn = interrupt; answerSiteQuestion = answerSite; allowRefusedSite = allowSite
     }
     public func send(_ request: ChatSendRequest) async throws -> ChatTurn {
         guard Self.validID(request.binderID), request.text.utf8.count <= Self.maximumLineBytes,
@@ -93,6 +108,11 @@ public struct ChatCommands: Sendable {
     public func answerSite(binderID: String, turnID: UUID, question: UUID, answer: ChatSiteAnswer) async throws {
         guard Self.validID(binderID), let answerSiteQuestion else { throw ChatCommandFailure.invalidRequest }
         try await perform { try await answerSiteQuestion(binderID, turnID, question, answer) }
+    }
+    /// The person's tap on Allow for a site an earlier turn was refused.
+    public func allowSite(binderID: String, site: ChatRefusedSite) async throws -> Bool {
+        guard Self.validID(binderID), (1...253).contains(site.host.utf8.count), let allowRefusedSite else { throw ChatCommandFailure.invalidRequest }
+        return try await perform { try await allowRefusedSite(binderID, site) }
     }
     private static func validID(_ id: String) -> Bool {
         !id.isEmpty && id.utf8.count <= 1024 && !id.contains("/") && !id.contains("\\") &&
