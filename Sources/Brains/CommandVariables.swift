@@ -21,6 +21,17 @@ package enum CommandVariables {
         "PWD", "OLDPWD", "SHLVL", "_", "COLUMNS", "LINES", "DISPLAY", "SSH_AUTH_SOCK", "SECURITYSESSIONID", "COMMAND_MODE",
         "MALLOCNANOZONE", "LAUNCHINSTANCEID",
     ]
+    /// Where the person's own programs, settings and keys are found: their path, their home, their temporary folder,
+    /// their developer folder and their ssh agent, under exactly these names. An open session's commands get these, so
+    /// `git`, `gh`, `ssh` and what the person installed work as in their terminal (decisions.md D52). A session kept
+    /// inside its binder does not: its walls close those places, and its commands keep the home and path Sprava gives.
+    package static let personal: Set<String> = ["PATH", "HOME", "TMPDIR", "DEVELOPER_DIR", "SSH_AUTH_SOCK"]
+
+    /// What of a set a session's commands are given: all of it when the session is open, and all but `personal` when
+    /// it is kept inside its binder.
+    package static func given(_ variables: [String: String], open: Bool) -> [String: String] {
+        open ? variables : variables.filter { !personal.contains($0.key) }
+    }
     static let reservedPrefixes = ["CLAUDE_", "CLAUDECODE", "ANTHROPIC_", "DYLD_", "LD_", "LC_", "TERM", "XPC_", "__", "ITERM_"]
 
     /// Whether a name can be given to commands: one the shell can hold, and none Sprava sets or leaves out.
@@ -42,11 +53,12 @@ package enum CommandVariables {
 
     /// What of an environment goes to commands: every variable whose name and value are taken, in the order of their
     /// names up to the limits, so the same environment always gives the same set.
-    package static func passable(_ environment: [String: String]) -> [String: String] {
+    /// With `personal`, the names in `personal` are kept as well, for a session that may be open.
+    package static func passable(_ environment: [String: String], personal: Bool = false) -> [String: String] {
         var kept: [String: String] = [:]
         var bytes = 0
         for name in environment.keys.sorted() where kept.count < maximumCount {
-            guard let value = environment[name], takes(name: name), takes(value: value) else { continue }
+            guard let value = environment[name], takes(name: name) || (personal && Self.personal.contains(name)), takes(value: value) else { continue }
             let size = name.utf8.count + value.utf8.count
             guard bytes + size <= maximumBytes else { continue }
             bytes += size
@@ -64,6 +76,6 @@ package enum CommandVariables {
 
     /// Whether a whole set can be given to a session's commands: only what `passable` would keep.
     package static func usable(_ variables: [String: String]) -> Bool {
-        passable(variables).count == variables.count
+        passable(variables, personal: true).count == variables.count
     }
 }

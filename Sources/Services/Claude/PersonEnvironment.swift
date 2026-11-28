@@ -30,11 +30,12 @@ final class PersonEnvironment: @unchecked Sendable {
         return shell.hasPrefix("/") ? shell : nil
     }
 
-    /// What commands get: the shell's exports cut by `CommandVariables.passable`. When the shell cannot be read now,
-    /// what it gave last time in this run of the runtime.
+    /// What commands get: the shell's exports cut by `CommandVariables.passable`, with the person's own path, home,
+    /// temporary folder, developer folder and ssh agent, which an open session's commands use as their terminal does
+    /// (decisions.md D52). When the shell cannot be read now, what it gave last time in this run of the runtime.
     func forCommands() -> [String: String] {
         guard let read = read() else { return lock.withLock { last } }
-        let kept = CommandVariables.passable(read)
+        let kept = CommandVariables.passable(read, personal: true)
         lock.withLock { last = kept }
         return kept
     }
@@ -54,9 +55,12 @@ final class PersonEnvironment: @unchecked Sendable {
         let home = NSHomeDirectory(), user = NSUserName()
         // `printf` and `;` mean the same in zsh, bash, sh and fish; `env -0` ends each variable with a NUL, so a value
         // with line breaks cannot pass for two variables.
+        var start = ["HOME": home, "USER": user, "LOGNAME": user, "SHELL": shell, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        // The ssh agent of the login session, which macOS gives every program it starts and no profile exports: a
+        // terminal's shell has it the same way, and an open session's `git` and `ssh` need it (decisions.md D52).
+        if let agent = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"], agent.hasPrefix("/") { start["SSH_AUTH_SOCK"] = agent }
         let pid = Self.start(shell, arguments: ["-l", "-i", "-c", "printf %s \(mark); /usr/bin/env -0; printf %s \(mark)"],
-                             environment: ["HOME": home, "USER": user, "LOGNAME": user, "SHELL": shell, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"],
-                             directory: home, output: ends[1])
+                             environment: start, directory: home, output: ends[1])
         close(ends[1])
         guard let pid else { return nil }
         defer { Self.end(pid) }
