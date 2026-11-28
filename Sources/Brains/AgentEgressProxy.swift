@@ -19,7 +19,8 @@ package final class AgentEgressProxy: @unchecked Sendable {
     private let upstreamPort: UInt16
     private let resolve: @Sendable (String) -> [NWEndpoint.Host]?
     private let lock = NSLock()
-    private var agent: (pid: pid_t, session: UUID?, gate: AgentSiteGate?)?
+    /// The agents that may use the proxy now, by process: one per binder with a turn running (decisions.md D52).
+    private var agents: [pid_t: (session: UUID?, gate: AgentSiteGate?)] = [:]
     private let queue = DispatchQueue(label: "sprava.agent-egress")
     private let listener: NWListener
     package private(set) var port: UInt16 = 0
@@ -53,16 +54,25 @@ package final class AgentEgressProxy: @unchecked Sendable {
 
     package func stop() { listener.cancel() }
 
-    /// The one agent that may use the proxy from now on, the session whose sandbox holds its commands, and the turn's gate
-    /// to the binder's sites. The runtime runs one conversation with tools at a time. Without a session, its commands are
-    /// never found; without a gate, no site is reached.
+    /// An agent that may use the proxy from now on, the session whose sandbox holds its commands, and the turn's gate
+    /// to the binder's sites. Each binder's turn has its own agent, and they run side by side: a connection belongs to
+    /// the agent whose process, or whose session's command, holds its other end. Without a session, an agent's commands
+    /// are never found; without a gate, no site is reached. An agent whose process has ended is forgotten here.
     package func authorize(_ pid: pid_t, session: UUID? = nil, gate: AgentSiteGate? = nil) {
-        lock.withLock { agent = (pid, session, gate) }
+        lock.withLock {
+            agents = agents.filter { kill($0.key, 0) == 0 || errno != ESRCH }
+            agents[pid] = (session, gate)
+        }
     }
 
-    /// The turn's gate for the agent `pid`, once the runtime has made it; a later agent's gate is never replaced.
+    /// The agent `pid` has ended: nothing is let through for it any more.
+    package func release(_ pid: pid_t) {
+        lock.withLock { agents[pid] = nil }
+    }
+
+    /// The turn's gate for the agent `pid`, once the runtime has made it; another agent's gate is never replaced.
     package func use(_ gate: AgentSiteGate, for pid: pid_t) {
-        lock.withLock { if agent?.pid == pid { agent?.gate = gate } }
+        lock.withLock { if agents[pid] != nil { agents[pid]?.gate = gate } }
     }
 
     /// Whether `pid` holds the local end of a TCP connection from `port`.
@@ -82,13 +92,19 @@ package final class AgentEgressProxy: @unchecked Sendable {
         return false
     }
 
-    /// Who holds the client's end, with the turn's gate, or nil: the agent itself, else a process in its session's sandbox.
+    /// Who holds the client's end, with its turn's gate, or nil: one of the agents itself, else a process in the sandbox
+    /// of one agent's session.
     private func caller(of client: NWConnection) -> (Caller, AgentSiteGate?)? {
-        guard case .hostPort(_, let port) = client.endpoint, let agent = lock.withLock({ agent }) else { return nil }
-        if Self.holdsConnection(agent.pid, fromPort: port.rawValue) { return (.agent, agent.gate) }
-        guard let session = agent.session else { return nil }
-        let command = AgentContainment.running(session: session).contains { $0 != agent.pid && Self.holdsConnection($0, fromPort: port.rawValue) }
-        return command ? (.command, agent.gate) : nil
+        guard case .hostPort(_, let port) = client.endpoint else { return nil }
+        let agents = lock.withLock { agents }
+        if let agent = agents.first(where: { Self.holdsConnection($0.key, fromPort: port.rawValue) }) { return (.agent, agent.value.gate) }
+        for (pid, agent) in agents {
+            guard let session = agent.session else { continue }
+            if AgentContainment.running(session: session).contains(where: { $0 != pid && Self.holdsConnection($0, fromPort: port.rawValue) }) {
+                return (.command, agent.gate)
+            }
+        }
+        return nil
     }
 
     /// Whether `caller` may reach `host`: a model host for the agent alone, nothing else of the vendor's, and the binder's
@@ -99,7 +115,7 @@ package final class AgentEgressProxy: @unchecked Sendable {
         gate.decide(host, caller) { done($0, gate) }
     }
 
-    /// One per runtime: every binder's agent shares the same wall, told which agent and session it serves.
+    /// One per runtime: every binder's agent shares the same wall, told which agents and sessions it serves.
     package static func shared() throws -> AgentEgressProxy { try sharedResult.get() }
     private static let sharedResult = Result { try AgentEgressProxy() }
 

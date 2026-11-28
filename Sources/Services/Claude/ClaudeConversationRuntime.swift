@@ -87,6 +87,10 @@ public actor ClaudeConversationRuntime {
         /// The binder's browser as this turn's tools reach it (decisions.md D53).
         var browser: ClaudeBrowser?
     }
+    /// How many binders may have a conversation turn running at once: each binder one, and more binders than a
+    /// person works in together. A terminal has no such count (decisions.md D52); this one is only where the
+    /// processes of a runaway caller stop.
+    static let turnsAtOnce = 16
     var active: [UUID: Active] = [:]
     /// Intake readings under way (decisions.md D40), by their own home id, so a withdrawal can stop them.
     private struct Reading { let scope: UUID; let signal: StopSignal; var driver: Driver? }
@@ -110,7 +114,7 @@ public actor ClaudeConversationRuntime {
         state = try ClaudeConversationState(at: support.appendingPathComponent("runtime/claude.sqlite"))
         accounts = try ClaudeAccountsState(at: support.appendingPathComponent("runtime/claude-accounts.sqlite"))
         self.chooser = chooser
-        admission = try AgentSessionAdmission(conversationLimit: 1, taskLimit: 1)
+        admission = try AgentSessionAdmission(conversationLimit: Self.turnsAtOnce, taskLimit: 1)
     }
 
     /// Production registration is explicit in the runtime. Initializing this owner opens only Sprava
@@ -491,7 +495,8 @@ public actor ClaudeConversationRuntime {
         if let previous = try receipts.record(conversationID: scope.id, requestID: requestID) {
             guard previous.text.unicodeScalars.elementsEqual(text.unicodeScalars) else { throw Refused.invalidRequest }; return previous
         }
-        guard active[scope.id] == nil, preparing.isEmpty, !configuring else { throw Refused.busy }
+        // One turn in a binder at a time; other binders' turns run beside it (decisions.md D52).
+        guard active[scope.id] == nil, !preparing.contains(scope.id), !configuring else { throw Refused.busy }
         guard let account = try state.account(), try !allTokenNames().isEmpty else { throw Refused.notConnected }
         _ = try currentFolder(scope)
         // A binder with file tools keeps one native session, whose static instructions stay in the prompt cache; it reads

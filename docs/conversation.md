@@ -1157,9 +1157,12 @@ billing scripts (expenses, and conversion at an official daily exchange rate). I
   A client asks with `CONNECT host:443` and never resolves the name itself. A program that ignores these variables fails
   to connect: the sandbox refuses name lookups and every outbound port but the proxy's.
 
-**One agent at a time.** One proxy serves the runtime. The runtime runs one conversation with tools at a time, and each
-agent it starts tells the proxy its process, its session (whose sandbox holds its commands) and its binder's sites, so
-the proxy knows which binder a connection belongs to without a listener per session.
+**An agent per binder, side by side (D52, built 2026-11-28).** One proxy serves the runtime. Each binder has one
+conversation turn at a time, and different binders' turns run at once (up to 16). Each agent the runtime starts tells
+the proxy its process, its session (whose sandbox holds its commands) and its binder's sites; the proxy keeps its
+agents by process, so it knows which binder a connection belongs to without a listener per session, and an agent
+that has ended is released. Before D52 the runtime ran one turn with tools for the whole app, and a message in
+another binder was answered "busy".
 
 **What the proxy checks, per connection, in this order.** A failed check answers 403 and closes.
 
