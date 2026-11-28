@@ -1,9 +1,10 @@
 import Foundation
 import SpravaKit
 
-/// The hosts a binder's Claude may reach without asking (conversation.md 18.3.1), kept beside the connection's consent: one
-/// row per connection and host, with whether its commands may use it too. Changing the sharing choices keeps them;
-/// disconnecting clears them.
+/// A binder's sites (conversation.md 18.3.1, decisions.md D52). A binder's Claude and its commands reach any site unless
+/// the person turned on asking for that binder; then they reach the hosts kept here without a question, one row per
+/// connection and host, with whether its commands may use it too. Changing the sharing choices keeps them; disconnecting
+/// clears the hosts and keeps the choice to be asked.
 extension ClaudeReadConnections {
     package struct Site: Sendable, Equatable {
         package let host: String
@@ -47,7 +48,30 @@ extension ClaudeReadConnections {
         }
     }
 
-    /// Whether `caller` may reach `host` in this binder without asking.
+    /// The binders whose person wants a question before a new site. A binder with no row here is open: every site is
+    /// reached without one. A table of its own, so every binder connected before it is open.
+    static let askingTable = "CREATE TABLE IF NOT EXISTS claude_site_asking (id TEXT PRIMARY KEY NOT NULL) STRICT"
+
+    /// Whether this binder asks before a site that is not on its list. False unless the person turned it on.
+    package func asksAboutSites(_ connection: Connection) throws -> Bool {
+        try state.read { try !$0.rows("SELECT 1 FROM claude_site_asking WHERE id = ?", .text(connection.id.uuidString)).isEmpty }
+    }
+
+    package func setAsksAboutSites(_ connection: Connection, _ asks: Bool) throws {
+        let id = connection.id.uuidString
+        _ = try state.write { t in
+            try asks ? t.execute("INSERT OR IGNORE INTO claude_site_asking VALUES (?)", .text(id))
+                     : t.execute("DELETE FROM claude_site_asking WHERE id = ?", .text(id))
+        }
+    }
+
+    /// Whether `caller` may reach `host` in this binder without a question: any host while the binder is open, and
+    /// the hosts on its list once the person turned on asking. This is what a turn's gate reads.
+    package func reachesSite(_ connection: Connection, host: String, caller: AgentEgressProxy.Caller) throws -> Bool {
+        try !asksAboutSites(connection) || allowsSite(connection, host: host, caller: caller)
+    }
+
+    /// Whether `host` is on this binder's list for `caller`.
     package func allowsSite(_ connection: Connection, host: String, caller: AgentEgressProxy.Caller) throws -> Bool {
         try state.read { t in
             try !t.rows("SELECT 1 FROM claude_allowed_sites WHERE id = ? AND host = ? AND commands >= ?",

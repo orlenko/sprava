@@ -231,6 +231,40 @@ import Testing
         #expect(gate.uses == [AgentSiteGate.Use(host: "files.example.test", caller: .command, connections: 1, sent: 1200, received: 300, how: .listed)])
     }
 
+    // A binder is open unless its person turned on asking (decisions.md D52): every site is reached without a
+    // question, by Claude and by a command. Asking is per binder, and survives a change of the sharing choices and a
+    // disconnect, so a person who chose to be asked is never opened up again without a word.
+    @Test func aBinderReachesAnySiteUnlessItsPersonTurnedOnAsking() throws {
+        let f = try ClaudeReadConnectionTests.Fixture()
+        let scope = try f.connections.enable(folder: f.folder, documents: true, intake: true, files: true)
+        #expect(try !f.connections.asksAboutSites(scope))
+        for caller in [AgentEgressProxy.Caller.agent, .command] {
+            #expect(try f.connections.reachesSite(scope, host: "anything.example.test", caller: caller))
+        }
+        // Through a turn's gate: let through at once, with nobody watching, and listed in the turn's summary.
+        let connections = f.connections
+        let gate = AgentSiteGate(asks: false, listed: { (try? connections.reachesSite(scope, host: $0, caller: $1)) == true }, remember: { _, _ in false })
+        #expect(ask(gate, "anything.example.test", .command).wait() == true)
+        #expect(gate.uses.map(\.how) == [.listed] && gate.question() == nil)
+
+        try f.connections.setAsksAboutSites(scope, true)
+        try f.connections.setAsksAboutSites(scope, true)
+        #expect(try f.connections.asksAboutSites(scope))
+        #expect(try !f.connections.reachesSite(scope, host: "anything.example.test", caller: .agent))
+        #expect(ask(gate, "other.example.test").wait() == false)
+        // What is on the list is still reached, by the caller it was listed for.
+        try f.connections.allowSite(scope, host: "docs.example.test", commands: false)
+        #expect(try f.connections.reachesSite(scope, host: "docs.example.test", caller: .agent))
+        #expect(try !f.connections.reachesSite(scope, host: "docs.example.test", caller: .command))
+        let changed = try f.connections.enable(folder: f.folder, documents: true, intake: false, files: false)
+        #expect(try f.connections.asksAboutSites(changed))
+        try f.connections.disable(changed)
+        let again = try f.connections.enable(folder: f.folder, documents: true, intake: true, files: true)
+        #expect(try f.connections.asksAboutSites(again))
+        try f.connections.setAsksAboutSites(again, false)
+        #expect(try f.connections.reachesSite(again, host: "anything.example.test", caller: .command))
+    }
+
     @Test func theBindersSitesAreKeptPerConnectionAndGoWithIt() throws {
         let f = try ClaudeReadConnectionTests.Fixture()
         let scope = try f.connections.enable(folder: f.folder, documents: true, intake: true, files: true)

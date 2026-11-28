@@ -40,6 +40,7 @@ package final class ClaudeReadConnections: Sendable {
         try state.write { t in
             try t.execute("CREATE TABLE IF NOT EXISTS claude_file_consents (id TEXT PRIMARY KEY NOT NULL, generation TEXT NOT NULL) STRICT")
             try t.execute(Self.sitesTable)
+            try t.execute(Self.askingTable)
         }
     }
 
