@@ -37,6 +37,10 @@ package final class AgentSiteGate: @unchecked Sendable {
     private var held: [Held] = []
     private var granted: [String: Bool] = [:] // host: whether commands too
     private var denied = Set<String>()
+    /// The hosts the person said Deny to in this turn. It only grows, and it is the one record of their no: a host in
+    /// it is recorded as denied whoever asks again and whatever else settles later, such as a second question about
+    /// the same host running out of time. A host in `denied` and not here went unanswered, which is not their no.
+    private var said = Set<String>()
     private var noes = 0, ended = false
     private var watched: Date?
     private var tally: [Use] = []
@@ -57,7 +61,7 @@ package final class AgentSiteGate: @unchecked Sendable {
         let verdict: Verdict = lock.withLock {
             if ended { return .decided(false, .refused) }
             if let commands = granted[host], commands || caller == .agent { return .decided(true, .once) }
-            if denied.contains(host) { return .decided(false, .denied) }
+            if denied.contains(host) { return .decided(false, said.contains(host) ? .denied : .unanswered) }
             if let index = held.firstIndex(where: { $0.question.host == host && ($0.question.caller == .command || caller == .agent) }) {
                 held[index].waiting.append((caller, done)); return .joined
             }
@@ -105,6 +109,10 @@ package final class AgentSiteGate: @unchecked Sendable {
     /// What the turn reached, for its summary.
     package var uses: [Use] { lock.withLock { tally } }
 
+    /// The hosts the person said Deny to in this turn, read from the gate's own record and not from `uses`, where a
+    /// later event for another caller can stand beside it. What is offered for allowing afterwards leaves these out.
+    package var personDenied: Set<String> { lock.withLock { said } }
+
     /// Bytes through an open tunnel, as they pass.
     package func count(_ host: String, _ caller: Caller, sent: Int = 0, received: Int = 0) {
         lock.withLock {
@@ -141,6 +149,8 @@ package final class AgentSiteGate: @unchecked Sendable {
         let host = item.question.host, commands = item.question.caller == .command
         var kept = false
         if answer == .always { kept = remember(host, item.question.caller) }
+        // The person's Deny is for the host: another question held about it (a command's beside Claude's) ends with it.
+        var deniedToo: [(Caller, @Sendable (Bool) -> Void)] = []
         let refusedOnes: [(String, Caller, @Sendable (Bool) -> Void)] = lock.withLock {
             switch answer {
             case .once?, .always?:
@@ -149,6 +159,11 @@ package final class AgentSiteGate: @unchecked Sendable {
                 return []
             case .deny?, nil:
                 denied.insert(host); noes += 1
+                if answer == .deny {
+                    said.insert(host)
+                    deniedToo = held.filter { $0.question.host == host }.flatMap { other in other.waiting.map { ($0.caller, $0.done) } }
+                    held.removeAll { $0.question.host == host }
+                }
                 if noes >= Self.noesLimit {
                     defer { held = [] }
                     return held.flatMap { other in other.waiting.map { (other.question.host, $0.caller, $0.done) } }
@@ -156,6 +171,7 @@ package final class AgentSiteGate: @unchecked Sendable {
                 return []
             }
         }
+        for (caller, done) in deniedToo { finish(host, caller, .denied, done, allowed: false) }
         let how: How = answer == nil ? .unanswered : answer == .deny ? .denied : kept ? .listed : .once
         for waiter in item.waiting {
             if how == .listed || how == .once, waiter.caller == .command, !commands {

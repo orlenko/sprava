@@ -87,6 +87,9 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
     }, answerSite: { [weak self] binder, turn, question, answer in
         guard let self else { throw ChatCommandFailure.unavailable }
         try await self.answerSite(binder: binder, turn: turn, question: question, answer: answer)
+    }, allowSite: { [weak self] binder, site in
+        guard let self else { throw ChatCommandFailure.unavailable }
+        return try await self.allowSite(binder: binder, site: site)
     })
     lazy var chat: BinderChat = makeChat()
     private func makeChat() -> BinderChat {
@@ -267,14 +270,17 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                             let body = try self.displayReply(value, turn: turn.turnID, folder: folder, historical: false)
                             continuation.yield(.textDelta(body))
                             if let change = Self.change(value, turn: turn.turnID) { continuation.yield(.binderChanged(change)); self.changed() }
+                            if let refused = Self.refusedSites(value) { continuation.yield(.refusedSites(refused)) }
                             continuation.yield(.finished(.replied)); return
                         case "interrupted":
                             self.forgetPending(turn, in: folder)
                             if let change = Self.change(value, turn: turn.turnID) { continuation.yield(.binderChanged(change)); self.changed() }
+                            if let refused = Self.refusedSites(value) { continuation.yield(.refusedSites(refused)) }
                             continuation.yield(.finished(.interrupted)); return
                         case "failed":
                             self.forgetPending(turn, in: folder)
                             if let change = Self.change(value, turn: turn.turnID) { continuation.yield(.binderChanged(change)); self.changed() }
+                            if let refused = Self.refusedSites(value) { continuation.yield(.refusedSites(refused)) }
                             continuation.yield(.failed(.turnFailed(value["reason"]?.stringValue, account: value["account"]?.stringValue))); return
                         case "accepted", "running":
                             let line = Self.activityLine(doing: value["activity"]?.stringValue,
@@ -310,6 +316,19 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         guard let folder = scopes.first(where: { $0.value == binder })?.key, let request = requests[turn] else { throw ChatCommandFailure.unavailable }
         _ = try await client.command("chat_site_answer", binder: folder, [("request_id", .str(request.uuidString)), ("question_id", .str(question.uuidString)),
                                                                             ("answer", .str(answer.rawValue))], timeout: 30)
+    }
+    private func allowSite(binder: String, site: ChatRefusedSite) async throws -> Bool {
+        guard let folder = scopes.first(where: { $0.value == binder })?.key else { throw ChatCommandFailure.unavailable }
+        let value = try await client.command("chat_site_add", binder: folder, [("host", .str(site.host)), ("commands", .bool(site.byCommand))], timeout: 30)
+        return value["added"] == .bool(true)
+    }
+    /// The sites a finished turn was refused that the person can still allow, as its record carries them.
+    nonisolated static func refusedSites(_ value: JSONObject) -> [ChatRefusedSite]? {
+        let sites = (value["refused_sites"]?.arrayValue ?? []).compactMap { row -> ChatRefusedSite? in
+            guard let host = row["host"]?.stringValue, (1...253).contains(host.utf8.count) else { return nil }
+            return ChatRefusedSite(host: host, byCommand: row["commands"] == .bool(true))
+        }
+        return sites.isEmpty ? nil : BinderChat.bounded(sites)
     }
     /// The question a running turn waits on, as `chat_poll` carries it.
     nonisolated static func siteQuestion(_ value: JSONObject) -> ChatSiteQuestion? {
@@ -382,6 +401,9 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                 }
                 if entries.last?.id == turn, let object = row.objectValue, let change = Self.change(object, turn: turn) {
                     entries[entries.count - 1].changes = [change]
+                }
+                if entries.last?.id == turn, let object = row.objectValue, let refused = Self.refusedSites(object) {
+                    entries[entries.count - 1].refusedSites = refused
                 }
             }
             return (entries, value["more"] == .bool(true) ? "Showing the latest saved messages." : nil)

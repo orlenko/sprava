@@ -219,7 +219,7 @@ public actor ClaudeConversationRuntime {
         return try ClaudeIntakeReading.answer(reply)
     }
 
-    public static let commands: Set<String> = ["chat_site_answer", "chat_sites", "chat_site_remove", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
+    public static let commands: Set<String> = ["chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
 
     public func respond(_ text: String) async -> String {
         guard text.utf8.count <= 5 * 1024 * 1024,
@@ -390,7 +390,7 @@ public actor ClaudeConversationRuntime {
         }
         guard let scope = try connections.connection(for: folder) else { throw Refused.notConnected }
         _ = try currentFolder(scope)
-        if command == "chat_sites" || command == "chat_site_remove" { return try sites(command, request, scope: scope) }
+        if command == "chat_sites" || command == "chat_site_remove" || command == "chat_site_add" || command == "chat_sites_ask" { return try sites(command, request, scope: scope) }
         if command == "claude_disable" {
             configuring = true; defer { configuring = false }
             try await fence(scope.id); try await stopReadings(scope.id); try connections.disable(scope); return .init()
@@ -856,6 +856,8 @@ public actor ClaudeConversationRuntime {
         } else if let sites {
             fields.append(("changes", .obj([("summary", .str(sites)), ("undone", .bool(false)), ("undoable", .bool(false))])))
         }
+        // Beside the changes, never inside them: allowing a site is no part of what Undo reverses.
+        if sites != nil, let refused = refusedSitesJSON(turn: r.turnID) { fields.append(("refused_sites", refused)) }
         return .obj(fields)
     }
     private static let setupQuestion = "Read CURRENT_CHECK in the app's current policy and return only its exact value."
