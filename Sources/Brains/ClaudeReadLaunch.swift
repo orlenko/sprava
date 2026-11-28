@@ -15,8 +15,11 @@ package enum ClaudeReadLaunch {
         package let proxyPort: UInt16
         /// The person's environment for this binder's commands, already cut to what `CommandVariables.passable` keeps (decisions.md D50).
         package let variables: [String: String]
-        package init(folder: URL, proxyPort: UInt16, variables: [String: String] = [:]) {
-            self.folder = folder; self.proxyPort = proxyPort; self.variables = variables
+        /// Whether the session is open (decisions.md D52): it reaches what the person can, as an agent started in the
+        /// binder's folder from a terminal would. False keeps it inside the binder, behind the walls of `walledSandbox`.
+        package let open: Bool
+        package init(folder: URL, proxyPort: UInt16, variables: [String: String] = [:], open: Bool = true) {
+            self.folder = folder; self.proxyPort = proxyPort; self.variables = variables; self.open = open
         }
         /// How many variables, never a name or a value: a description can end up in an error or a log.
         package var description: String { "Reach(folder: \(folder.path), proxyPort: \(proxyPort), variables: \(variables.count))" }
@@ -90,7 +93,7 @@ package enum ClaudeReadLaunch {
             defer { free(real) }
             // Checked here, before anything is written: a set that is not usable starts no session.
             guard CommandVariables.usable(reach.variables) else { throw Refused.invalidInput }
-            return Reach(folder: URL(fileURLWithPath: String(cString: real), isDirectory: true), proxyPort: reach.proxyPort, variables: reach.variables)
+            return Reach(folder: URL(fileURLWithPath: String(cString: real), isDirectory: true), proxyPort: reach.proxyPort, variables: reach.variables, open: reach.open)
         }
         guard program.isFileURL, home.isFileURL, !credential.isEmpty, credential.utf8.count <= 16_384,
               !credential.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }),
@@ -133,8 +136,14 @@ package enum ClaudeReadLaunch {
         let servers = appTools == nil ? "{\"mcpServers\":{}}" : JSONWriter.compact(.obj([("mcpServers", .obj([(ClaudeAppTools.server, .obj([("type", .str("sdk")), ("name", .str(ClaudeAppTools.server))]))]))]))
         if let reach {
             environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-            // `git` and `python3` in /usr/bin ask which developer folder to use, and the person's choice may be one the sandbox does not reach.
-            environment["DEVELOPER_DIR"] = "/Library/Developer/CommandLineTools"
+            if reach.open {
+                // The person's own path, so what they installed is found; the rest of their places reach commands
+                // through the file below.
+                if let path = reach.variables["PATH"] { environment["PATH"] = path }
+            } else {
+                // `git` and `python3` in /usr/bin ask which developer folder to use, and the person's choice may be one the sandbox does not reach.
+                environment["DEVELOPER_DIR"] = "/Library/Developer/CommandLineTools"
+            }
             let proxy = "http://127.0.0.1:\(reach.proxyPort)"
             // Every spelling clients read, and Node's switch to read them; a program that ignores them cannot connect at all.
             for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] { environment[name] = proxy }
@@ -151,8 +160,14 @@ package enum ClaudeReadLaunch {
             // that looks like a key out of what commands inherit, so it is not put in this environment: the CLI runs
             // this file before each command instead (seen with 2.1.332 on 2026-11-27). The file is written every time,
             // so values the person has since removed do not stay in the session's home.
-            try directory.write(Data(CommandVariables.script(reach.variables).utf8), to: "command-env.sh")
-            if !reach.variables.isEmpty { environment["CLAUDE_ENV_FILE"] = home.appendingPathComponent("command-env.sh").path }
+            // An open session's commands also get the person's home, path and ssh agent, and connect directly: the
+            // proxy names are taken out for them, since the proxy passes only https to public hosts on port 443, and
+            // a local server, another port or ssh would fail through it. Claude's own WebFetch keeps the proxy, so
+            // the turn's line still says what it read.
+            var script = CommandVariables.script(CommandVariables.given(reach.variables, open: reach.open))
+            if reach.open { script += "unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NODE_USE_ENV_PROXY\n" }
+            try directory.write(Data(script.utf8), to: "command-env.sh")
+            if !script.isEmpty { environment["CLAUDE_ENV_FILE"] = home.appendingPathComponent("command-env.sh").path }
         }
         let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path,
                     "--safe-mode", "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
@@ -174,6 +189,35 @@ package enum ClaudeReadLaunch {
     /// deleted without being read. Renaming one first would get past that name rule: it stops an accidental read, it is not
     /// a wall.
     static func sandbox(home: URL, program: URL, reach: Reach, session: UUID) -> String {
+        reach.open ? openSandbox(reach: reach, session: session) : walledSandbox(home: home, program: program, reach: reach, session: session)
+    }
+
+    /// An open session (decisions.md D52, plan-2026-11-25.md section 8): it does what an agent started in the binder's
+    /// folder from a terminal with every permission does. It reads what the person can read, runs any program, uses
+    /// the system's services and the network, and writes where the person can, with two exceptions. System files, the
+    /// author's one limit, which the person could not write without `sudo` either. And Sprava's own files in the
+    /// binder, which have one writer so the op log stays whole: `.sprava`, the catalog, the dashboard and the
+    /// instruction files. The last rule only marks the session's processes, so a turn's end finds them.
+    ///
+    /// What this costs, accepted by the author: a document's text can steer the session to read, send or delete
+    /// whatever the person can, as it can steer a terminal agent.
+    static func openSandbox(reach: Reach, session: UUID) -> String {
+        func q(_ value: String) -> String { JSONWriter.compact(.str(value)) }
+        let binder = reach.folder.path
+        return """
+        (version 1)
+        (allow default)
+        (deny file-write* (subpath "/System") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (require-all (subpath "/usr") (require-not (subpath "/usr/local"))))
+        (deny file-write* (subpath \(q(binder + "/.sprava"))) (literal \(q(binder + "/catalog.json"))) (literal \(q(binder + "/DASHBOARD.md"))) (literal \(q(binder + "/AGENTS.md"))) (literal \(q(binder + "/CLAUDE.md"))))
+        (deny file-write-mode (literal \(q(binder))))
+        (deny file-write-flags (literal \(q(binder))))
+        \(AgentContainment.rule(session: session))
+        """
+    }
+
+    /// The walls of a session kept inside its binder, which is what every session had before D52 and what a binder
+    /// gets when its person asks for it.
+    static func walledSandbox(home: URL, program: URL, reach: Reach, session: UUID) -> String {
         func q(_ value: String) -> String { JSONWriter.compact(.str(value)) }
         let binder = reach.folder.path
         var escaped = ""

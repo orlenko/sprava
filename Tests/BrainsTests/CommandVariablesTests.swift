@@ -19,7 +19,7 @@ import Testing
 
     func plan(_ variables: [String: String]) throws -> ClaudeReadOnlyTurn.Launch {
         try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.332"), home: home, sessionID: UUID(), credential: "invented",
-                                  policy: "p", reach: .init(folder: binder, proxyPort: 4242, variables: variables))
+                                  policy: "p", reach: .init(folder: binder, proxyPort: 4242, variables: variables, open: false))
     }
 
     var file: URL { home.resolvingSymlinksInPath().appendingPathComponent("command-env.sh") }
@@ -79,7 +79,7 @@ import Testing
         #expect(try Data(contentsOf: file).isEmpty)
     }
 
-    @Test(arguments: ["PATH", "path", "HOME", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "TMPDIR", "BASH_ENV", "CLAUDE_ENV_FILE",
+    @Test(arguments: ["path", "Home", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "tmpdir", "BASH_ENV", "CLAUDE_ENV_FILE",
                       "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "DYLD_INSERT_LIBRARIES", "PWD", "TERM_PROGRAM",
                       "LC_ALL", "__CF_USER_TEXT_ENCODING", "", "1ST", "A-B", "A B", "A=B", "Ключ", String(repeating: "A", count: 129)])
     func aNameSpravaSetsOrTheShellCannotHoldIsLeftOutAndStartsNoSession(_ name: String) throws {

@@ -12,7 +12,8 @@ import Testing
         let root: URL, binder: URL, other: URL, home: URL, profile: URL, session = UUID()
         func clean() { try? FileManager.default.removeItem(at: root) }
         /// `allowing`: programs a test needs in order to probe a wall behind the command list; the real profile has none of them.
-        init(proxyPort: UInt16 = 9, allowing: [String] = []) throws {
+        /// `open` is the session as it is by default (decisions.md D52); without it, one kept inside its binder.
+        init(proxyPort: UInt16 = 9, allowing: [String] = [], open: Bool = false) throws {
             // Under the checkout's build folder: on /Users or /Volumes, where a person's folders are and the walls apply. Invented.
             let build = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build")
             root = URL(fileURLWithPath: String(cString: realpath(build.path, nil))).appendingPathComponent("sprava-walls-\(UUID().uuidString)")
@@ -27,7 +28,7 @@ import Testing
             }
             try Data("private".utf8).write(to: other.appendingPathComponent("private.md"))
             var text = ClaudeReadLaunch.sandbox(home: home, program: URL(fileURLWithPath: "/opt/invented/claude"),
-                                                reach: .init(folder: binder, proxyPort: proxyPort), session: session)
+                                                reach: .init(folder: binder, proxyPort: proxyPort, open: open), session: session)
             for program in allowing { text += "\n(allow process-exec (literal \"\(program)\"))" }
             try Data(text.utf8).write(to: profile)
         }
@@ -42,6 +43,89 @@ import Testing
             try task.run(); task.waitUntilExit()
             return task.terminationStatus == 0
         }
+    }
+
+    // An open session (decisions.md D52) does what an agent started in the binder's folder from a terminal does: it
+    // reads and writes outside the binder, reads key files, runs what it wrote, listens and connects, and signals.
+    @Test func anOpenSessionDoesWhatATerminalAgentDoes() throws {
+        let listener = try AgentEgressProxy(allowed: []); defer { listener.stop() }
+        let f = try Fixture(open: true); defer { f.clean() }
+        #expect(try f.allowed(": < \"$O/private.md\" && echo x > \"$O/x\" && rm \"$O/x\""))
+        let probe = "/private/tmp/sprava-open-probe-\(UUID().uuidString)"
+        #expect(try f.allowed("echo x > \(probe) && : < \(probe) && rm \(probe)"))
+        #expect(try f.allowed(": < scripts/.env && : < scripts/deploy.pem"))
+        // What it wrote runs. (A copy of a system program is no test of that: macOS itself ends one, walls or none.)
+        let script = "printf '#!/bin/sh\\nexit 0\\n' > run.sh && chmod +x run.sh && ./run.sh"
+        #expect(try f.allowed(script))
+        // Any port on this Mac, not only the proxy's, and a port of its own to listen on.
+        #expect(try f.allowed("/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/\(listener.port)'"))
+        #expect(try f.allowed(#"/usr/bin/perl -e 'use Socket; socket(S, PF_INET, SOCK_STREAM, 6) or exit 3; bind(S, pack_sockaddr_in(0, INADDR_LOOPBACK)) or exit 4; listen(S, 1) or exit 5; exit 0'"#))
+        #expect(try f.allowed(#"/usr/bin/perl -e 'use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0) or exit 3; bind(S, pack_sockaddr_un("open.sock")) or exit 4; listen(S, 1) or exit 5; exit 0'"#))
+        // The same commands are refused to a session kept inside its binder, so the walls are what differs.
+        let kept = try Fixture(); defer { kept.clean() }
+        #expect(try !kept.allowed(": < \"$O/private.md\""))
+        #expect(try !kept.allowed(script))
+        #expect(try !kept.allowed("/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/\(listener.port)'"))
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep"); sleeper.arguments = ["30"]
+        try sleeper.run(); defer { sleeper.terminate() }
+        #expect(try f.allowed("kill \(sleeper.processIdentifier)"))
+    }
+
+    // What an open session still cannot write: system files, and Sprava's own files in the binder, which have one
+    // writer so the op log stays whole.
+    @Test func anOpenSessionLeavesSystemFilesAndSpravasOwnFilesAlone() throws {
+        let f = try Fixture(open: true); defer { f.clean() }
+        for name in ["AGENTS.md", "CLAUDE.md"] { try Data("invented".utf8).write(to: f.binder.appendingPathComponent(name)) }
+        for command in ["echo x >> .sprava/ops.jsonl", "rm .sprava/ops.jsonl", "mv .sprava elsewhere", "echo x > catalog.json", "mv catalog.json c.json",
+                        "echo x > DASHBOARD.md", "echo more >> AGENTS.md", "rm CLAUDE.md", "echo x > CATALOG.JSON", "/bin/chmod 000 .",
+                        "echo x > /usr/bin/sprava-open-probe", "echo x > /private/etc/sprava-open-probe", "echo x > /System/sprava-open-probe"] {
+            #expect(try !f.allowed(command), "\(command)")
+        }
+        #expect(try f.allowed(": < .sprava/ops.jsonl && cat catalog.json AGENTS.md >/dev/null"))
+        let profile = ClaudeReadLaunch.sandbox(home: f.home, program: URL(fileURLWithPath: "/opt/invented/cli"), reach: .init(folder: f.binder, proxyPort: 9), session: f.session)
+        for rule in ["(deny file-read", "(deny mach-lookup)\n", "(deny process-exec", "(deny network", "(deny signal", "(deny appleevent"] {
+            #expect(!profile.contains(rule), "\(rule)")
+        }
+    }
+
+    // A command an open session leaves running is still found and ended with the turn.
+    @Test func anOpenSessionsDetachedCommandEndsWithTheTurn() async throws {
+        let f = try Fixture(open: true); defer { f.clean() }
+        let daemon = #"exec /usr/bin/env -i /usr/bin/perl -e 'use POSIX; fork and exit; POSIX::setsid(); fork and exit; close STDIN; close STDOUT; close STDERR; sleep 30'"#
+        #expect(try f.allowed(daemon))
+        for _ in 0..<50 where AgentContainment.running(session: f.session).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(AgentContainment.running(session: f.session).count == 1)
+        #expect(AgentContainment.sweep(session: f.session))
+        #expect(AgentContainment.running(session: f.session).isEmpty)
+    }
+
+    // An open session's commands get the person's path, home and ssh agent and no proxy; one kept inside its binder
+    // gets none of those places. Paths are invented.
+    @Test func anOpenSessionsCommandsGetThePersonsPlacesAndConnectDirectly() throws {
+        let f = try Fixture(); defer { f.clean() }
+        let variables = ["PATH": "/invented/bin:/usr/bin:/bin", "HOME": "/invented/person", "SSH_AUTH_SOCK": "/invented/agent.sock", "EXAMPLE_SERVICE_KEY": "invented"]
+        func plan(open: Bool, _ name: String) throws -> (ClaudeReadOnlyTurn.Launch, String) {
+            let home = f.root.appendingPathComponent(name)
+            let plan = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.332"), home: home, sessionID: UUID(), credential: "invented",
+                                                 policy: "p", reach: .init(folder: f.binder, proxyPort: 4242, variables: variables, open: open))
+            return (plan, try String(contentsOf: home.resolvingSymlinksInPath().appendingPathComponent("command-env.sh"), encoding: .utf8))
+        }
+        let (open, openScript) = try plan(open: true, "open-home")
+        #expect(open.environment["PATH"] == "/invented/bin:/usr/bin:/bin" && open.environment["DEVELOPER_DIR"] == nil)
+        #expect(open.environment["HOME"] != "/invented/person" && open.environment["HTTPS_PROXY"] == "http://127.0.0.1:4242")
+        #expect(open.environment["CLAUDE_ENV_FILE"] != nil)
+        for line in ["export HOME='/invented/person'\n", "export SSH_AUTH_SOCK='/invented/agent.sock'\n", "export EXAMPLE_SERVICE_KEY='invented'\n",
+                     "unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NODE_USE_ENV_PROXY\n"] {
+            #expect(openScript.contains(line), "\(line)")
+        }
+        let (kept, keptScript) = try plan(open: false, "kept-home")
+        #expect(kept.environment["PATH"] == "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+        #expect(kept.environment["DEVELOPER_DIR"] == "/Library/Developer/CommandLineTools")
+        #expect(keptScript == "export EXAMPLE_SERVICE_KEY='invented'\n")
+        // The person's places are taken by their own names only, and nothing else Sprava sets for a session is.
+        #expect(CommandVariables.passable(["PATH": "/a", "path": "/b", "HOME": "/c", "HTTPS_PROXY": "x", "SHELL": "/bin/zsh"], personal: true) == ["PATH": "/a", "HOME": "/c"])
+        #expect(CommandVariables.passable(["PATH": "/a", "HOME": "/c"]) == [:])
     }
 
     @Test func insideTheBinderItCanDoTheWork() throws {
@@ -210,7 +294,7 @@ import Testing
     @Test func theCLIIsGivenTheShellWithoutSkippingItsOwnChecks() throws {
         let f = try Fixture(); defer { f.clean() }
         let plan = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.317"), home: f.root.appendingPathComponent("tools"),
-                                             sessionID: UUID(), credential: "invented", policy: "p", reach: .init(folder: f.binder, proxyPort: 4242))
+                                             sessionID: UUID(), credential: "invented", policy: "p", reach: .init(folder: f.binder, proxyPort: 4242, open: false))
         let allowed = try #require(plan.arguments.firstIndex(of: "--allowedTools")).advanced(by: 1)
         #expect(plan.arguments[allowed].split(separator: ",").map(String.init) == ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"])
         #expect(plan.arguments.contains("--restricted") && plan.arguments.contains("dontAsk") && !plan.arguments.contains("--dangerously-skip-permissions"))
@@ -220,7 +304,7 @@ import Testing
 
     /// A system service works outside the sandbox on the caller's behalf, so the shell reaches only the few it needs.
     @Test func systemServicesAreClosedExceptAShortList() throws {
-        let profile = ClaudeReadLaunch.sandbox(home: URL(fileURLWithPath: "/invented/home"), program: URL(fileURLWithPath: "/opt/invented/cli"), reach: .init(folder: URL(fileURLWithPath: "/invented/binder"), proxyPort: 4242), session: UUID())
+        let profile = ClaudeReadLaunch.sandbox(home: URL(fileURLWithPath: "/invented/home"), program: URL(fileURLWithPath: "/opt/invented/cli"), reach: .init(folder: URL(fileURLWithPath: "/invented/binder"), proxyPort: 4242, open: false), session: UUID())
         #expect(profile.contains("(deny mach-lookup)\n"))
         for name in ["com.apple.coreservices.launchservicesd", "com.apple.coreservices.appleevents", "com.apple.pasteboard.1", "com.apple.cfprefsd.agent", "com.apple.metadata.mds", "com.apple.securityd.xpc", "com.apple.logd", "com.apple.system.logger", "com.apple.diagnosticd"] {
             #expect(!ClaudeReadLaunch.systemServices.contains(name), "\(name)")

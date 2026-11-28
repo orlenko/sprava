@@ -1072,6 +1072,20 @@ tool from the start, rather than struggle through multiple attempts at less-capa
 
 ### 18.3 Reach: inside the binder, and the web
 
+**Open by default (decisions.md D52, built 2026-11-28).** A binder's session does what an agent started in the binder's
+folder from a terminal with every permission does. It reads what the person can read, runs any program, uses the
+system's services (the clipboard, `open`, the certificate check `gh` needs), connects anywhere and listens on a port,
+and writes where the person can. Its commands get the person's own `PATH`, `HOME`, `TMPDIR`, `DEVELOPER_DIR` and ssh
+agent, so `git`, `gh`, `ssh` and what the person installed work as in their terminal, and they connect directly; Claude's
+own WebFetch still goes through the proxy, so a turn's line says what it read. Two things stay closed to writing: system
+files, and Sprava's own files in the binder (`.sprava/`, `catalog.json`, `DASHBOARD.md`, `AGENTS.md`, `CLAUDE.md`), which
+have one writer so the op log stays whole. The cost, accepted by the author: a document's text can steer the session to
+read, send or delete whatever the person can, as it can steer a terminal agent. Undo covers what a turn changed inside
+the binder, not outside it.
+
+The rest of this section, with its walls, describes a session **kept inside its binder**: the mode every session had
+before D52, kept in the code (`ClaudeReadLaunch.walledSandbox`) for a binder whose person asks for it.
+
 The agent may read and write anywhere in its binder folder and in its own agent home (11.1), and run tools there.
 It may not read or write outside them: no other binder, no part of the person's home folder, no credential file.
 It may search and fetch from the web: binders need current law, prices and rules, not training data.
