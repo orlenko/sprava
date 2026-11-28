@@ -69,6 +69,8 @@ final class BinderSites: ObservableObject {
         var id: String { host }
     }
     @Published private(set) var sites: [Site] = []
+    /// Whether this binder asks before a new site. Off is how a binder starts: every site is reached (decisions.md D52).
+    @Published private(set) var asks = false
     @Published private(set) var message: String?
     @Published private(set) var busy = false
     private let client: RuntimeClient
@@ -82,7 +84,11 @@ final class BinderSites: ObservableObject {
         }
     }
 
+    /// Whether the binder asks before a new site. Anything but a plain yes is no: a binder is open (decisions.md D52).
+    nonisolated static func asks(_ value: JSONObject) -> Bool { value["asks"] == .bool(true) }
+
     func load(_ folder: URL) async { await run(folder, "chat_sites", []) }
+    func setAsks(_ asks: Bool, in folder: URL) async { await run(folder, "chat_sites_ask", [("asks", .bool(asks))]) }
     func remove(_ site: Site, in folder: URL) async { await run(folder, "chat_site_remove", [("host", .str(site.host))]) }
 
     /// Adds the site the person typed or pasted, ahead of any question. True when it is on the list now.
@@ -106,6 +112,7 @@ final class BinderSites: ObservableObject {
         do {
             let value = try await client.command(command, binder: folder, fields, timeout: 30)
             sites = Self.sites(value)
+            asks = Self.asks(value)
             message = Self.addProblem(value)
             added = value["added"] == .bool(true)
         } catch {
@@ -143,6 +150,25 @@ struct BinderSitesList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Sites Claude may reach").font(.callout.weight(.medium))
+            Toggle("Ask before a new site", isOn: Binding(get: { model.asks }, set: { asks in Task { await model.setAsks(asks, in: folder) } }))
+                .toggleStyle(.checkbox).disabled(model.busy)
+            if !model.asks {
+                Text(Self.openWords).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                list
+            }
+            if let message = model.message {
+                Text(verbatim: message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: folder) { await model.load(folder) }
+    }
+
+    nonisolated static let openWords = "Claude and the commands it runs reach any site in this binder without asking. Each reply says which sites it reached."
+
+    /// The binder's list, used only while it asks: what is on it is reached without a question.
+    @ViewBuilder private var list: some View {
+        Group {
             if model.sites.isEmpty {
                 Text("None yet. Claude asks the first time it needs a site, or add one here ahead of time.").font(.caption).foregroundStyle(.secondary)
             }
@@ -162,10 +188,6 @@ struct BinderSitesList: View {
                 Button("Add", action: add).controlSize(.small)
                     .disabled(model.busy || typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if let message = model.message {
-                Text(verbatim: message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
         }
-        .task(id: folder) { await model.load(folder) }
     }
 }

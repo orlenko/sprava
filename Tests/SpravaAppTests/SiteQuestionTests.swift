@@ -159,4 +159,13 @@ import Testing
         // Nothing was added: the person corrects what they typed.
         #expect(after("docs example", true, ("docs example", true), false) == ("docs example", true))
     }
+
+    // A binder is open unless the runtime says its person turned on asking; the settings then say so in plain words.
+    @Test func aBindersSettingsReadWhetherItAsksAndSayItIsOpenOtherwise() {
+        #expect(BinderSites.asks(JSONObject([(key: "sites", value: .array([])), (key: "asks", value: .bool(true))])))
+        #expect(!BinderSites.asks(JSONObject([(key: "sites", value: .array([])), (key: "asks", value: .bool(false))])))
+        #expect(!BinderSites.asks(JSONObject([(key: "sites", value: .array([]))])))
+        #expect(!BinderSites.asks(JSONObject([(key: "asks", value: .str("true"))])))
+        #expect(BinderSitesList.openWords.contains("reach any site in this binder without asking"))
+    }
 }
