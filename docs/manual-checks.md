@@ -155,6 +155,17 @@ Use an invented binder adopted in the installed app, with invented documents onl
 7. **Logs.** `runtime/jobs.log` has `intake carded=… held=…` and `clerk document outcome=… class=…` lines
    with counts only: no names, titles or text.
 
+## After a Claude Code update: does a session still start
+
+Claude Code updates itself, and a version that renames a tool or an option would stop every binder's turn at its
+start. One test starts the installed program with Sprava's whole launch (arguments, environment, sandbox profile,
+Sprava's own tools) and checks that Sprava's reader accepts the session's start, for a binder's session, one kept
+inside its binder, and the tool-free one of the sign-in check. It asks nothing of a model and needs no sign-in:
+
+    SPRAVA_REAL_CLAUDE=~/.local/bin/claude ./scripts/test.sh --filter RealCLIStartTests
+
+Without the variable the test is skipped, so the hooks never run it. It passed with 2.1.332 on 2026-11-29.
+
 ## Unfinished work
 
 Use invented text in an Inbox note, a binder note, a To-do draft, an item edit, a review-card edit, a filing answer,
