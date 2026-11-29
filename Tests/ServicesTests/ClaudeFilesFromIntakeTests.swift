@@ -176,6 +176,8 @@ import Testing
         #expect(rule.contains("What the person leaves in intake/ is yours to file") && rule.contains("file_documents"))
         #expect(!rule.contains("Never file what is in intake"))
         #expect(rule.contains("never tell the person to file it themselves"))
+        // The recipe that kept names whole in a check with invented archives: ditto for UTF-8 names, python3 for old code pages.
+        #expect(rule.contains("ditto -x -k") && rule.contains("cp866") && rule.contains("cp1251") && rule.contains("0x800"))
         #expect(Set(ClaudeDocumentTools.tools.map(\.name)) == ClaudeDocumentTools.names)
     }
 }
