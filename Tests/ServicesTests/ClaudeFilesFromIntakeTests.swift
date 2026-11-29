@@ -149,6 +149,28 @@ import Testing
         #expect(record(s, "documents/page.jpg") != nil && read(s, "documents/page.jpg") == "an invented page")
     }
 
+    // A long recording: over what a turn's history copies (1 GiB), so it is tracked by name, size and time only. The
+    // tool refused it and told the agent to send the person to the drop, which takes 512 MB. Sparse, so it takes no room.
+    @Test func aFileLargerThanTheHistoryCopiesIsFiledAndUndoReturnsIt() async throws {
+        let c = try await Conversation()
+        let url = c.s.folder.appendingPathComponent("intake/recording.mov")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: (1 << 30) + 1); try handle.close()
+        func size(_ path: String) -> Int? { (try? FileManager.default.attributesOfItem(atPath: c.s.folder.appendingPathComponent(path).path))?[.size] as? Int }
+        let (turn, done) = try await c.turn("File the recording I left in intake.") { tools in
+            _ = tools?.call("file_document", .init([(key: "from", value: .str("intake/recording.mov")), (key: "path", value: .str("recordings/recording.mov")),
+                                                    (key: "title", value: .str("Invented recording")), (key: "kind", value: .str("recording"))]))
+        }
+        #expect(done["changes"]?["summary"] == .str("Filed 1 document: Invented recording"), "\(String(describing: done["changes"]))")
+        #expect(size("recordings/recording.mov") == (1 << 30) + 1 && size("intake/recording.mov") == nil)
+        #expect(record(c.s, "recordings/recording.mov") != nil)
+        #expect(try await c.request("chat_undo", [("turn_id", .str(turn))])["undone"] == .bool(true))
+        #expect(size("intake/recording.mov") == (1 << 30) + 1 && size("recordings/recording.mov") == nil)
+        #expect(record(c.s, "recordings/recording.mov") == nil)
+    }
+
     @Test func theSessionIsToldIntakeIsItsToFile() {
         let rule = ClaudeConversationPolicy.documentRule(true)
         #expect(rule.contains("What the person leaves in intake/ is yours to file") && rule.contains("file_documents"))

@@ -268,7 +268,7 @@ import Testing
             for path in ["recordings/long.bin", "recordings/just-over.bin"] {
                 let answer = turn.call("file_document", [("path", .str(path)), ("title", .str("Invented recording"))])
                 #expect(answer.refused && answer.content["error"] == .str("invalid"), "\(answer.content)")
-                #expect("\(answer.content)".contains("larger than 1 GB"))
+                #expect("\(answer.content)".contains("larger than 64 GB"))
             }
         }
         #expect(took < .seconds(5))
@@ -277,7 +277,7 @@ import Testing
         try sparse("documents/letter.pdf", bytes: 1 << 40)
         let moved = clock.measure {
             let answer = turn.call("move_document", [("document", Self.doc), ("path", .str("letters/letter.pdf"))])
-            #expect(answer.refused && "\(answer.content)".contains("larger than 1 GB"))
+            #expect(answer.refused && "\(answer.content)".contains("larger than 64 GB"))
         }
         #expect(moved < .seconds(5) && exists(s, "documents/letter.pdf") && !exists(s, "letters/letter.pdf"))
         // The digest itself gives up at its limit, whatever the caller checked first.
