@@ -291,6 +291,22 @@ import Testing
         }
     }
 
+    // The CLI's own Read, Write and Edit were refused outside the binder in a real turn: its restricted mode keeps
+    // them to its working folders. An open session's working folders are the whole disk.
+    @Test func anOpenSessionsOwnFileToolsReachOutsideTheBinder() throws {
+        let f = try Fixture(); defer { f.clean() }
+        let plan = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.332"), home: f.root.appendingPathComponent("open"),
+                                             sessionID: UUID(), credential: "invented", policy: "p", reach: .init(folder: f.binder, proxyPort: 4242))
+        let at = try #require(plan.arguments.firstIndex(of: "--add-dir"))
+        // One folder, and an option after it: the CLI takes every word up to the next option as a folder.
+        #expect(plan.arguments[at + 1] == "/" && plan.arguments[at + 2] == "--permission-mode" && plan.arguments.filter { $0 == "--add-dir" }.count == 1)
+        #expect(plan.arguments.contains("--restricted") && plan.directory.path == f.binder.path)
+        // A launch with no binder has no tools and no folder.
+        let free = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.332"), home: f.root.appendingPathComponent("free"),
+                                             sessionID: UUID(), credential: "invented", policy: "p")
+        #expect(!free.arguments.contains("--add-dir"))
+    }
+
     @Test func theCLIIsGivenTheShellWithoutSkippingItsOwnChecks() throws {
         let f = try Fixture(); defer { f.clean() }
         let plan = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.317"), home: f.root.appendingPathComponent("tools"),
@@ -298,6 +314,8 @@ import Testing
         let allowed = try #require(plan.arguments.firstIndex(of: "--allowedTools")).advanced(by: 1)
         #expect(plan.arguments[allowed].split(separator: ",").map(String.init) == ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"])
         #expect(plan.arguments.contains("--restricted") && plan.arguments.contains("dontAsk") && !plan.arguments.contains("--dangerously-skip-permissions"))
+        // A session kept inside its binder gets no working folder but the binder.
+        #expect(!plan.arguments.contains("--add-dir"))
         #expect(plan.environment["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1")
         #expect(plan.environment["DEVELOPER_DIR"] == "/Library/Developer/CommandLineTools")
     }
