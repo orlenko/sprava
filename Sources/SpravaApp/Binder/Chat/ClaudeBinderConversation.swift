@@ -230,9 +230,22 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         NSWorkspace.shared.open(filed.folder.appendingPathComponent(filed.path))
     }
 
+    /// What a message carries to the runtime: its id, its words, and the model the person chose for this binder.
+    nonisolated static func sendFields(_ request: ChatSendRequest, model: String) -> [(String, JSONValue)] {
+        [("request_id", .str(request.requestID.uuidString)), ("text", .str(request.text)), ("model", .str(model))]
+    }
+
+    /// The model this binder's conversation runs on, and the person's change of it. It holds from the next message.
+    let models = BinderModelChoice()
+    func sessionModel(for binder: String) -> String { models.model(for: binder) }
+    func chooseSessionModel(_ model: String, for binder: String) {
+        objectWillChange.send()
+        models.choose(model, for: binder)
+    }
+
     private func send(_ request: ChatSendRequest) async throws -> ChatTurn {
         guard let folder = scopes.first(where: { $0.value == request.binderID })?.key else { throw ChatCommandFailure.unavailable }
-        let accepted = try await client.command("chat_send", binder: folder, [("request_id", .str(request.requestID.uuidString)), ("text", .str(request.text))], timeout: 45)
+        let accepted = try await client.command("chat_send", binder: folder, Self.sendFields(request, model: models.model(for: request.binderID)), timeout: 45)
         guard accepted["binder_id"] == .str(request.binderID), accepted["request_id"] == .str(request.requestID.uuidString),
               let turn = accepted["turn_id"]?.stringValue.flatMap(UUID.init(uuidString:)) else { throw ChatCommandFailure.unavailable }
         let saved = SavedTurn(binderID: request.binderID, requestID: request.requestID, turnID: turn)
