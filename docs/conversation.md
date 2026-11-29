@@ -1477,7 +1477,9 @@ is already at its place when the op is made; the turn's record of the change kee
 is refused after the move puts the file back in `intake/`. Undo of the turn removes the record and then renames the
 file back to where it was in `intake/`, never replacing a file; the turn's file history leaves a tool's own moves to
 the tool, as for `move_document` (18.4). A filing whose file changed since, or whose place in `intake/` is taken,
-stays and is named. A file over 1 GiB is not filed by a
+stays whole, the file with its record, and is named: whether the file can go back is asked before the record is
+removed. When the store fails after the move, the catalog decides what happened: with the record there the document
+is filed and stays, and without it the file goes back to `intake/`. A file over 1 GiB is not filed by a
 conversation, because a turn's history keeps no copy of it; a key file is never filed. A drop on the binder files as
 before. A record whose file changed after it was filed stays and is named, so the agent is told to finish
 writing before it files. The tools reach the agent over the pipe Sprava already holds to it, the CLI's in-process

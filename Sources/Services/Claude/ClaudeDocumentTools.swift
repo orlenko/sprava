@@ -94,9 +94,17 @@ final class ClaudeDocumentTools: @unchecked Sendable {
             try write("file_document", JSONObject([(key: "document", value: .obj(fields))]), expect: nil,
                       change: { .init(verb: .filed, title: title, opIDs: $0, from: from, to: path) })
         } catch {
-            // Not filed, so the file goes back where the person left it.
-            if let from { takeBack(path, to: from) }
-            throw error
+            // A refusal comes before anything is written. Any other failure may come after the store kept the filing
+            // (its snapshot could not be written, say), so the catalog decides: with the record there, the document is
+            // filed and stays. Without it, a file that came from intake/ goes back where the person left it. A catalog
+            // that cannot be read now decides nothing, and the file stays at its place rather than leave a record
+            // pointing at nothing.
+            guard let catalog = Teka.read(folder).catalog else { throw error }
+            let kept = catalog["documents"]?.arrayValue?.contains { $0["path"] == .string(path) } == true
+            if !kept {
+                if let from { takeBack(path, to: from) }
+                throw error
+            }
         }
         // The record as filed is this turn's, so the turn can correct or move it afterwards.
         let filed = Self.documents(folder).first { $0["path"] == .string(path) }
@@ -143,9 +151,25 @@ final class ClaudeDocumentTools: @unchecked Sendable {
     /// Undo of a filing that took its file from intake/: once the record is gone, the file goes back where the person
     /// left it. True when it is there, also when an earlier Undo already took it back.
     static func putBack(_ path: String, to from: String, in folder: URL) -> Bool {
+        guard canPutBack(path, to: from, in: folder) else { return false }
+        if !DocumentPaths.plainFile(path, in: folder) { return true }
+        return carry(path, to: from, in: folder) == .moved
+    }
+
+    /// Whether `putBack` would succeed, asked before the record is removed, so a filing that cannot go back keeps both
+    /// its file and its record: the place in intake/ is free and everything on the way to it is a folder or absent.
+    static func canPutBack(_ path: String, to from: String, in folder: URL) -> Bool {
         guard DocumentPaths.isIntake(from), DocumentPaths.isSafe(path) else { return false }
         if !DocumentPaths.plainFile(path, in: folder) { return DocumentPaths.plainFile(from, in: folder) }
-        return carry(path, to: from, in: folder) == .moved
+        var url = folder
+        let segments = from.split(separator: "/").map(String.init)
+        for (index, segment) in segments.enumerated() {
+            url.appendPathComponent(segment)
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { return errno == ENOENT }
+            guard index < segments.count - 1, info.st_mode & S_IFMT == S_IFDIR else { return false }
+        }
+        return false
     }
 
     private func edit(_ args: JSONObject) throws -> JSONValue {
@@ -267,13 +291,17 @@ final class ClaudeDocumentTools: @unchecked Sendable {
         return try writer.perform { commands in
             var left: [String] = []
             for change in record.changes.reversed() where change.verb != .logged {
-                var reversed = true
-                for op in change.opIDs.reversed() where try !commands.undoTurnOp(op, folder: folder, leavingRefused: true) {
-                    reversed = false
-                }
                 // A filing that took its file from intake/ puts it back there once its record is gone. The turn's file
-                // history leaves a tool's own moves to the tool (`TurnHistory.withoutMoves`).
-                if reversed, change.verb == .filed, let from = change.from, let to = change.to { reversed = putBack(to, to: from, in: folder) }
+                // history leaves a tool's own moves to the tool (`TurnHistory.withoutMoves`). Whether it can go back is
+                // asked first: one that cannot keeps its record with its file.
+                let origin = change.verb == .filed ? change.from.flatMap { from in change.to.map { (from: from, to: $0) } } : nil
+                var reversed = origin.map { canPutBack($0.to, to: $0.from, in: folder) } ?? true
+                if reversed {
+                    for op in change.opIDs.reversed() where try !commands.undoTurnOp(op, folder: folder, leavingRefused: true) {
+                        reversed = false
+                    }
+                }
+                if reversed, let origin { reversed = putBack(origin.to, to: origin.from, in: folder) }
                 if !reversed, !left.contains(change.title) { left.append(change.title) }
             }
             if left.isEmpty { try history.markDocumentsUndone(forTurn: turn) }

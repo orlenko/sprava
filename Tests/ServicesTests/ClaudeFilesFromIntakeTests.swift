@@ -128,10 +128,25 @@ import Testing
         let left = try ClaudeDocumentTools.undo(turn: turn.record.turnID, folder: s.folder, history: turn.history, writer: turn.writer)
         #expect(left == ["Invented scan"])
         #expect(read(s, "intake/scan.pdf") == "a second invented scan" && read(s, "documents/scan.pdf") == "the first invented scan")
+        // What stayed is whole: the file keeps its record.
+        #expect(record(s, "documents/scan.pdf")?["title"] == .str("Invented scan"))
+        #expect(try turn.history.documentChanges(forTurn: turn.record.turnID)?.undone == false)
         // Once the place is free, Undo again takes it back.
         try FileManager.default.removeItem(at: s.folder.appendingPathComponent("intake/scan.pdf"))
         #expect(try ClaudeDocumentTools.undo(turn: turn.record.turnID, folder: s.folder, history: turn.history, writer: turn.writer).isEmpty)
         #expect(read(s, "intake/scan.pdf") == "the first invented scan" && read(s, "documents/scan.pdf") == nil)
+        #expect(record(s, "documents/scan.pdf") == nil)
+    }
+
+    // A file where a folder of intake/ should be stops the return as well, before the record is touched.
+    @Test func undoKeepsTheRecordWhenTheWayBackIsNotAFolder() throws {
+        let s = try pSetup(), turn = try Turn(s)
+        try drop(s, "intake/album/page.jpg", "an invented page")
+        #expect(!turn.call("file_document", [("from", .str("intake/album/page.jpg")), ("path", .str("documents/page.jpg")), ("title", .str("Invented page"))]).refused)
+        #expect(!FileManager.default.fileExists(atPath: s.folder.appendingPathComponent("intake/album").path))
+        try drop(s, "intake/album", "a file where the folder was")
+        #expect(try ClaudeDocumentTools.undo(turn: turn.record.turnID, folder: s.folder, history: turn.history, writer: turn.writer) == ["Invented page"])
+        #expect(record(s, "documents/page.jpg") != nil && read(s, "documents/page.jpg") == "an invented page")
     }
 
     @Test func theSessionIsToldIntakeIsItsToFile() {
