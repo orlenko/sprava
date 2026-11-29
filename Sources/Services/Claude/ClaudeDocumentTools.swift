@@ -13,16 +13,16 @@ import SpravaKit
 final class ClaudeDocumentTools: @unchecked Sendable {
     typealias Refusal = ClaudeTodoTools.Refusal
     static let names: Set<String> = ["file_document", "edit_document", "move_document", "add_log_entry"]
-    /// A log entry cannot be taken back, so a turn adds few.
-    static let maximumLogEntries = 10
+    /// A log entry cannot be taken back. The count stops a session that loops, not a turn that records its work.
+    private let maximumLogEntries: Int
     private var logged = 0
 
     private let folder: URL, record: ConversationTurnStore.Record, history: TurnHistory, writer: ClaudeTodoWriter
     /// Document records by id, in the catalog's compact form of it, each as a hash of the record as this turn found or left it.
     private var known: [String: String] = [:]
 
-    init(folder: URL, record: ConversationTurnStore.Record, history: TurnHistory, writer: ClaudeTodoWriter) {
-        self.folder = folder; self.record = record; self.history = history; self.writer = writer
+    init(folder: URL, record: ConversationTurnStore.Record, history: TurnHistory, writer: ClaudeTodoWriter, maximumLogEntries: Int) {
+        self.folder = folder; self.record = record; self.history = history; self.writer = writer; self.maximumLogEntries = maximumLogEntries
         for document in Self.documents(folder) {
             if let id = document["id"], let hash = try? Canonical.hash(.object(document)) { known[JSONWriter.compact(id)] = hash }
         }
@@ -132,8 +132,8 @@ final class ClaudeDocumentTools: @unchecked Sendable {
     /// One line in the binder's log, about a filed document when one is named. The log records facts and is never undone
     /// (binder-v0 §6.10): the entry stays when the turn is undone, and the turn's line says so.
     private func log(_ args: JSONObject) throws -> JSONValue {
-        guard logged < Self.maximumLogEntries else {
-            throw Refusal.invalid("This turn has added as many log entries as one turn may (\(Self.maximumLogEntries)). Nothing was added; tell the person.")
+        guard logged < maximumLogEntries else {
+            throw Refusal.invalid("This turn has added as many log entries as one turn may (\(maximumLogEntries)). Nothing was added; tell the person.")
         }
         guard let given = args["entry"] else { throw Refusal.invalid("Give the entry: one line saying what happened. Nothing was added.") }
         let text = try Self.line(given, "A log entry", bytes: 512)

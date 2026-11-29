@@ -38,7 +38,7 @@ import Testing
 
     @Test func whatCannotBeAnEmailOrHasNowhereToGoIsRefused() throws {
         let s = try pSetup()
-        let turn = try Turn(s)
+        let turn = try Turn(s, caps: .init(drafts: 5))
         // No email connection: nowhere to go.
         let none = turn.call("propose_email_draft", fields)
         #expect(none.refused && none.content["message"]?.stringValue?.contains("no email connection") == true)
@@ -51,7 +51,7 @@ import Testing
         }
         #expect(ProposalStore.list(in: s.folder).allSatisfy { DraftCard($0.0) == nil })
         // At most five a turn.
-        for _ in 0..<ClaudeTodoTools.maximumDrafts { #expect(!turn.call("propose_email_draft", fields).refused) }
+        for _ in 0..<5 { #expect(!turn.call("propose_email_draft", fields).refused) }
         #expect(turn.call("propose_email_draft", fields).refused)
     }
 }

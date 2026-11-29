@@ -1438,7 +1438,7 @@ binder's conversation, with or without file changes allowed. They apply at once,
 the person's message (binder-v0 §6.5), and the turn's line says what changed, with titles, beside its Undo. Undo reverses
 the turn's files first, whole or not at all, and then its to-dos one by one; a to-do changed since stays as it is and is
 named. A change applies only to a to-do as the turn found it, so one the person edited meanwhile is refused, not overwritten;
-one turn makes at most 50 changes. A to-do changed during a turn no longer stops the Undo of the turn's files: only a change
+one turn makes at most 2,000 changes (50 before D52; the count stops a session that loops, not a turn that works). A to-do changed during a turn no longer stops the Undo of the turn's files: only a change
 to the catalog's documents does.
 
 As built for documents (`ClaudeDocumentTools`, decisions.md D45), in a session with file tools: `edit_document` corrects a

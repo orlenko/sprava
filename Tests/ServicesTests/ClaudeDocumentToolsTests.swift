@@ -324,8 +324,8 @@ import Testing
         #expect(log(s).contains { $0["op_id"] == op["id"] })
     }
 
-    @Test func aLogEntryIsOneLineAboutAKnownDocumentAndATurnAddsFew() throws {
-        let s = try filed(), turn = try Turn(s)
+    @Test func aLogEntryIsOneLineAboutAKnownDocumentAndATurnHasALimit() throws {
+        let s = try filed(), turn = try Turn(s, caps: .init(logEntries: 4))
         let count = log(s).count, ops = turn.ops.count
         let bad: [[(String, JSONValue)]] = [
             [], [("entry", .str(""))], [("entry", .str("two\nlines"))], [("entry", .str(String(repeating: "e", count: 513)))], [("entry", .int(3))],
@@ -340,10 +340,10 @@ import Testing
         #expect(absent.refused && absent.content["error"] == .str("not_found"))
         #expect(log(s).count == count && turn.ops.count == ops)
 
-        for index in 0..<ClaudeDocumentTools.maximumLogEntries { #expect(!turn.call("add_log_entry", [("entry", .str("Invented note \(index)"))]).refused) }
+        for index in 0..<4 { #expect(!turn.call("add_log_entry", [("entry", .str("Invented note \(index)"))]).refused) }
         let over = turn.call("add_log_entry", [("entry", .str("One too many"))])
         #expect(over.refused && !log(s).contains { $0["action"] == .str("One too many") })
-        #expect(log(s).count == count + ClaudeDocumentTools.maximumLogEntries)
+        #expect(log(s).count == count + 4)
     }
 
     @Test func aSessionThatSharesNoDocumentsHasNoDocumentTools() throws {
@@ -356,8 +356,8 @@ import Testing
     }
 
     @Test func documentChangesCountAgainstTheTurnsLimit() throws {
-        let s = try filed(), turn = try Turn(s)
-        for index in 0..<ClaudeTodoTools.maximumChanges - 1 { #expect(!turn.call("add_todo", [("title", .str("Invented \(index)"))]).refused) }
+        let s = try filed(), turn = try Turn(s, caps: .init(changes: 6))
+        for index in 0..<5 { #expect(!turn.call("add_todo", [("title", .str("Invented \(index)"))]).refused) }
         #expect(!turn.call("edit_document", [("document", Self.doc), ("title", .str("Invented notice"))]).refused)
         let answer = turn.call("move_document", [("document", Self.doc), ("path", .str("letters/letter.pdf"))])
         #expect(answer.refused && answer.content["error"] == .str("too_many"))

@@ -21,7 +21,7 @@ public final class ClaudeTodoWriter: @unchecked Sendable {
 /// What the agent of a person's turn can do to this binder's to-dos (conversation.md 18.5, decisions.md D32): add, edit,
 /// complete and remove, at once, each op naming the turn. The check is here, not in the model: a change applies only to a
 /// to-do as this turn found it, so an edit the person made meanwhile is a refusal and not overwritten, and no turn makes
-/// more than `maximumChanges`. A refusal changes nothing and comes back as a reason code the agent can tell the person.
+/// more than its `Caps` allow. A refusal changes nothing and comes back as a reason code the agent can tell the person.
 final class ClaudeTodoTools: @unchecked Sendable {
     enum Refusal: Error, Equatable {
         case invalid(String), notFound, changedSince, documentNotFound, documentChangedSince, tooMany, unavailable, refused
@@ -41,12 +41,21 @@ final class ClaudeTodoTools: @unchecked Sendable {
             case .changedSince: "This to-do changed since this turn started, probably by the person. Nothing changed; tell them."
             case .documentNotFound: "No filed document has that path or id. Nothing changed."
             case .documentChangedSince: "This document's record changed since this turn started, probably by the person. Nothing changed; tell them."
-            case .tooMany: "This turn has made as many changes as one turn may (\(ClaudeTodoTools.maximumChanges)). Nothing more changed; tell the person."
+            case .tooMany: "This turn has made as many changes as one turn may. Nothing more changed; tell the person."
             case .unavailable, .refused: "Sprava could not save this. Nothing changed; tell the person."
             }
         }
     }
-    static let maximumChanges = 50
+    /// How much one turn may do through these tools. The counts stop a session that loops, not a turn that works: each
+    /// is past what a real turn does, such as filing a whole import (decisions.md D52; plan section 8, row 9). Before, a
+    /// turn made 50 changes, 40 searches, 5 drafts, 10 log entries, 3 rule proposals and 2 suggestions, and a larger job
+    /// stopped part-way. Rules and suggestions are cards for the person, so a turn may fill the waiting cards and no more.
+    struct Caps: Sendable {
+        var changes = 2_000, searches = 1_000, drafts = 100, logEntries = 500
+        var rules = ClaudeRuleTool.maximumWaiting, suggestions = ClaudeSuggestionTool.maximumWaiting
+        static let usual = Caps()
+    }
+    private let caps: Caps
     static let model = "sonnet"
 
     private let folder: URL, record: ConversationTurnStore.Record, history: TurnHistory, writer: ClaudeTodoWriter
@@ -56,19 +65,18 @@ final class ClaudeTodoTools: @unchecked Sendable {
     private var changes = 0
     private var searches = 0
     private var drafts = 0, rules = 0, rewrites = 0, suggestions = 0
-    static let maximumDrafts = 5
     private let search: (@Sendable (String, Int) throws -> ClaudeBinderContext.Found)?
     static let wholeBinderTools: Set<String> = ClaudeDocumentTools.names.union(["search_binder", "update_notes"])
     /// The document tools, for a session that shares the binder's documents.
     private let documents: ClaudeDocumentTools?
-    static let maximumSearches = 40, maximumSearchBytes = 64 * 1024, maximumNotesBytes = 32 * 1024
+    static let maximumSearchBytes = 64 * 1024, maximumNotesBytes = 32 * 1024
 
     /// Nil, and so no tools, when nothing can write or the to-dos cannot be read.
     init?(folder: URL, record: ConversationTurnStore.Record, history: TurnHistory, writer: ClaudeTodoWriter,
-          search: (@Sendable (String, Int) throws -> ClaudeBinderContext.Found)? = nil) {
+          search: (@Sendable (String, Int) throws -> ClaudeBinderContext.Found)? = nil, caps: Caps = .usual) {
         guard writer.attached, let items = Self.openItems(folder) else { return nil }
-        self.folder = folder; self.record = record; self.history = history; self.writer = writer; self.search = search
-        documents = search == nil ? nil : ClaudeDocumentTools(folder: folder, record: record, history: history, writer: writer)
+        self.folder = folder; self.record = record; self.history = history; self.writer = writer; self.search = search; self.caps = caps
+        documents = search == nil ? nil : ClaudeDocumentTools(folder: folder, record: record, history: history, writer: writer, maximumLogEntries: caps.logEntries)
         known = [:]
         for item in items {
             if let id = ItemID(item["id"])?.description, let hash = try? Canonical.hash(.object(item)) { known[id] = hash }
@@ -112,8 +120,8 @@ final class ClaudeTodoTools: @unchecked Sendable {
         if name == "propose_email_draft" { return try lock.withLock { try proposeDraft(args) } }
         if name == ClaudeRuleTool.name {
             return try lock.withLock {
-                guard rules < ClaudeRuleTool.maximumPerTurn else {
-                    throw Refusal.invalid("This turn has proposed as many rules as one turn may (\(ClaudeRuleTool.maximumPerTurn)). Tell the person.")
+                guard rules < caps.rules else {
+                    throw Refusal.invalid("This turn has proposed as many rules as one turn may (\(caps.rules)). Tell the person.")
                 }
                 let result = try ClaudeRuleTool.propose(args, folder: folder, writer: writer)
                 rules += 1
@@ -122,8 +130,8 @@ final class ClaudeTodoTools: @unchecked Sendable {
         }
         if name == ClaudeSuggestionTool.name {
             return try lock.withLock {
-                guard suggestions < ClaudeSuggestionTool.maximumPerTurn else {
-                    throw Refusal.invalid("This turn has made as many suggestions as one turn may (\(ClaudeSuggestionTool.maximumPerTurn)). Tell the person.")
+                guard suggestions < caps.suggestions else {
+                    throw Refusal.invalid("This turn has made as many suggestions as one turn may (\(caps.suggestions)). Tell the person.")
                 }
                 // A script's text reaches the card only in a conversation the person let read the binder's files.
                 if search == nil, args["script"] != nil {
@@ -143,7 +151,7 @@ final class ClaudeTodoTools: @unchecked Sendable {
             }
         }
         return try lock.withLock {
-            guard changes < Self.maximumChanges else { throw Refusal.tooMany }
+            guard changes < caps.changes else { throw Refusal.tooMany }
             let result: JSONValue
             switch name {
             case "add_todo": result = try add(args)
@@ -168,7 +176,7 @@ final class ClaudeTodoTools: @unchecked Sendable {
         guard let query = args["query"]?.stringValue, !query.isEmpty, query.utf8.count <= 2_000 else { throw Refusal.invalid("Give the words to search for. Nothing was searched.") }
         guard let search else { throw Refusal.refused }
         try lock.withLock {
-            guard searches < Self.maximumSearches else { throw Refusal.invalid("This turn has searched enough. Answer from what you found.") }
+            guard searches < caps.searches else { throw Refusal.invalid("This turn has searched enough. Answer from what you found.") }
             searches += 1
         }
         let found: ClaudeBinderContext.Found
@@ -217,7 +225,7 @@ final class ClaudeTodoTools: @unchecked Sendable {
     /// Writes a draft card for the person to approve. Nothing is built or sent: approving it puts the draft in the Drafts
     /// folder of the binder's email account (integrations.md §5.2), and the person sends it from their mail program.
     private func proposeDraft(_ args: JSONObject) throws -> JSONValue {
-        guard drafts < Self.maximumDrafts else { throw Refusal.invalid("This turn has proposed as many drafts as one turn may (\(Self.maximumDrafts)). Tell the person.") }
+        guard drafts < caps.drafts else { throw Refusal.invalid("This turn has proposed as many drafts as one turn may (\(caps.drafts)). Tell the person.") }
         func strings(_ key: String) throws -> [String] {
             guard let value = args[key] else { return [] }
             guard let list = value.arrayValue, list.count <= 50 else { throw Refusal.invalid("\(key) is a list of at most 50. Nothing was proposed.") }

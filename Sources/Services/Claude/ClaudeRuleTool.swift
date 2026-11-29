@@ -11,8 +11,6 @@ import SpravaKit
 enum ClaudeRuleTool {
     typealias Refusal = ClaudeTodoTools.Refusal
     static let name = "propose_rule"
-    /// A turn proposes few rules: each is a card the person must read.
-    static let maximumPerTurn = 3
     /// Rule cards that may wait in one binder; past it the person settles some first.
     static let maximumWaiting = 20
 

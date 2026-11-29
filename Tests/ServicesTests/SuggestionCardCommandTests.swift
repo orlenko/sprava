@@ -161,7 +161,7 @@ import Testing
     }
 
     @Test func aTurnSuggestsFewAndNeverTheSameTwice() throws {
-        let s = try pSetup(), turn = try Turn(s)
+        let s = try pSetup(), turn = try Turn(s, caps: .init(suggestions: 2))
         #expect(!suggest(turn).refused)
         #expect(suggest(turn).refused)
         #expect(!suggest(turn, title: "Export to-dos to a calendar").refused)
