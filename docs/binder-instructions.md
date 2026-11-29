@@ -195,8 +195,10 @@ Known limits. Undo last save is one level: a second accept ends the first one's 
 removed by editing the text. An accepted rule is followed wherever the instructions are, by the reader of new
 documents and by the conversation, so the card is where the person decides.
 
-The conversation proposes a rule with `propose_rule` (`docs/conversation.md` 8.1), which writes the card and changes
-nothing else.
+Since D55 (2026-11-28) the conversation no longer writes such a card. It saves a rule with `learn_rule`, at once,
+by the same save, and the turn's Undo takes it out (`docs/conversation.md` 8.1). The save does not wait for text the
+person changed outside Sprava to be confirmed: it records the whole part as accepted. Cards written before D55 are
+accepted as described above.
 
 The card in the app shows the rule and its reason whole, as plain text, with what the rule is about and one line
 saying what accepting does. Its buttons are Accept, Edit and Dismiss. Edit turns the rule into a field; Accept then

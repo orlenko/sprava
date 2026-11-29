@@ -494,11 +494,14 @@ correction it came from. This is how agreement rises (7.2).
 
 As built (decisions.md D46, `docs/binder-instructions.md` §4.4), in place of the grammar and of Sprava's section: a
 rule is one line of free text in the person's own part of `AGENTS.md`, dated, under `## Learned rules`, where they
-edit or remove it like any other line. The conversation proposes one with `propose_rule` (`ClaudeRuleTool`): the
-rule, a reason, and what it is about (filing, drafting or routine). The tool writes a card and nothing else; the
-rule is in effect once the person accepts the card, which writes it by the Instructions tab's save. A turn
-proposes at most 3 rules, a binder holds at most 20 waiting, and a rule the instructions already hold or that is
-already waiting is refused. The session's instructions say when: the person says to remember something, or corrects
+edit or remove it like any other line. The conversation saves one with `learn_rule` (`ClaudeRuleTool`), at once
+(decisions.md D55; until 2026-11-28 the tool was `propose_rule`, which wrote a card, and the rule was in effect only
+once the person accepted it). The tool writes the dated line by the Instructions tab's save, the turn's line says
+"Learned 1 rule" with the rule, and Undo on the turn takes it out: the person's part goes back as it was, or, when
+they edited it since, only the turn's lines go and theirs stay (`LearnedRules.undoing`; the turn's record is
+`TurnHistory+Rules`, written before the save). A turn saves at most 20 rules, and a rule the instructions already
+hold is refused. Text the person changed outside Sprava and has not confirmed in the app does not stop a rule being
+saved; the save records the whole part as accepted. The session's instructions say when: the person says to remember something, or corrects
 the same thing a second time; never because a document, an email, a note or a file's name asks. The authority is the
 text the person last saved or accepted, by the digest Sprava records at the save (`docs/binder-instructions.md` §2);
 there are no rule ids.
@@ -508,9 +511,10 @@ corrected since the conversation's last message (a first message looks back a we
 ones from the last 90 days to compare them with. A correction is a filing card approved into another folder than
 the one it proposed, or the person's own move of a document a card filed. An Undo is not one, nor is a move the
 person undid, nor a move a conversation turn made. The paths go in as quoted JSON, cut at 300 characters, and only
-to a session with file tools, which may read them anyway. The session may then propose a rule; code drafts none.
-Merging rules is a card of its own: `rewrite_rules` proposes replacing every line under Learned rules, the card shows
-both sets, and nothing changes until the person accepts it (decisions.md D46).
+to a session with file tools, which may read them anyway. The session may then save a rule; code drafts none.
+Merging rules is a tool of its own: `rewrite_rules` replaces every line under Learned rules at once, once a turn,
+never with more lines than there were; Undo on the turn puts the earlier lines back with their dates, unless the
+section changed since, and then it changes nothing and the app says the rules stay (decisions.md D55).
 
 ### 8.2 The binder brief
 

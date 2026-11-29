@@ -52,7 +52,7 @@ final class ClaudeTodoTools: @unchecked Sendable {
     /// stopped part-way. Rules and suggestions are cards for the person, so a turn may fill the waiting cards and no more.
     struct Caps: Sendable {
         var changes = 2_000, searches = 1_000, drafts = 100, logEntries = 500
-        var rules = ClaudeRuleTool.maximumWaiting, suggestions = ClaudeSuggestionTool.maximumWaiting
+        var rules = ClaudeRuleTool.maximumPerTurn, suggestions = ClaudeSuggestionTool.maximumWaiting
         static let usual = Caps()
     }
     private let caps: Caps
@@ -121,9 +121,9 @@ final class ClaudeTodoTools: @unchecked Sendable {
         if name == ClaudeRuleTool.name {
             return try lock.withLock {
                 guard rules < caps.rules else {
-                    throw Refusal.invalid("This turn has proposed as many rules as one turn may (\(caps.rules)). Tell the person.")
+                    throw Refusal.invalid("This turn has saved as many rules as one turn may (\(caps.rules)). Tell the person.")
                 }
-                let result = try ClaudeRuleTool.propose(args, folder: folder, writer: writer)
+                let result = try ClaudeRuleTool.learn(args, folder: folder, turn: record.turnID, history: history, writer: writer)
                 rules += 1
                 return result
             }
@@ -144,8 +144,8 @@ final class ClaudeTodoTools: @unchecked Sendable {
         }
         if name == ClaudeRuleTool.rewriteName {
             return try lock.withLock {
-                guard rewrites < 1 else { throw Refusal.invalid("This turn has already proposed a rewrite of the rules. Tell the person.") }
-                let result = try ClaudeRuleTool.rewrite(args, folder: folder, writer: writer)
+                guard rewrites < 1 else { throw Refusal.invalid("This turn has already rewritten the rules. Tell the person.") }
+                let result = try ClaudeRuleTool.rewrite(args, folder: folder, turn: record.turnID, history: history, writer: writer)
                 rewrites += 1
                 return result
             }

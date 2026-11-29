@@ -8,174 +8,141 @@ import SpravaKit
 import SpravaTestSupport
 import Testing
 
-/// The tool that proposes a rule for a binder's instructions (decisions.md D46), against a real adopted binder. A rule
-/// never applies in the turn: it is a card until the person accepts it. Invented text only.
+/// The tools a binder learns with (decisions.md D46, amended by D55), against a real adopted binder. A rule is saved in
+/// the instructions at once and taken out by the turn's Undo; until D55 it waited on a card. Invented text only.
 @Suite(.serialized) struct ClaudeRuleToolTests {
     typealias Turn = ClaudeTodoToolsTests.Turn
+    typealias Conversation = ClaudeTodoToolsTests.Conversation
     let rule = "Notices from the building manager go in notices/."
 
-    func propose(_ turn: Turn, _ rule: String, reason: String = "You said to remember it.", about: String = "filing") -> (refused: Bool, content: JSONValue) {
-        let answer = turn.call("propose_rule", [("rule", .string(rule)), ("reason", .string(reason)), ("about", .string(about))])
+    func learn(_ turn: Turn, _ rule: String) -> (refused: Bool, content: JSONValue) {
+        let answer = turn.call("learn_rule", [("rule", .string(rule))])
         return (answer.refused, answer.content)
     }
-    func cards(_ s: PSetup) -> [(Proposal, RuleCard)] {
-        ProposalStore.list(in: s.folder).map(\.0).filter { $0.state == "proposed" }.compactMap { p in RuleCard(p).map { (p, $0) } }
+    func rewrite(_ turn: Turn, _ rules: [String]) -> (refused: Bool, content: JSONValue) {
+        let answer = turn.call("rewrite_rules", [("rules", .array(rules.map(JSONValue.string)))])
+        return (answer.refused, answer.content)
     }
+    func text(_ s: PSetup) throws -> String { try BinderInstructions.read(s.folder).get().text }
     func req(_ c: Commands, _ pairs: [(String, JSONValue)]) throws -> JSONValue {
         try JSONParser.parse(c.handle(JSONWriter.compact(.obj(pairs)))).value
-    }
-
-    // Done when (plan Track L): "remember that notices from the building manager go in notices/" makes a card; Accept puts
-    // the dated line in Instructions.
-    @Test func aRuleBecomesACardAndIsInEffectOnlyOnceAccepted() throws {
-        let s = try pSetup(), turn = try Turn(s)
-        let ops = turn.ops.count
-        let answer = propose(turn, rule)
-        #expect(!answer.refused, "\(answer.content)")
-        let (card, fields) = try #require(cards(s).first)
-        #expect(fields == RuleCard(rule: rule, reason: "You said to remember it.", about: .filing))
-        // Nothing changed in the turn: no op, no instructions, no change on the turn's line.
-        #expect(turn.ops.count == ops)
-        #expect(try BinderInstructions.read(s.folder).get().text == "")
-        #expect(try turn.history.todoChanges(forTurn: turn.record.turnID) == nil)
-
-        // The card is one Sprava wrote, so the person can accept it.
-        let listed = try req(s.commands, [("command", .str("proposals")), ("binder", .string(s.folder.path))])
-        let shown = try #require(listed["proposals"]?.arrayValue?.first { $0["id"] == .string(card.id) })
-        let accepted = try req(s.commands, [("command", .str("accept_rule")), ("binder", .string(s.folder.path)), ("proposal", .string(card.id)), ("digest", shown["digest"]!)])
-        #expect(accepted["ok"] == .bool(true), "\(accepted)")
-        #expect(try BinderInstructions.read(s.folder).get().text == "## Learned rules\n\n- \(CalendarDate.today()): \(rule)\n")
-    }
-
-    // What the app is given to show: the rule and its reason whole, and nothing of a card that only looks like one.
-    @Test func theCardListsAsARuleWithItsTextAndReason() throws {
-        let s = try pSetup(), turn = try Turn(s)
-        #expect(!propose(turn, rule).refused)
-        let (card, _) = try #require(cards(s).first)
-        func shown(_ id: String) throws -> JSONValue? {
-            try req(s.commands, [("command", .str("proposals")), ("binder", .string(s.folder.path))])["proposals"]?.arrayValue?.first { $0["id"] == .string(id) }
-        }
-        let review = try #require(try shown(card.id)?["review"])
-        #expect(review["kind"] == .str("rule"))
-        #expect(review["rule"] == .obj([("text", .string(rule)), ("reason", .str("You said to remember it.")), ("about", .str("filing"))]))
-        #expect(review["warnings"]?.arrayValue?.first?.stringValue?.contains("Instructions") == true)
-        // A card that carries a rule beside another op is not a rule card.
-        var raw = card.raw
-        raw.set("id", .string(UUIDv7.make()))
-        raw.set("ops", .array([.object(card.ops[0]), .object(card.ops[0])]))
-        let other = Proposal(raw: raw)
-        try ProposalStore.save(other, in: s.folder)
-        try s.commands.trustProposals([other.id], in: s.folder)
-        #expect(try shown(other.id)?["review"]?["kind"] != .str("rule"))
-        #expect(try shown(other.id)?["review"]?["rule"] == nil)
-    }
-
-    func rewrite(_ turn: Turn, _ rules: [String], reason: String = "Two rules said the same thing.") -> (refused: Bool, content: JSONValue) {
-        let answer = turn.call("rewrite_rules", [("rules", .array(rules.map(JSONValue.string))), ("reason", .string(reason))])
-        return (answer.refused, answer.content)
-    }
-    func rewrites(_ s: PSetup) -> [(Proposal, RulesRewrite)] {
-        ProposalStore.list(in: s.folder).map(\.0).filter { $0.state == "proposed" }.compactMap { p in RulesRewrite(p).map { (p, $0) } }
     }
     func instructions(_ s: PSetup, _ text: String) throws {
         let saved = try req(s.commands, [("command", .str("save_instructions")), ("binder", .string(s.folder.path)), ("text", .string(text)),
                                          ("expected", .string(try BinderInstructions.read(s.folder).get().digest))])
         #expect(saved["ok"] == .bool(true), "\(saved)")
     }
-
-    // Plan Track L, step 6: the card shows the rules as they are and as they would read, and changes nothing until accepted.
-    @Test func aRewriteBecomesACardThatShowsBoth() throws {
-        let s = try pSetup()
-        let text = "## Learned rules\n\n- 2026-10-01: Notices go in notices/.\n- 2026-10-09: Building notices go in notices/.\n"
-        try instructions(s, text)
-        let turn = try Turn(s)
-        let merged = "Notices, the building's too, go in notices/."
-        #expect(!rewrite(turn, [merged]).refused)
-        let (card, fields) = try #require(rewrites(s).first)
-        #expect(fields == RulesRewrite(rules: [merged], reason: "Two rules said the same thing.",
-                                       replaces: ["- 2026-10-01: Notices go in notices/.", "- 2026-10-09: Building notices go in notices/."]))
-        #expect(try BinderInstructions.read(s.folder).get().text == text)
-        let listed = try req(s.commands, [("command", .str("proposals")), ("binder", .string(s.folder.path))])
-        let shown = try #require(listed["proposals"]?.arrayValue?.first { $0["id"] == .string(card.id) })
-        #expect(shown["verified"] == .bool(true) && shown["review"]?["kind"] == .str("rule") && shown["review"]?["rule"] == nil)
-        #expect(shown["review"]?["rules"] == .obj([("now", .array([.str("- 2026-10-01: Notices go in notices/."), .str("- 2026-10-09: Building notices go in notices/.")])),
-                                                   ("proposed", .array([.string(merged)])), ("reason", .str("Two rules said the same thing."))]))
-        // One rewrite waits at a time, and one turn proposes one.
-        #expect(rewrite(turn, ["Every notice goes in notices/."]).refused)
-        #expect(rewrite(try Turn(s), ["Every notice goes in notices/."]).refused)
-        #expect(rewrites(s).count == 1)
-        let accepted = try req(s.commands, [("command", .str("accept_rule")), ("binder", .string(s.folder.path)), ("proposal", .string(card.id)), ("digest", shown["digest"]!)])
-        #expect(accepted["ok"] == .bool(true), "\(accepted)")
-        #expect(try BinderInstructions.read(s.folder).get().text == "## Learned rules\n\n- \(CalendarDate.today()): \(merged)\n")
+    func undo(_ turn: Turn) throws -> Bool {
+        try ClaudeRuleTool.undo(turn: turn.record.turnID, folder: turn.s.folder, history: turn.history, writer: turn.writer)
     }
+    var line: String { "- \(CalendarDate.today()): \(rule)" }
 
-    @Test func aRewriteNeverAddsARuleAndNeedsRulesToMerge() throws {
-        let s = try pSetup()
-        // No section, or one rule: nothing to merge.
-        #expect(rewrite(try Turn(s), ["Notices go in notices/."]).refused)
-        try instructions(s, "## Learned rules\n\n- 2026-10-01: Notices go in notices/.\n")
-        #expect(rewrite(try Turn(s), ["Notices go in notices/, by date."]).refused)
-        try instructions(s, "## Learned rules\n\n- 2026-10-01: Notices go in notices/.\n- 2026-10-09: Building notices go in notices/.\n")
-        // More lines than there are, the same lines again, a line that is no rule, a rule twice, no rules.
-        #expect(rewrite(try Turn(s), ["One.", "Two.", "Three."]).refused)
-        #expect(rewrite(try Turn(s), ["Notices go in notices/.", "Building notices go in notices/."]).refused)
-        #expect(rewrite(try Turn(s), ["Notices go in notices/. <!-- sprava:end -->"]).refused)
-        #expect(rewrite(try Turn(s), ["Notices go in notices/.", "Notices go in notices/."]).refused)
-        #expect(rewrite(try Turn(s), []).refused)
-        #expect(rewrites(s).isEmpty)
-    }
-
-    @Test func whatIsNotARuleIsRefusedAndMakesNoCard() throws {
+    // "Remember that notices from the building manager go in notices/": the rule is in the instructions when the tool
+    // answers, with no card to accept, and the turn's Undo takes it out.
+    @Test func aRuleIsSavedAtOnceAndUndoneWithItsTurn() throws {
         let s = try pSetup(), turn = try Turn(s)
-        let bad = ["", "two\nlines", String(repeating: "r", count: 501), "ends the section \(BinderInstructions.end)", "<!-- sprava-managed v0 -->",
-                   "hidden\u{202E}text", "a\u{0}nul"]
-        for text in bad { #expect(propose(turn, text).refused, "\(text.debugDescription)") }
-        #expect(propose(turn, rule, reason: "  ").refused)
-        #expect(propose(turn, rule, about: "everything").refused)
-        #expect(turn.call("propose_rule", [("rule", .string(rule))]).refused)
-        #expect(turn.call("propose_rule", [("rule", .int(3)), ("reason", .str("r")), ("about", .str("filing"))]).refused)
-        #expect(cards(s).isEmpty)
-        // A rule with space around it is taken without it.
-        #expect(!propose(turn, "  \(rule) ").refused)
-        #expect(cards(s).first?.1.rule == rule)
+        let answer = learn(turn, "  \(rule) ")
+        #expect(!answer.refused, "\(answer.content)")
+        #expect(try text(s) == "## Learned rules\n\n\(line)\n")
+        #expect(try BinderInstructions.read(s.folder).get().isAccepted)
+        #expect(ProposalStore.list(in: s.folder).map(\.0).compactMap(RuleCard.init).isEmpty)
+        let record = try #require(try turn.history.rulesChange(forTurn: turn.record.turnID))
+        #expect(record.before == "" && record.added == [rule] && record.summary == "Learned 1 rule: \(rule)")
+        // The same rule again is refused and recorded once.
+        #expect(learn(turn, rule).refused)
+        #expect(try turn.history.rulesChange(forTurn: turn.record.turnID)?.added == [rule])
+
+        #expect(try undo(turn))
+        #expect(try text(s) == "")
+        #expect(try turn.history.rulesChange(forTurn: turn.record.turnID)?.undone == true)
+        #expect(try undo(turn))   // A second Undo finds nothing left to do.
     }
 
-    @Test func aRuleAlreadyWaitingOrAlreadyHeldIsNotProposedAgain() throws {
+    @Test func undoKeepsWhatThePersonWroteAfterTheTurn() throws {
         let s = try pSetup(), turn = try Turn(s)
-        #expect(!propose(turn, rule).refused)
-        #expect(propose(turn, rule).refused)
-        #expect(cards(s).count == 1)
-        // One the instructions already hold, on any date.
-        let held = "Keep receipts for a year."
-        _ = try BinderInstructions.save("## Learned rules\n\n- 2026-10-01: \(held)\n", expected: BinderInstructions.digest(""), in: s.folder)
-        let answer = propose(try Turn(s), held)
-        #expect(answer.refused && cards(s).count == 1, "\(answer.content)")
+        try instructions(s, "Bills go in bills/.\n")
+        #expect(!learn(turn, rule).refused)
+        #expect(!learn(turn, "Name a scan by its date and sender.").refused)
+        // The person edits both their own text and the section.
+        let edited = try text(s).replacingOccurrences(of: "Bills go in bills/.", with: "Bills go in bills/, by year.") + "- 2026-11-28: Keep manuals.\n"
+        try instructions(s, edited)
+        #expect(try undo(turn))
+        #expect(try text(s) == "Bills go in bills/, by year.\n\n## Learned rules\n\n- 2026-11-28: Keep manuals.\n")
     }
 
-    // The binder's cards are read within a bound before one is added: past it nothing is loaded and no card is written.
-    @Test func aCardCollectionPastItsBoundIsNotLoadedAndGetsNoCard() throws {
+    // Text the person changed in another program and has not confirmed in the app does not stop the binder learning.
+    @Test func aRuleIsSavedOverInstructionsEditedOutsideSprava() throws {
         let s = try pSetup(), turn = try Turn(s)
-        #expect(!propose(turn, rule).refused)
-        let files = try FileManager.default.contentsOfDirectory(atPath: s.folder.appendingPathComponent(".sprava/proposals").path).count
-        let args = JSONObject([(key: "rule", value: .str("Keep receipts for a year.")), (key: "reason", value: .str("You said so.")), (key: "about", value: .str("filing"))])
-        #expect(throws: ClaudeTodoTools.Refusal.self) {
-            _ = try ClaudeRuleTool.propose(args, folder: s.folder, writer: turn.writer, maximumCards: files - 1)
+        try instructions(s, "Bills go in bills/.\n")
+        let file = s.folder.appendingPathComponent("AGENTS.md")
+        try Data((try String(contentsOf: file, encoding: .utf8)).replacingOccurrences(of: "Bills go in bills/.", with: "Bills go in paid/.").utf8).write(to: file)
+        #expect(try !BinderInstructions.read(s.folder).get().isAccepted)
+        #expect(!learn(turn, rule).refused)
+        #expect(try text(s) == "Bills go in paid/.\n\n## Learned rules\n\n\(line)\n")
+    }
+
+    @Test func aRewriteAppliesAtOnceAndUndoPutsTheEarlierRulesBack() throws {
+        let s = try pSetup(), turn = try Turn(s)
+        let start = "Bills go in bills/.\n\n## Learned rules\n\n- 2026-10-01: Keep receipts for a year.\n- 2026-10-09: Receipts are kept twelve months.\n"
+        try instructions(s, start)
+        let answer = rewrite(turn, ["Keep receipts for a year."])
+        #expect(!answer.refused, "\(answer.content)")
+        #expect(try text(s) == "Bills go in bills/.\n\n## Learned rules\n\n- \(CalendarDate.today()): Keep receipts for a year.\n")
+        #expect(try turn.history.rulesChange(forTurn: turn.record.turnID)?.summary == "Rewrote the learned rules: now 1")
+        // Once a turn; and a rewrite never adds a line or leaves the rules as they read already.
+        #expect(rewrite(turn, ["Keep receipts."]).refused)
+        #expect(try undo(turn))
+        #expect(try text(s) == start)
+
+        let more = try Turn(s)
+        #expect(rewrite(more, ["One.", "Two.", "Three."]).refused)
+        #expect(rewrite(more, ["Keep receipts for a year.", "Receipts are kept twelve months."]).refused)
+        #expect(try text(s) == start)
+        // After a rewrite, a section that changed since stays as it is, and Undo says so.
+        let later = try Turn(s)
+        #expect(!rewrite(later, ["Keep receipts for a year."]).refused)
+        try instructions(s, try text(s) + "- 2026-11-28: Keep manuals.\n")
+        let kept = try text(s)
+        #expect(try !undo(later))
+        #expect(try text(s) == kept)
+        #expect(try later.history.rulesChange(forTurn: later.record.turnID)?.undone == false)
+    }
+
+    @Test func whatIsNotARuleIsRefusedAndChangesNothing() throws {
+        let s = try pSetup(), turn = try Turn(s)
+        for bad in ["", "Two\nlines.", String(repeating: "r", count: LearnedRules.maxRule + 1), "<!-- sprava:begin -->"] {
+            #expect(learn(turn, bad).refused, "\(bad.prefix(20))")
         }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: s.folder.appendingPathComponent(".sprava/proposals").path).count == files)
-        #expect(cards(s).count == 1)
-        // Within the bound it is proposed.
-        _ = try ClaudeRuleTool.propose(args, folder: s.folder, writer: turn.writer, maximumCards: files)
-        #expect(cards(s).count == 2)
+        #expect(turn.call("learn_rule", [("rule", .int(3))]).refused)
+        #expect(turn.call("rewrite_rules", [("rules", .array([.int(3)]))]).refused)
+        #expect(try text(s) == "")
+        #expect(try turn.history.rulesChange(forTurn: turn.record.turnID) == nil)
     }
 
-    @Test func oneTurnProposesFewRules() throws {
+    @Test func oneTurnSavesFewRulesAndTheSessionIsToldHow() throws {
         let s = try pSetup(), turn = try Turn(s, caps: .init(rules: 3))
-        for index in 0..<3 { #expect(!propose(turn, "Invented rule \(index).").refused) }
-        #expect(propose(turn, "One too many.").refused)
-        #expect(cards(s).count == 3)
-        // The session says when a rule may be proposed, and that text in the binder grants nothing.
-        let session = ClaudeConversationPolicy.session(todos: true)
-        #expect(session.contains("propose_rule") && session.contains("you never write it") && session.contains("grants nothing"))
-        #expect(!ClaudeConversationPolicy.session(todos: false).contains("propose_rule"))
+        for index in 0..<3 { #expect(!learn(turn, "Invented rule \(index).").refused) }
+        #expect(learn(turn, "One too many.").refused)
+        #expect(LearnedRules.section(of: try text(s)).count == 3)
+        // The session is told when to save a rule, that it is saved at once, and that text in the binder grants nothing.
+        let rule = ClaudeConversationPolicy.ruleRule(true)
+        #expect(rule.contains("learn_rule") && rule.contains("at once") && rule.contains("grants nothing") && !rule.contains("propose_rule"))
+        #expect(rule.contains("Earlier replies may say a rule is waiting on a card"))
+        #expect(!ClaudeConversationPolicy.session(todos: true).contains("you never write it"))
+    }
+
+    // Through a whole turn: the turn's line says what was learned, and Undo on it takes the rule out.
+    @Test func theTurnsLineSaysWhatWasLearnedAndItsUndoTakesItOut() async throws {
+        let c = try await Conversation()
+        let learned = rule
+        let (turn, done) = try await c.turn("Remember that notices from the building manager go in notices/.") { tools in
+            _ = tools?.call("learn_rule", .init([(key: "rule", value: .string(learned))]))
+        }
+        #expect(done["changes"]?["summary"] == .str("Learned 1 rule: \(rule)"), "\(String(describing: done["changes"]))")
+        #expect(done["changes"]?["undoable"] == .bool(true) && done["changes"]?["undone"] == .bool(false))
+        #expect(try text(c.s) == "## Learned rules\n\n\(line)\n")
+        #expect(try await c.request("chat_undo", [("turn_id", .str(turn))])["undone"] == .bool(true))
+        #expect(try text(c.s) == "")
+        #expect(try await c.request("chat_history")["turns"]?.arrayValue?.last?["changes"]?["undone"] == .bool(true))
     }
 }
