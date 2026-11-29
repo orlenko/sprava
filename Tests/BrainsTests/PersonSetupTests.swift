@@ -86,6 +86,28 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: plugin + "/skills/kept.txt"))
     }
 
+    // Without its safe mode the CLI may keep more of its own records in its configuration folder. A session with the
+    // person's setup is not refused over them on its next turn; one without a setup is, as before.
+    @Test func recordsTheCLIKeepsDoNotRefuseTheNextTurnOfASessionWithASetup() throws {
+        let f = try Fixture(open: true); defer { f.clean() }
+        let setup = try #require(ClaudeReadLaunch.Setup.found(in: try claude(f)))
+        for (name, reach) in [("with", ClaudeReadLaunch.Reach(folder: f.binder, proxyPort: 4242, setup: setup)), ("without", .init(folder: f.binder, proxyPort: 4242))] {
+            let home = f.root.appendingPathComponent(name)
+            _ = try ClaudeReadLaunch.plan(program: program, home: home, sessionID: UUID(), credential: "invented", policy: "p", reach: reach)
+            try FileManager.default.createDirectory(at: home.appendingPathComponent("config/plugins/synced"), withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: home.appendingPathComponent("config/plugins/known_marketplaces.json"))
+            if name == "with" {
+                _ = try ClaudeReadLaunch.plan(program: program, home: home, sessionID: UUID(), credential: "invented", policy: "p", reach: reach)
+                try FileManager.default.createDirectory(at: home.appendingPathComponent("config/skills"), withIntermediateDirectories: true)
+                _ = try ClaudeReadLaunch.plan(program: program, home: home, sessionID: UUID(), credential: "invented", policy: "p", reach: reach)
+            } else {
+                #expect(throws: ClaudeReadLaunch.Refused.unsafeHome) {
+                    try ClaudeReadLaunch.plan(program: program, home: home, sessionID: UUID(), credential: "invented", policy: "p", reach: reach)
+                }
+            }
+        }
+    }
+
     @Test func aSessionWithoutASetupOrKeptInsideItsBinderStartsAsBefore() throws {
         let f = try Fixture(); defer { f.clean() }
         let setup = try #require(ClaudeReadLaunch.Setup.found(in: try claude(f)))
