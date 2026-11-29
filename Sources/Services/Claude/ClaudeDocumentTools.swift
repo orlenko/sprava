@@ -12,7 +12,9 @@ import SpravaKit
 /// and calls in here.
 final class ClaudeDocumentTools: @unchecked Sendable {
     typealias Refusal = ClaudeTodoTools.Refusal
-    static let names: Set<String> = ["file_document", "edit_document", "move_document", "add_log_entry"]
+    static let names: Set<String> = ["file_document", "file_documents", "edit_document", "move_document", "add_log_entry"]
+    /// The batch form of `file_document`, for what arrives by the hundred, and how many one call takes.
+    static let batchName = "file_documents", maximumBatch = 200
     /// A log entry cannot be taken back. The count stops a session that loops, not a turn that records its work.
     private let maximumLogEntries: Int
     private var logged = 0
@@ -45,10 +47,11 @@ final class ClaudeDocumentTools: @unchecked Sendable {
 
     // MARK: - The changes
 
-    /// Catalogues a file that already sits in the binder, where it is: one the agent wrote this turn, or one the person
-    /// names. Nothing moves. The record is private, as everything a conversation adds is. A file in intake/ is not filed
-    /// here: what arrives is filed by the person's drop. Undone with the turn: the record goes and the file is the
-    /// turn's file Undo's to settle (binder-v0 §6.10).
+    /// Catalogues a file of the binder: one that already sits where it belongs (the agent wrote it this turn, or the
+    /// person names it), or, with `from`, one the person dropped in intake/, which is first moved to `path`. Filing
+    /// what arrives is what intake is for (decisions.md D54): the agent decides where it goes by the binder's rules, as
+    /// a secretary files what is left at the front desk. The record is private, as everything a conversation adds is.
+    /// Undone with the turn: the record goes, and the turn's file Undo takes a file that came from intake/ back there.
     private func file(_ args: JSONObject) throws -> JSONValue {
         guard let path = args["path"]?.stringValue, path.utf8.count <= 1_024 else { throw Refusal.invalid("Give the file's path, from the binder's top. Nothing was filed.") }
         guard let given = args["title"] else { throw Refusal.invalid("Give the document a title, one line. Nothing was filed.") }
@@ -62,23 +65,111 @@ final class ClaudeDocumentTools: @unchecked Sendable {
         // The guard and the store check all of this again under the binder's lock; these are here for a reason the agent can pass on.
         guard !DocumentPaths.isKeyFile(path) else { throw Refusal.invalid("A key or credential file is never filed. Nothing was filed.") }
         guard DocumentPaths.isSafe(path) else {
-            throw Refusal.invalid("That file cannot be filed where it is. What sits in intake/ is filed by the person's drop, and scripts/, chapters/ and the other reserved folders and names hold no documents. Nothing was filed.")
+            throw Refusal.invalid("A document is not kept at that path: intake/, scripts/, chapters/ and the other reserved folders and names hold no documents. To file what sits in intake/, give its place there as from and the place it belongs as path. Nothing was filed.")
         }
         guard !Self.documents(folder).contains(where: { $0["path"]?.stringValue.map(DocumentPaths.fold) == DocumentPaths.fold(path) }) else {
             throw Refusal.invalid("That file is already filed. Use edit_document to correct its record. Nothing was filed.")
         }
-        guard !Self.tooLarge(path, in: folder) else {
-            throw Refusal.invalid("That file is larger than 1 GB, more than a conversation files. Nothing was filed; the person can file it by dropping it on the binder.")
+        var from: String?
+        if let value = args["from"], value != .null {
+            guard let source = value.stringValue, source.utf8.count <= 1_024, DocumentPaths.isIntake(source) else {
+                throw Refusal.invalid("from names a file under intake/, by its path from the binder's top. A file anywhere else is filed where it sits, or moved first with a command. Nothing was filed.")
+            }
+            guard !DocumentPaths.isKeyFile(source) else { throw Refusal.invalid("A key or credential file is never filed. Nothing was filed.") }
+            guard DocumentPaths.plainFile(source, in: folder) else { throw Refusal.invalid("No file Sprava can read is at that path in intake/. Nothing was filed.") }
+            guard !Self.tooLarge(source, in: folder) else {
+                throw Refusal.invalid("That file is larger than 1 GB, more than a conversation files. Nothing was filed; the person can file it by dropping it on the binder.")
+            }
+            try bring(source, to: path)
+            from = source
         }
-        guard DocumentPaths.plainFile(path, in: folder), let sha = DocumentPaths.sha256(of: folder.appendingPathComponent(path), limit: Self.maximumFileBytes) else {
-            throw Refusal.invalid("No file Sprava can read is at that path. Write the file first, then file it. Nothing was filed.")
+        do {
+            guard !Self.tooLarge(path, in: folder) else {
+                throw Refusal.invalid("That file is larger than 1 GB, more than a conversation files. Nothing was filed; the person can file it by dropping it on the binder.")
+            }
+            guard DocumentPaths.plainFile(path, in: folder), let sha = DocumentPaths.sha256(of: folder.appendingPathComponent(path), limit: Self.maximumFileBytes) else {
+                throw Refusal.invalid("No file Sprava can read is at that path. Write the file first, then file it. Nothing was filed.")
+            }
+            fields += [("sha256", .string(sha)), ("sensitivity", .str("private"))]
+            try write("file_document", JSONObject([(key: "document", value: .obj(fields))]), expect: nil,
+                      change: { .init(verb: .filed, title: title, opIDs: $0, from: from, to: path) })
+        } catch {
+            // A refusal comes before anything is written. Any other failure may come after the store kept the filing
+            // (its snapshot could not be written, say), so the catalog decides: with the record there, the document is
+            // filed and stays. Without it, a file that came from intake/ goes back where the person left it. A catalog
+            // that cannot be read now decides nothing, and the file stays at its place rather than leave a record
+            // pointing at nothing.
+            guard let catalog = Teka.read(folder).catalog else { throw error }
+            let kept = catalog["documents"]?.arrayValue?.contains { $0["path"] == .string(path) } == true
+            if !kept {
+                if let from { takeBack(path, to: from) }
+                throw error
+            }
         }
-        fields += [("sha256", .string(sha)), ("sensitivity", .str("private"))]
-        try write("file_document", JSONObject([(key: "document", value: .obj(fields))]), expect: nil, change: { .init(verb: .filed, title: title, opIDs: $0, to: path) })
         // The record as filed is this turn's, so the turn can correct or move it afterwards.
         let filed = Self.documents(folder).first { $0["path"] == .string(path) }
         if let id = filed?["id"] { remember(id) }
         return .obj([("ok", .bool(true)), ("title", .string(title)), ("path", .string(path)), ("id", filed?["id"] ?? .null)])
+    }
+
+    /// Moves a file out of intake/ to the place it is filed at.
+    private func bring(_ from: String, to path: String) throws {
+        switch Self.carry(from, to: path, in: folder) {
+        case .moved: return
+        case .occupied: throw Refusal.invalid("A file is already at that path, and nothing is replaced. Choose another name. Nothing was filed.")
+        case .noFolder: throw Refusal.invalid("The folder for that path could not be made: something on the way to it is not a folder. Nothing was filed.")
+        case .failed: throw Refusal.invalid("The file could not be moved out of intake/. Nothing was filed.")
+        }
+    }
+
+    /// The reverse of `bring`, when the filing after it did not happen.
+    private func takeBack(_ path: String, to from: String) { _ = Self.carry(path, to: from, in: folder) }
+
+    enum Carried { case moved, occupied, noFolder, failed }
+
+    /// One rename inside the binder that never replaces a file. The folders on the way to `to` are made when missing
+    /// and must be real folders, so a link cannot lead the file elsewhere; folders the file leaves empty go.
+    static func carry(_ from: String, to: String, in folder: URL) -> Carried {
+        var parent = folder
+        for segment in to.split(separator: "/").dropLast() {
+            parent.appendPathComponent(String(segment))
+            var info = stat()
+            if lstat(parent.path, &info) == 0 {
+                guard info.st_mode & S_IFMT == S_IFDIR else { return .noFolder }
+            } else {
+                guard errno == ENOENT, mkdir(parent.path, 0o755) == 0 else { return .noFolder }
+            }
+        }
+        guard renamex_np(folder.appendingPathComponent(from).path, folder.appendingPathComponent(to).path, UInt32(RENAME_EXCL)) == 0 else {
+            return errno == EEXIST ? .occupied : .failed
+        }
+        var emptied = folder.appendingPathComponent(from).deletingLastPathComponent()
+        while emptied.path.count > folder.path.count, rmdir(emptied.path) == 0 { emptied.deleteLastPathComponent() }
+        return .moved
+    }
+
+    /// Undo of a filing that took its file from intake/: once the record is gone, the file goes back where the person
+    /// left it. True when it is there, also when an earlier Undo already took it back.
+    static func putBack(_ path: String, to from: String, in folder: URL) -> Bool {
+        guard canPutBack(path, to: from, in: folder) else { return false }
+        if !DocumentPaths.plainFile(path, in: folder) { return true }
+        return carry(path, to: from, in: folder) == .moved
+    }
+
+    /// Whether `putBack` would succeed, asked before the record is removed, so a filing that cannot go back keeps both
+    /// its file and its record: the place in intake/ is free and everything on the way to it is a folder or absent.
+    static func canPutBack(_ path: String, to from: String, in folder: URL) -> Bool {
+        guard DocumentPaths.isIntake(from), DocumentPaths.isSafe(path) else { return false }
+        if !DocumentPaths.plainFile(path, in: folder) { return DocumentPaths.plainFile(from, in: folder) }
+        var url = folder
+        let segments = from.split(separator: "/").map(String.init)
+        for (index, segment) in segments.enumerated() {
+            url.appendPathComponent(segment)
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { return errno == ENOENT }
+            guard index < segments.count - 1, info.st_mode & S_IFMT == S_IFDIR else { return false }
+        }
+        return false
     }
 
     private func edit(_ args: JSONObject) throws -> JSONValue {
@@ -111,7 +202,7 @@ final class ClaudeDocumentTools: @unchecked Sendable {
         // The guard and the store check all of this again under the binder's lock; these are here for a reason the agent can pass on.
         guard !DocumentPaths.isKeyFile(from), !DocumentPaths.isKeyFile(path) else { throw Refusal.invalid("A key or credential file is never moved. Nothing moved.") }
         guard DocumentPaths.isSafe(path) else {
-            throw Refusal.invalid("A document cannot be filed at that path. It stays inside the binder, outside intake/, scripts/, chapters/ and the other reserved folders and names, with no hidden folder and no control characters. Nothing moved.")
+            throw Refusal.invalid("A document is not kept at that path. It stays inside the binder, outside intake/, scripts/, chapters/ and the other reserved folders and names, with no hidden folder and no control characters. Nothing moved.")
         }
         guard DocumentPaths.isSafe(from) else { throw Refusal.invalid("This document sits where Sprava moves nothing (\(from)). Nothing moved; tell the person.") }
         guard DocumentPaths.fold(from) != DocumentPaths.fold(path) else { throw Refusal.invalid("The new path is the old one, or differs only in letter case. Nothing moved.") }
@@ -192,16 +283,26 @@ final class ClaudeDocumentTools: @unchecked Sendable {
         catch { throw Refusal.refused }
     }
 
-    /// Reverses a turn's document changes, newest first: a move takes the file back with its record. Returns the titles of
+    /// Reverses a turn's document changes, newest first: a move takes the file back with its record, and so does a filing
+    /// out of intake/. Returns the titles of
     /// those that changed since, or whose file is no longer as the move left it, and stayed.
     static func undo(turn: UUID, folder: URL, history: TurnHistory, writer: ClaudeTodoWriter) throws -> [String] {
         guard let record = try history.documentChanges(forTurn: turn), !record.undone else { return [] }
         return try writer.perform { commands in
             var left: [String] = []
             for change in record.changes.reversed() where change.verb != .logged {
-                for op in change.opIDs.reversed() where try !commands.undoTurnOp(op, folder: folder, leavingRefused: true) {
-                    if !left.contains(change.title) { left.append(change.title) }
+                // A filing that took its file from intake/ puts it back there once its record is gone. The turn's file
+                // history leaves a tool's own moves to the tool (`TurnHistory.withoutMoves`). Whether it can go back is
+                // asked first: one that cannot keeps its record with its file.
+                let origin = change.verb == .filed ? change.from.flatMap { from in change.to.map { (from: from, to: $0) } } : nil
+                var reversed = origin.map { canPutBack($0.to, to: $0.from, in: folder) } ?? true
+                if reversed {
+                    for op in change.opIDs.reversed() where try !commands.undoTurnOp(op, folder: folder, leavingRefused: true) {
+                        reversed = false
+                    }
                 }
+                if reversed, let origin { reversed = putBack(origin.to, to: origin.from, in: folder) }
+                if !reversed, !left.contains(change.title) { left.append(change.title) }
             }
             if left.isEmpty { try history.markDocumentsUndone(forTurn: turn) }
             return left
@@ -241,13 +342,18 @@ final class ClaudeDocumentTools: @unchecked Sendable {
     }
     private static let document: (String, JSONValue) = ("document", .obj([("type", .array([.str("string"), .str("integer")])),
         ("description", .str("The filed document: its path from the binder's top, or its id from catalog.json."))]))
+    private static let fileFields: [(String, JSONValue)] = [
+        ("path", .obj([("type", .str("string")), ("description", .str("Where the file is kept, from the binder's top, file name included."))])),
+        ("from", .obj([("type", .str("string")), ("description", .str("Only for a file in intake/: its path there, from the binder's top. The file is moved to path."))])),
+        ("title", .obj([("type", .str("string")), ("description", .str("One line."))])),
+        ("date", .obj([("type", .str("string")), ("description", .str("The document's own date, YYYY-MM-DD."))])),
+        ("kind", .obj([("type", .str("string")), ("description", .str("Such as letter, photo, scan, recording, summary, brief, notes."))]))]
     static let tools: [ClaudeAppTools.Tool] = [
-        .init(name: "file_document", description: "Catalogues one file that already sits in this binder, where it is, at once: a file you wrote, or one the person names. Never a file in intake/.",
-              schema: schema([("path", .obj([("type", .str("string")), ("description", .str("The file's path from the binder's top."))])),
-                              ("title", .obj([("type", .str("string")), ("description", .str("One line."))])),
-                              ("date", .obj([("type", .str("string")), ("description", .str("The document's own date, YYYY-MM-DD."))])),
-                              ("kind", .obj([("type", .str("string")), ("description", .str("Such as summary, brief, letter, notes."))]))],
-                             required: ["path", "title"])),
+        .init(name: "file_document", description: "Catalogues one file of this binder at once. Without from: a file that already sits where it belongs, one you wrote or one the person names. With from: a file the person dropped in intake/, which is moved to path and catalogued in one step. Never replaces a file. Undo of the turn removes the record and returns a file to intake/.",
+              schema: schema(fileFields, required: ["path", "title"])),
+        .init(name: batchName, description: "file_document for many files in one call, up to \(maximumBatch): for a folder of photos, an unpacked archive, a batch of scans. Files in order and stops at the first one refused, saying how many were filed and why that one was not.",
+              schema: schema([("documents", .obj([("type", .str("array")), ("minItems", .int(1)), ("maxItems", .int(maximumBatch)),
+                                                  ("items", schema(fileFields, required: ["path", "title"]))]))], required: ["documents"])),
         .init(name: "edit_document", description: "Corrects the record of one filed document at once: its title, date or kind. The file is not touched.",
               schema: schema([document, ("title", .obj([("type", .str("string")), ("description", .str("One line."))])),
                               ("date", .obj([("type", .array([.str("string"), .str("null")])), ("description", .str("The document's own date, YYYY-MM-DD, or null for none."))])),

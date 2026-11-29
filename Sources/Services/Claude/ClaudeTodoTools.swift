@@ -150,6 +150,30 @@ final class ClaudeTodoTools: @unchecked Sendable {
                 return result
             }
         }
+        if name == ClaudeDocumentTools.batchName {
+            guard let documents else { throw Refusal.invalid("No such tool.") }
+            guard let items = args["documents"]?.arrayValue, (1...ClaudeDocumentTools.maximumBatch).contains(items.count) else {
+                throw Refusal.invalid("Give the documents to file, 1 to \(ClaudeDocumentTools.maximumBatch) in one call, each with path and title. Nothing was filed.")
+            }
+            // Each is filed as file_document files one, and counts as one change. A refusal stops the batch there: what was
+            // filed before it stays filed, and the answer says how far it got and why it stopped.
+            return try lock.withLock {
+                var filed: [JSONValue] = []
+                for (index, item) in items.enumerated() {
+                    do {
+                        guard changes < caps.changes else { throw Refusal.tooMany }
+                        guard let fields = item.objectValue else { throw Refusal.invalid("Each document is an object with path and title.") }
+                        filed.append(try documents.handle("file_document", fields))
+                        changes += 1
+                    } catch let refusal as Refusal {
+                        guard !filed.isEmpty else { throw refusal }
+                        return .obj([("ok", .bool(false)), ("filed", .int(filed.count)), ("stopped_at", .int(index)),
+                                     ("message", .str(refusal.message)), ("documents", .array(filed))])
+                    }
+                }
+                return .obj([("ok", .bool(true)), ("filed", .int(filed.count)), ("documents", .array(filed))])
+            }
+        }
         return try lock.withLock {
             guard changes < caps.changes else { throw Refusal.tooMany }
             let result: JSONValue

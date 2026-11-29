@@ -1458,11 +1458,30 @@ entry is text only, one line, never a closure, and a turn adds at most 10. A log
 it (binder-v0 6.10), so it stays when the turn is undone; the turn's line says "which Undo keeps", and a turn that only
 added entries offers no Undo. The agent is told to add one only when the person asks.
 
-`file_document` catalogues a file that already sits in the binder, where it is (`file_document` without `from`): one the
-agent wrote, such as a summary or a brief, or one the person names. Nothing moves, the record is private as everything
-a conversation adds is, and a file in `intake/` is never filed this way: what arrives is filed by the person's drop.
-The turn's Undo removes the record (`unfile_document` in place, binder-v0 6.10) and then, as for any file the turn
-wrote, the file. A record whose file changed after it was filed stays and is named, so the agent is told to finish
+`file_document` catalogues a file that already sits in the binder, where it is: one the agent wrote, such as a
+summary or a brief, or one the person names. Nothing moves, and the record is private as everything a conversation
+adds is. The turn's Undo removes the record (`unfile_document` in place, binder-v0 6.10) and then, as for any file the
+turn wrote, the file.
+
+**The agent files what is in `intake/`** (decisions.md D54; until 2026-11-28 the tool refused every path there and the
+session was told never to file it, which sent the person to file each arrival by hand). With `from`, a path under
+`intake/`, `file_document` moves that file to `path` and catalogues it there in one call: a rename inside the binder
+that never replaces a file, through folders that are made when missing and must be real folders. The agent chooses
+the place and the name from the binder's instructions and its existing folders, with no card and no question, and
+says in its reply what went where. `file_documents` takes up to 200 such filings in one call, for a folder of photos
+or an unpacked archive; it files in order and stops at the first one refused, answering how many were filed and why
+that one was not. Each filing counts as one of the turn's changes. An archive is unpacked by a command first, beside
+it in `intake/`; the session's instructions say how to keep non-Latin names whole (a zip made on Windows carries them
+in an old code page that `unzip` prints as noise). The op written is `file_document` without `from`, since the file
+is already at its place when the op is made; the turn's record of the change keeps where it came from. A filing that
+is refused after the move puts the file back in `intake/`. Undo of the turn removes the record and then renames the
+file back to where it was in `intake/`, never replacing a file; the turn's file history leaves a tool's own moves to
+the tool, as for `move_document` (18.4). A filing whose file changed since, or whose place in `intake/` is taken,
+stays whole, the file with its record, and is named: whether the file can go back is asked before the record is
+removed. When the store fails after the move, the catalog decides what happened: with the record there the document
+is filed and stays, and without it the file goes back to `intake/`. A file over 1 GiB is not filed by a
+conversation, because a turn's history keeps no copy of it; a key file is never filed. A drop on the binder files as
+before. A record whose file changed after it was filed stays and is named, so the agent is told to finish
 writing before it files. The tools reach the agent over the pipe Sprava already holds to it, the CLI's in-process
 MCP server (type `sdk`, checked on 2.1.316 under `--safe-mode --restricted`), so no program, socket or token joins the
 sandbox, and a command the agent runs cannot call them. The other tools of this section are still to come.
