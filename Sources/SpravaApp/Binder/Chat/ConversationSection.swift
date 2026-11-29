@@ -20,6 +20,15 @@ struct ConversationSection: View {
                 Spacer()
                 if let hide { Button("Hide") { hide() } }
                 if model.folder == row.folder, let binder = model.scopeID {
+                    Menu(BinderModelChoice.name(model.sessionModel(for: binder))) {
+                        ForEach(BinderModelChoice.all, id: \.id) { choice in
+                            Button { model.chooseSessionModel(choice.id, for: binder) } label: {
+                                if choice.id == model.sessionModel(for: binder) { Label(choice.name, systemImage: "checkmark") } else { Text(choice.name) }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .help("The Claude model this binder's conversation runs on, from the next message")
                     Button { BinderBrowser.of(binder: binder, name: row.folder.lastPathComponent).show(front: true) } label: { Image(systemName: "globe") }
                         .help("This binder's browser: Claude reads pages here, and you sign in or pass a site's check")
                 }
