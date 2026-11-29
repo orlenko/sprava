@@ -78,14 +78,14 @@ final class ClaudeDocumentTools: @unchecked Sendable {
             guard !DocumentPaths.isKeyFile(source) else { throw Refusal.invalid("A key or credential file is never filed. Nothing was filed.") }
             guard DocumentPaths.plainFile(source, in: folder) else { throw Refusal.invalid("No file Sprava can read is at that path in intake/. Nothing was filed.") }
             guard !Self.tooLarge(source, in: folder) else {
-                throw Refusal.invalid("That file is larger than 1 GB, more than a conversation files. Nothing was filed; the person can file it by dropping it on the binder.")
+                throw Refusal.invalid("That file is larger than 64 GB, more than a conversation files. Nothing was filed; tell the person.")
             }
             try bring(source, to: path)
             from = source
         }
         do {
             guard !Self.tooLarge(path, in: folder) else {
-                throw Refusal.invalid("That file is larger than 1 GB, more than a conversation files. Nothing was filed; the person can file it by dropping it on the binder.")
+                throw Refusal.invalid("That file is larger than 64 GB, more than a conversation files. Nothing was filed; tell the person.")
             }
             guard DocumentPaths.plainFile(path, in: folder), let sha = DocumentPaths.sha256(of: folder.appendingPathComponent(path), limit: Self.maximumFileBytes) else {
                 throw Refusal.invalid("No file Sprava can read is at that path. Write the file first, then file it. Nothing was filed.")
@@ -207,7 +207,7 @@ final class ClaudeDocumentTools: @unchecked Sendable {
         guard DocumentPaths.isSafe(from) else { throw Refusal.invalid("This document sits where Sprava moves nothing (\(from)). Nothing moved; tell the person.") }
         guard DocumentPaths.fold(from) != DocumentPaths.fold(path) else { throw Refusal.invalid("The new path is the old one, or differs only in letter case. Nothing moved.") }
         guard !Self.tooLarge(from, in: folder) else {
-            throw Refusal.invalid("This document's file is larger than 1 GB, more than a conversation moves. Nothing moved; tell the person.")
+            throw Refusal.invalid("This document's file is larger than 64 GB, more than a conversation moves. Nothing moved; tell the person.")
         }
         guard DocumentPaths.plainFile(from, in: folder), let sha = DocumentPaths.sha256(of: folder.appendingPathComponent(from), limit: Self.maximumFileBytes) else {
             throw Refusal.invalid("The document's file is not at \(from), where its record says. Nothing moved; tell the person.")
@@ -315,11 +315,14 @@ final class ClaudeDocumentTools: @unchecked Sendable {
         document["title"]?.stringValue ?? document["path"]?.stringValue ?? "untitled"
     }
 
-    /// The largest file a tool files or moves: what a turn's history keeps for Undo (`TurnHistory.maximumFileBytes`).
-    /// A tool call runs inside the turn's own loop, which takes no Stop and no deadline while a call is busy, and both
-    /// the tool and the store read the whole file for its digest. So a larger file is refused before a byte is read:
-    /// a sparse file of any size costs nothing to make.
-    static let maximumFileBytes: Int64 = 1 << 30
+    /// The largest file a tool files or moves: past any recording or disk image a binder really holds. Until
+    /// 2026-11-28 it was 1 GiB, what a turn's history copies for Undo, and the agent sent the person to drop a long
+    /// video on the binder, which takes 512 MB. No copy is needed: a filing or a move by these tools is a rename, and
+    /// its Undo is the rename back. The limit that stays is for time. A tool call runs inside the turn's own loop,
+    /// which takes no Stop while a call is busy, and both the tool and the store read the whole file for its digest:
+    /// about a minute at this size. A sparse file of any size costs nothing to make, so a larger one is refused
+    /// before a byte is read.
+    static let maximumFileBytes: Int64 = 64 << 30
 
     /// Whether the plain file at `path` is past `maximumFileBytes`, by its size alone. False for anything that is not a
     /// file there, which the checks after this one refuse in their own words.

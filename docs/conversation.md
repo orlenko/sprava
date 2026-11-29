@@ -1479,8 +1479,10 @@ file back to where it was in `intake/`, never replacing a file; the turn's file 
 the tool, as for `move_document` (18.4). A filing whose file changed since, or whose place in `intake/` is taken,
 stays whole, the file with its record, and is named: whether the file can go back is asked before the record is
 removed. When the store fails after the move, the catalog decides what happened: with the record there the document
-is filed and stays, and without it the file goes back to `intake/`. A file over 1 GiB is not filed by a
-conversation, because a turn's history keeps no copy of it; a key file is never filed. A drop on the binder files as
+is filed and stays, and without it the file goes back to `intake/`. A file of any real size is filed: the limit is 64 GiB, set
+by the time the digest takes while the turn cannot be stopped (until 2026-11-28 it was 1 GiB, with advice to drop the
+file on the binder, which takes 512 MB). A file over 1 GiB is tracked by a turn's history by name, size and time
+only (18.4); that is enough, since the filing and its Undo are renames. A key file is never filed. A drop on the binder files as
 before. A record whose file changed after it was filed stays and is named, so the agent is told to finish
 writing before it files. The tools reach the agent over the pipe Sprava already holds to it, the CLI's in-process
 MCP server (type `sdk`, checked on 2.1.316 under `--safe-mode --restricted`), so no program, socket or token joins the
