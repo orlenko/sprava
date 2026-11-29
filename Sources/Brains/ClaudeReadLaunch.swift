@@ -26,7 +26,7 @@ package enum ClaudeReadLaunch {
         package var debugDescription: String { description }
         package var customMirror: Mirror { Mirror(self, children: ["folder": folder.path, "proxyPort": proxyPort, "variables": variables.count]) }
     }
-    static let tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"]
+    static let tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]
     /// How long one command of a binder's session may run, in seconds: by default, and at most when Claude asks for
     /// longer. A turn's own limit on silence has to be longer than `most` (`ClaudeNativeConversation`).
     package static let commandSeconds = (usual: 30 * 60, most: 2 * 60 * 60)
@@ -36,7 +36,10 @@ package enum ClaudeReadLaunch {
     /// environment, which no sandbox rule stops (kern.procargs2, seen 2026-11-02). The author accepted that.
     /// WebSearch runs on Anthropic's side; WebFetch and commands reach a site only through the proxy, which asks the person
     /// the first time a site is used in the binder (conversation.md 18.3.1, D42).
-    static let allowedTools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"]
+    /// Task is the CLI's subagents (its built-in ones: Explore, general-purpose, Plan), as a terminal session has them
+    /// (plan section 8 row 10): they run inside the session's own process, with its tools and its reach, and the
+    /// stream names their work "Agent". NotebookEdit is the file tool for notebooks.
+    static let allowedTools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]
     /// Where a program may run from. Homebrew's links lead into its Cellar, and the sandbox compares the path they lead to.
     static let programFolders = ["/bin", "/usr/bin", "/usr/sbin", "/sbin", "/usr/libexec", "/Library/Developer/CommandLineTools",
                                  "/opt/homebrew/bin", "/opt/homebrew/sbin", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/usr/local/bin", "/usr/local/Cellar", "/usr/local/opt"]
