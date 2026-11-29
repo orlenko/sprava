@@ -1083,7 +1083,10 @@ folder from a terminal with every permission does. It reads what the person can 
 system's services (the clipboard, `open`, the certificate check `gh` needs), connects anywhere and listens on a port,
 and writes where the person can. Its commands get the person's own `PATH`, `HOME`, `TMPDIR`, `DEVELOPER_DIR` and ssh
 agent, so `git`, `gh`, `ssh` and what the person installed work as in their terminal, and they connect directly; Claude's
-own WebFetch still goes through the proxy, so a turn's line says what it read. Two things stay closed to writing: system
+own WebFetch still goes through the proxy, so a turn's line says what it read. It can start the CLI's own subagents
+(the Task tool: Explore, general-purpose, Plan; built 2026-11-29, plan section 8 row 10), which work inside the session's
+process with the same tools and reach; the turn's status line says "A helper: …" while one works, and the session's
+fullness is counted from its own requests, never a subagent's. Two things stay closed to writing: system
 files, and Sprava's own files in the binder (`.sprava/`, `catalog.json`, `DASHBOARD.md`, `AGENTS.md`, `CLAUDE.md`), which
 have one writer so the op log stays whole. The cost, accepted by the author: a document's text can steer the session to
 read, send or delete whatever the person can, as it can steer a terminal agent. Undo covers what a turn changed inside
