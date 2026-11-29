@@ -47,7 +47,7 @@ import Testing
         #expect(condition())
     }
     func model(_ server: Server) -> ClaudeBinderConversation {
-        ClaudeBinderConversation(client: RuntimeClient(answer: { try await server.answer($0) }), authenticate: {})
+        ClaudeBinderConversation(client: RuntimeClient(answer: { try await server.answer($0) }))
     }
 
     @Test func theLineShownWhileATurnRunsSaysWhatItIsDoing() async {

@@ -82,7 +82,7 @@ import Testing
             case "chat_history": return JSONWriter.compact(.obj([("ok", .bool(true)), ("turns", .array(records))]))
             default: throw ChatCommandFailure.invalidRequest
             }
-        }), authenticate: {})
+        }))
         await model.show(folder)
         return model
     }
