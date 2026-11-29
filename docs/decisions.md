@@ -578,7 +578,7 @@ Each line names what replaced the entry; its old text is in git history.
   As built (2026-11-26): the file the conversation catalogues is filed where it sits, so its undo is `unfile_document`
   without `to`, which removes the record and leaves the file; binder-v0 6.3 and 6.10 gained that form. Returning a file
   to `intake/`, the undo of a filing by drop, still waits for the intake hold (binder-v0 6.9) and binder admission
-  (7.2.2), neither built.
+  (7.2.2), neither built. Amended by D54: the binder's agent files what is in `intake/` too.
 - **D46 decided (2026-11-25, the author: "Why can't we learn? We should be able to learn"; "2a" twice).** A binder
   learns from its work. Its Claude proposes a rule with a tool; the proposal is a card (Accept, Edit, Dismiss), never
   applied in the turn. Accept appends the rule, dated, under a `## Learned rules` heading in the person's part of
@@ -688,6 +688,18 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D54 decided (2026-11-28, the author: "I drop it at the front desk (intake), the agent files").** A binder's agent
+  files what the person leaves in `intake/`: it decides where each file belongs and what it is called, by the
+  binder's instructions, moves it there and catalogues it, for one file or a batch of hundreds, with no card and no
+  question. Why: D45 kept "drag and drop stays the way documents arrive", and as built the filing tool refused every
+  path under `intake/` and the session was told "Never file what is in intake/". A person who left two archives of
+  scanned photographs there was told by the binder's agent to file them by hand, one drop each. The author: "The
+  whole reason for the agent/secretary existence is to file my stuff." A terminal agent started in the folder moves
+  the files and edits the catalog without asking, so the refusal fails D52's test and is removed, not made a
+  setting. This amends D45 on that point; the rest of D45 stands. How: `file_document` takes `from`, a path under
+  `intake/`, and `file_documents` takes up to 200 filings in one call (conversation.md 18.5). Not chosen: a binder
+  setting that turns this on, and one card to confirm a batch; both ask the person for what they already asked for
+  by leaving the files there. Undo of the turn puts the files back in `intake/`.
 - **D53 decided (2026-11-28, the author: "we want a browser built in").** A binder has a browser that the person
   and the binder's agent share. Why: a site that answers automated requests with a check that the visitor is human,
   or that needs a sign-in, refuses WebFetch and commands alike, and a terminal agent gets past it by opening a
