@@ -40,6 +40,8 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
     @Published var askToClear = false
     /// Whether this binder's session has grown long enough to suggest a new conversation.
     @Published private(set) var conversationLong = Set<URL>()
+    /// How many processes each binder's earlier turns left running (decisions.md D56), as last asked.
+    @Published private(set) var leftRunning: [URL: Int] = [:]
     /// The transcript the last New conversation filed, to link to.
     @Published private(set) var filedTranscript: FiledTranscript?
     struct FiledTranscript: Equatable { let folder: URL; let path: String }
@@ -129,6 +131,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         guard self.folder == folder else { return }
         accountReady = ready
         await chat.show(folder)
+        if connected { await refreshLeftRunning(folder) }
         if self.folder == folder, let turn = pending[folder], turn.binderID == scopes[folder],
            chat.needsResume(requestID: turn.requestID, in: folder) {
             chat.resume(observe(turn, in: folder), in: folder)
@@ -253,6 +256,36 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         return observe(saved, in: folder)
     }
 
+    /// Asks the runtime how much this binder's earlier turns left running. A runtime that cannot be asked changes nothing.
+    func refreshLeftRunning(_ folder: URL) async {
+        let folder = folder.standardizedFileURL
+        guard let value = try? await client.command("chat_background", binder: folder) else { return }
+        leftRunning[folder] = Self.leftRunning(value)
+    }
+
+    /// The person's Stop for what earlier turns left running.
+    func stopLeftRunning(_ folder: URL) async {
+        let folder = folder.standardizedFileURL
+        do {
+            _ = try await client.command("chat_background_stop", binder: folder)
+            leftRunning[folder] = 0
+        } catch {
+            if self.folder == folder { message = "That could not be stopped now. If a turn is running, stop it with Stop first." }
+        }
+        await refreshLeftRunning(folder)
+    }
+
+    nonisolated static func leftRunning(_ value: JSONObject) -> Int {
+        max(0, value["running"]?.numberValue?.safeInteger.map { Int(clamping: $0) } ?? 0)
+    }
+
+    /// The line under the conversation while something is left running, and its button; nil when nothing is.
+    nonisolated static func leftRunningLine(_ count: Int) -> (text: String, button: String)? {
+        guard count > 0 else { return nil }
+        return count == 1 ? ("1 process started in an earlier turn is still running.", "Stop it")
+            : ("\(count) processes started in earlier turns are still running.", "Stop them")
+    }
+
     private func observe(_ turn: SavedTurn, in folder: URL) -> ChatTurn {
         requests[turn.turnID] = turn.requestID
         let events = AsyncStream<ChatReplyEvent> { continuation in
@@ -263,7 +296,11 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                 var asked: ChatSiteQuestion?
                 continuation.yield(.activity(shown))
                 // However the watching ends, a line Claude asked with in the binder's browser goes with it.
-                defer { BinderBrowser.existing(binder: turn.binderID)?.turnEnded(); continuation.finish() }
+                defer {
+                    BinderBrowser.existing(binder: turn.binderID)?.turnEnded(); continuation.finish()
+                    // What the turn left running is known once it has ended.
+                    Task { @MainActor [weak self] in await self?.refreshLeftRunning(folder) }
+                }
                 while !Task.isCancelled {
                     do {
                         let value = try await self.client.command("chat_poll", binder: folder, [("request_id", .str(turn.requestID.uuidString))])

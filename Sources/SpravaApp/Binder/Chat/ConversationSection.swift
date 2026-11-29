@@ -42,6 +42,13 @@ struct ConversationSection: View {
                 }
                 ChatView(chat: model.chat, connected: model.connected && !model.startingNew, openAssistant: openBrains,
                          restartBackground: restartBackground, suggestion: suggestion)
+                if let left = ClaudeBinderConversation.leftRunningLine(model.folder.flatMap { model.leftRunning[$0] } ?? 0) {
+                    HStack(spacing: 6) {
+                        Text(left.text).font(.caption).foregroundStyle(.secondary)
+                        Button(left.button) { Task { await model.stopLeftRunning(row.folder) } }.buttonStyle(.link).font(.caption)
+                            .help("Ends what this binder's earlier turns left running, such as a local server or a download")
+                    }
+                }
                 if let filed = model.filedTranscript, filed.folder == row.folder {
                     HStack(spacing: 6) {
                         Text("The last conversation is filed in this binder.").font(.caption).foregroundStyle(.secondary)

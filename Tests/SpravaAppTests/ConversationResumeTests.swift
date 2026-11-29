@@ -36,6 +36,8 @@ import Testing
                 record += [("phase", .str(phase)), ("reply", .str(reply)), ("ok", .bool(true))] + activity
                 return JSONWriter.compact(.obj(record))
             case "chat_stop": finish("interrupted"); return #"{"ok":true}"#
+            // Asked when a binder is shown and when a turn ends: what earlier turns left running (decisions.md D56).
+            case "chat_background": return #"{"ok":true,"running":0}"#
             default: Issue.record("A restored turn must never be sent again"); throw ChatCommandFailure.invalidRequest
             }
         }
