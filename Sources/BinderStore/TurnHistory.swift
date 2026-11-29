@@ -67,8 +67,16 @@ public struct TurnHistory: Sendable {
                 .map { "\($0.1) \($0.0) file\($0.0 == 1 ? "" : "s")" }.joined(separator: ", ")
             let names = changes.prefix(3).map(\.path).joined(separator: ", ") + (changes.count > 3 ? ", …" : "")
             let line = counts.prefix(1).uppercased() + counts.dropFirst() + ": " + names
-            return notRestorable.isEmpty ? line
-                : line + ". Not kept, so Undo cannot bring back: " + notRestorable.prefix(3).joined(separator: ", ")
+            guard !notRestorable.isEmpty else { return line }
+            let lost = line + ". Not kept, so Undo cannot bring back: " + notRestorable.prefix(3).joined(separator: ", ")
+            return keepsWhatWasMade ? lost + ". Undo leaves the files this turn made where they are: one may be the file it moved" : lost
+        }
+
+        /// Whether Undo leaves in place the files this entry made. A key file, or one too large to copy, that the
+        /// turn took away may have been moved, and then a file the turn "made" is the only copy of it: Undo has no
+        /// bytes to put back at the old place, so it must not remove the new one.
+        public var keepsWhatWasMade: Bool {
+            changes.contains { ($0.before?.kind == .key || $0.before?.kind == .large) && $0.after == nil }
         }
 
         /// Key files and very large ones this entry changed or deleted: their earlier bytes were never kept.
@@ -213,8 +221,9 @@ public struct TurnHistory: Sendable {
 
     /// Whether Undo leaves this change as it is: mail and files arrive in intake on their own, during a turn too, so it must
     /// not delete what it never saw made; and a key file's earlier bytes were never kept.
-    private static func left(_ change: Change) -> Bool {
-        if change.before == nil { return firstFolder(DocumentPaths.fold(change.path)) == "intake" && change.path.contains("/") }
+    /// `keepsMade`: the entry took away a file whose bytes were never kept, so what it made stays (`Entry.keepsWhatWasMade`).
+    private static func left(_ change: Change, keepsMade: Bool) -> Bool {
+        if change.before == nil { return keepsMade || (firstFolder(DocumentPaths.fold(change.path)) == "intake" && change.path.contains("/")) }
         return change.before?.kind == .key || change.before?.kind == .large
     }
 
@@ -226,7 +235,8 @@ public struct TurnHistory: Sendable {
         let work = folder.appendingPathComponent(".sprava-undo-\(UUID().uuidString)", isDirectory: true)
         try manager.createDirectory(at: work, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: work) }
-        let changes = entry.changes.filter { !Self.left($0) }
+        let keepsMade = entry.keepsWhatWasMade
+        let changes = entry.changes.filter { !Self.left($0, keepsMade: keepsMade) }
         var staged: [(URL, URL)] = []
         for (index, change) in changes.enumerated() {
             guard let before = change.before else { continue }

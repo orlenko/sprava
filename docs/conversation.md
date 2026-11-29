@@ -1414,7 +1414,10 @@ entry (`TurnHistory+Documents`), and a file the turn moved with its record is le
 back. Undo reverses those ops before the files; a move that could not go back leaves its file where the entry does not
 expect it, which is a conflict. A file over 1 GiB is tracked by name
 only, like a key file, and one record copies at most 20 GiB of new bytes; past that the turn runs with no tools. Key files (`DocumentPaths.isKeyFile`) are tracked by name only and never copied, so deleting a
-secret really deletes it and the summary says Undo cannot bring it back. Entries and their bytes are kept 30 days, and go
+secret really deletes it and the summary says Undo cannot bring it back. When a turn took away such a file (a key
+file or one over 1 GiB), it may have moved it, and the file at the new place is then the only copy: Undo of that turn
+leaves every file the turn made where it is, and the summary says so. (Before 2026-11-29 Undo removed the file at its
+new place as one the turn had made, and had nothing to put back.) Entries and their bytes are kept 30 days, and go
 when the binder is removed or offloaded. Each turn ends with one line in the conversation: what it changed
 ("filed 3 documents, added 2 to-dos, edited the brief, reached 2 sites") and Undo. Sprava's own structured
 writes (to-dos, filings) also go through the op log as today (D15), so an Undo of a turn undoes its ops too.
