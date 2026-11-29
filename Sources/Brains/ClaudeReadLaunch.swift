@@ -179,9 +179,14 @@ package enum ClaudeReadLaunch {
             try directory.write(Data(script.utf8), to: "command-env.sh")
             if !script.isEmpty { environment["CLAUDE_ENV_FILE"] = home.appendingPathComponent("command-env.sh").path }
         }
+        // `--restricted` confines the CLI's own Read, Write and Edit to its working folders: in a real turn (CLI
+        // 2.1.332, 2026-11-29) each was refused on a path outside the binder, so a PDF in Downloads could be read
+        // only through the shell, which shows no pages. An open session reads and writes where the person can
+        // (plan section 8 row 3), so the whole disk is a working folder; the sandbox profile still denies what it denies.
+        let outside = reach?.open == true ? ["--add-dir", "/"] : []
         let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path,
                     "--safe-mode", "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--replay-user-messages"] + toolArguments + [
+                    "--verbose", "--replay-user-messages"] + toolArguments + outside + [
                     "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers,
                     "--settings", "{\"disableAllHooks\":true}", "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
