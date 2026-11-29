@@ -130,6 +130,18 @@ final class BinderChat: ObservableObject {
             }
         }
     }
+    /// Names files in the message being written for `folder`'s binder: one quoted path on a line, as a terminal
+    /// session puts a dragged file's path in its prompt (plan section 8 row 17). The person sees them in the box and
+    /// can take any out; the binder's agent reads the files it is told of. Quoted, so a path stays whole when the
+    /// person's words end up beside it.
+    func mention(_ paths: [String], in folder: URL) {
+        let key = key(folder.standardizedFileURL)
+        let lines = paths.filter { !$0.isEmpty && !$0.contains(where: \.isNewline) }.map { "\"" + $0 + "\"" }
+        guard !lines.isEmpty else { return }
+        let draft = threads[key]?.draft ?? ""
+        threads[key, default: Thread()].draft = draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + lines.joined(separator: "\n") + "\n"
+        threads[key]?.restored = nil   // no longer only the line put back
+    }
     var canSend: Bool {
         isAvailable && !isReplying && !shown.entries.contains { $0.state == .sending }
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
