@@ -101,7 +101,14 @@ public actor ClaudeConversationRuntime {
     private var configuring = false
     private var recovered = false
 
-    init(support: URL, secrets: Secrets, models: ClaudeModelChoices = .init(), makeDriver: @escaping MakeDriver, context: @escaping ReadContext,
+    /// The processes of a native session that are running, and their end; a test gives its own.
+    private let countRunning: @Sendable (UUID) -> Int
+    private let endRunning: @Sendable (UUID) -> Bool
+
+    init(support: URL, secrets: Secrets, models: ClaudeModelChoices = .init(),
+         running: @escaping @Sendable (UUID) -> Int = { AgentContainment.running(session: $0).count },
+         endRunning: @escaping @Sendable (UUID) -> Bool = { AgentContainment.sweep(session: $0) },
+         makeDriver: @escaping MakeDriver, context: @escaping ReadContext,
          search: @escaping SearchBinder = { _, _, _, _ in .init(sources: [], incomplete: 0) },
          chooser: @escaping @Sendable (String) -> ClaudeAccountChooser.Outcome = { ClaudeAccountChooser.run($0) }, available: @escaping @Sendable (URL) throws -> Bool = { _ in true },
          makeReader: MakeReader? = nil) throws {
@@ -113,7 +120,8 @@ public actor ClaudeConversationRuntime {
         receipts = try ConversationTurnStore(at: support.appendingPathComponent("binder-store/conversation.sqlite"))
         turnSites = try ClaudeTurnSites(at: support.appendingPathComponent("runtime/turn-sites.sqlite"))
         improvementCounts = try ImprovementCounts(at: support.appendingPathComponent("runtime/improvement-counts.sqlite"))
-        state = try ClaudeConversationState(at: support.appendingPathComponent("runtime/claude.sqlite"))
+        countRunning = running; self.endRunning = endRunning
+        state = try ClaudeConversationState(at: support.appendingPathComponent("runtime/claude.sqlite"), ending: { _ = endRunning($0) })
         accounts = try ClaudeAccountsState(at: support.appendingPathComponent("runtime/claude-accounts.sqlite"))
         self.chooser = chooser
         admission = try AgentSessionAdmission(conversationLimit: Self.turnsAtOnce, taskLimit: 1)
@@ -231,7 +239,7 @@ public actor ClaudeConversationRuntime {
         return try ClaudeIntakeReading.answer(reply)
     }
 
-    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
+    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_background", "chat_background_stop", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
 
     public func respond(_ text: String) async -> String {
         guard text.utf8.count <= 5 * 1024 * 1024,
@@ -386,6 +394,22 @@ public actor ClaudeConversationRuntime {
                 if bytes + count > 8 * 1024 * 1024 { break }; bytes += count; chosen.append(value)
             }
             return .init([(key: "turns", value: .array(chosen.reversed())), (key: "more", value: .bool(chosen.count < records.count))])
+        }
+        if command == "chat_background" {
+            // How many processes this binder's earlier turns left running, for the line that offers to stop them.
+            // None is said while a turn runs: its own session and commands would be counted.
+            guard let id = try connections.savedID(for: folder) else { return .init([(key: "running", value: .int(0))]) }
+            return .init([(key: "running", value: .int(try background(id) ?? 0))])
+        }
+        if command == "chat_background_stop" {
+            // The person's word to end what this binder's turns left running. A turn that is running is stopped with Stop.
+            guard let id = try connections.savedID(for: folder) else { return .init([(key: "stopped", value: .int(0))]) }
+            guard active[id] == nil, !preparing.contains(id) else { throw Refused.busy }
+            guard let session = try state.current(connection: id) else { return .init([(key: "stopped", value: .int(0))]) }
+            guard session.worker == nil else { throw Refused.busy }
+            let running = countRunning(session.native)
+            guard endRunning(session.native) else { throw Refused.unavailable }
+            return .init([(key: "stopped", value: .int(running))])
         }
         if command == "chat_poll" {
             guard let id = try connections.savedID(for: folder),
@@ -815,6 +839,12 @@ public actor ClaudeConversationRuntime {
         try accounts.removed(name)
     }
 
+    /// How many processes this binder's earlier turns left running; nil while a turn runs or with no session.
+    private func background(_ id: UUID) throws -> Int? {
+        guard active[id] == nil, !preparing.contains(id), let session = try state.current(connection: id), session.worker == nil else { return nil }
+        return countRunning(session.native)
+    }
+
     private func fence(_ id: UUID) async throws {
         guard !preparing.contains(id) else { throw Refused.busy }
         if let current = active[id] {
@@ -857,8 +887,9 @@ public actor ClaudeConversationRuntime {
                 for _ in 0..<100 where kill(pid, 0) == 0 { usleep(10_000) }
                 guard kill(pid, 0) != 0, errno == ESRCH else { throw Refused.unavailable }
             }
-            // Whatever an agent's commands left running when the runtime stopped.
-            guard AgentContainment.sweep(session: session.native) else { throw Refused.unavailable }
+            // A turn that was running when the runtime stopped is over, and so is what its commands ran. What earlier
+            // turns left running carries on, as it would have had the runtime stayed up (plan section 8 row 11).
+            if session.worker != nil || session.hash == "intake" { guard endRunning(session.native) else { throw Refused.unavailable } }
             try receipts.recoverInterrupted(conversationID: session.connection)
             for record in try receipts.history(conversationID: session.connection) where record.phase == .accepted {
                 _ = try receipts.finish(conversationID: session.connection, requestID: record.requestID, phase: .interrupted)
