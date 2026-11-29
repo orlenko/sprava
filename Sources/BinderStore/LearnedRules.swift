@@ -102,6 +102,17 @@ public enum LearnedRules {
         public let replaced: [String]?
         /// Whether the turn made the heading, which then goes with its last line.
         public let madeHeading: Bool
+        /// For a rewrite, everything under the heading as the rewrite left it, line for line. Undo of the rewrite goes
+        /// back only while the section still reads exactly so: an indentation or an empty line the person changed
+        /// since is theirs, and stays. Nil in a record written before this was kept, which is compared by its text.
+        public var left: [String]?
+    }
+
+    /// The lines without the empty ones at the end: a heading added after the section moves those, and changes nothing.
+    private static func trimmedEnd(_ lines: [String]) -> [String] {
+        var lines = lines
+        while let last = lines.last, bare(last).isEmpty { lines.removeLast() }
+        return lines
     }
 
     /// The change from `before` to `after`, both the person's part: a rule added (`rewrote` false) or the section
@@ -112,7 +123,9 @@ public enum LearnedRules {
         let earlier = section(of: before)
         var written = section(of: after)
         if !rewrote { for line in earlier { if let at = written.firstIndex(of: line) { written.remove(at: at) } } }
-        return Change(written: written, replaced: rewrote ? (old ?? []) : nil, madeHeading: was.start == nil)
+        let now = layout(after)
+        let left = rewrote ? now.start.map { Array(now.lines[($0 + 1)..<(now.end ?? now.lines.count)]) } : nil
+        return Change(written: written, replaced: rewrote ? (old ?? []) : nil, madeHeading: was.start == nil, left: left)
     }
 
     /// The person's part with a turn's changes taken back, newest first. An added line is taken out where it still
@@ -131,7 +144,12 @@ public enum LearnedRules {
             }
             var stop = end ?? lines.count
             if let replaced = change.replaced {
-                guard lines[(start + 1)..<stop].map(bare).filter({ !$0.isEmpty }) == change.written else { return nil }
+                let body = Array(lines[(start + 1)..<stop])
+                if let left = change.left {
+                    guard trimmedEnd(body) == trimmedEnd(left) else { return nil }
+                } else {
+                    guard body.map(bare).filter({ !$0.isEmpty }) == change.written else { return nil }
+                }
                 lines.replaceSubrange((start + 1)..<stop, with: replaced)
             } else {
                 for line in change.written {

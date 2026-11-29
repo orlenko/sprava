@@ -94,6 +94,20 @@ import Testing
         // The section changed after the rewrite: whose lines are whose cannot be told, so nothing changes.
         #expect(try h.undo(in: LearnedRules.adding("Keep manuals.", on: day, to: rewritten)) == nil)
         #expect(try h.undo(in: "Bills go in bills.\n") == nil)
+        // The cloud review's case: the person only indented a rewritten rule, or set it apart with an empty line. That
+        // is a change of theirs, so the rewrite stays, where Undo used to put the old lines over it.
+        let line = "- 2026-11-28: Keep receipts a year; name scans by date."
+        #expect(rewritten.contains("\n\(line)\n"))
+        #expect(try h.undo(in: rewritten.replacingOccurrences(of: "\n\(line)\n", with: "\n    \(line)\n")) == nil)
+        #expect(try h.undo(in: rewritten.replacingOccurrences(of: "## Learned rules\n\n", with: "## Learned rules\n\n\n")) == nil)
+        // A heading added right after the section moves only the empty lines at its end: the rewrite still goes back.
+        let noEnd = "## Learned rules\n\n- 2026-10-01: Keep receipts for a year.\n- 2026-10-09: Name scans by date.\n", last = History()
+        let merged = try last.rewrite(["Keep receipts a year; name scans by date."], in: noEnd, on: day)
+        #expect(try last.undo(in: merged + "\n## People\n\nAn invented neighbour.\n").map(LearnedRules.section) == LearnedRules.section(of: noEnd))
+        // A record written before the section was kept line for line is still read, and compared by its text.
+        let old = LearnedRules.Change(written: [line], replaced: ["", "- 2026-10-01: Keep receipts for a year.", ""], madeHeading: false, left: nil)
+        #expect(LearnedRules.undoing([old], in: rewritten).map(LearnedRules.section) == ["- 2026-10-01: Keep receipts for a year."])
+        #expect(try JSONDecoder().decode(LearnedRules.Change.self, from: Data(#"{"written":["a"],"madeHeading":false}"#.utf8)).left == nil)
         // A rule the same turn added after its rewrite is taken out first, and then the rewrite goes back.
         let then = try h.learn(first, in: rewritten, on: day)
         #expect(try h.undo(in: then.replacingOccurrences(of: "An invented neighbour.", with: "A caretaker.")) == two.replacingOccurrences(of: "An invented neighbour.", with: "A caretaker."))
