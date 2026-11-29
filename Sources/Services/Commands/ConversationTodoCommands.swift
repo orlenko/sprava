@@ -107,12 +107,12 @@ extension Commands {
         catch let refused as BinderInstructions.Refused { throw Failure(message: refused == .changed ? "the instructions changed just now; try again" : refused.description) }
     }
 
-    /// Takes a turn's rules back out (`LearnedRules.undoing`). False when Undo cannot tell the turn's lines from the
-    /// person's, and nothing changes.
-    func restoreTurnRules(before: String, after: String, folder f: URL) throws -> Bool {
+    /// Takes a turn's rules back out (`TurnHistory.TurnRules.undoing`): the turn's own lines and nothing else. False
+    /// when Undo cannot tell the turn's lines from the person's, and nothing changes.
+    func restoreTurnRules(_ record: TurnHistory.TurnRules, folder f: URL) throws -> Bool {
         try refuseUnwritable(f)
         guard case .success(let instructions) = BinderInstructions.read(f) else { return false }
-        guard let text = LearnedRules.undoing(before: before, after: after, in: instructions.text) else { return false }
+        guard let text = record.undoing(in: instructions.text) else { return false }
         guard text != instructions.text else { return true }
         guard BinderInstructions.fits(text) else { return false }
         do { try BinderInstructions.save(text, expected: instructions.digest, in: f) } catch is BinderInstructions.Refused { return false }

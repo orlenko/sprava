@@ -48,6 +48,7 @@ import Testing
         #expect(ProposalStore.list(in: s.folder).map(\.0).compactMap(RuleCard.init).isEmpty)
         let record = try #require(try turn.history.rulesChange(forTurn: turn.record.turnID))
         #expect(record.before == "" && record.added == [rule] && record.summary == "Learned 1 rule: \(rule)")
+        #expect(record.changes.map(\.written) == [[line]])
         // The same rule again is refused and recorded once.
         #expect(learn(turn, rule).refused)
         #expect(try turn.history.rulesChange(forTurn: turn.record.turnID)?.added == [rule])
@@ -68,6 +69,20 @@ import Testing
         try instructions(s, edited)
         #expect(try undo(turn))
         #expect(try text(s) == "Bills go in bills/, by year.\n\n## Learned rules\n\n- 2026-11-28: Keep manuals.\n")
+    }
+
+    // The reviews' case: the turn saves a rule, the person saves an edit on the Instructions tab, the same turn saves
+    // another rule. Undo went back to the text from before the first rule and took the person's edit with it.
+    @Test func anEditThePersonSavedBetweenTwoRulesOfOneTurnSurvivesUndo() throws {
+        let s = try pSetup(), turn = try Turn(s)
+        try instructions(s, "Bills go in bills/.\n\n## People\n\n    An invented neighbour,\n\n    second floor.\n")
+        #expect(!learn(turn, rule).refused)
+        try instructions(s, try text(s).replacingOccurrences(of: "Bills go in bills/.", with: "Bills go in bills/, by year."))
+        #expect(!learn(turn, "Name a scan by its date and sender.").refused)
+        #expect(try turn.history.rulesChange(forTurn: turn.record.turnID)?.before == nil)
+        #expect(try undo(turn))
+        // The person's edit stays, their indented lines keep their shape, and both of the turn's rules are gone.
+        #expect(try text(s) == "Bills go in bills/, by year.\n\n## People\n\n    An invented neighbour,\n\n    second floor.\n")
     }
 
     // Text the person changed in another program and has not confirmed in the app does not stop the binder learning.

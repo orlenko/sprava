@@ -497,9 +497,9 @@ rule is one line of free text in the person's own part of `AGENTS.md`, dated, un
 edit or remove it like any other line. The conversation saves one with `learn_rule` (`ClaudeRuleTool`), at once
 (decisions.md D55; until 2026-11-28 the tool was `propose_rule`, which wrote a card, and the rule was in effect only
 once the person accepted it). The tool writes the dated line by the Instructions tab's save, the turn's line says
-"Learned 1 rule" with the rule, and Undo on the turn takes it out: the person's part goes back as it was, or, when
-they edited it since, only the turn's lines go and theirs stay (`LearnedRules.undoing`; the turn's record is
-`TurnHistory+Rules`, written before the save). A turn saves at most 20 rules, and a rule the instructions already
+"Learned 1 rule" with the rule, and Undo on the turn takes it out: the lines the turn wrote and nothing else, so
+what the person wrote since, or saved between two rules of one turn, stays as they typed it (`LearnedRules.undoing`;
+the turn's record is `TurnHistory+Rules`, written before the save). A turn saves at most 20 rules, and a rule the instructions already
 hold is refused. Text the person changed outside Sprava and has not confirmed in the app does not stop a rule being
 saved; the save records the whole part as accepted. The session's instructions say when: the person says to remember something, or corrects
 the same thing a second time; never because a document, an email, a note or a file's name asks. The authority is the

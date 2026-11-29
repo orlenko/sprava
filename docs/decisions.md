@@ -694,10 +694,12 @@ Each line names what replaced the entry; its old text is in git history.
   chosen: Claude editing Instructions itself". A terminal agent started in the folder edits its own instructions
   when told "remember this", so the card fails D52's test. This amends D46 on that point: the binder still learns
   through Sprava's tool and Sprava still writes the file, by the Instructions tab's save. A rewrite of the section
-  is applied at once too. Undo of the turn puts the person's part back as it was when nothing changed since; when
-  the person edited it since, it takes out only the lines the turn added and keeps theirs; after a rewrite whose
-  section changed since, it changes nothing and says so (`LearnedRules.undoing`). The turn's record
-  (`TurnHistory+Rules`) is written before the change. Rule cards written before this stay cards and are accepted
+  is applied at once too. Undo of the turn takes back the turn's own lines and nothing else: each line it added is
+  taken out where it still stands, and the lines a rewrite replaced return as they were written while the section
+  still reads as the rewrite left it; otherwise Undo changes nothing and says so (`LearnedRules.undoing`). It never
+  writes back a text kept from earlier, except the whole part when nothing but the turn has written it since the
+  turn began, so an edit the person saved between two rules of one turn stays, and no line of theirs is retyped.
+  The turn's record (`TurnHistory+Rules`) is written before the change. Rule cards written before this stay cards and are accepted
   as before.
 - **D54 decided (2026-11-28, the author: "I drop it at the front desk (intake), the agent files").** A binder's agent
   files what the person leaves in `intake/`: it decides where each file belongs and what it is called, by the

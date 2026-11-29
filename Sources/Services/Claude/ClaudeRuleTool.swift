@@ -66,12 +66,12 @@ enum ClaudeRuleTool {
                      ("message", .str("The learned rules now read as you gave them. Tell the person what you merged or removed; Undo on this turn puts the earlier rules back."))])
     }
 
-    /// Takes a turn's rules back out of the instructions (`LearnedRules.undoing`). False when the turn rewrote the
-    /// section and it changed since: the rules stay as they are.
+    /// Takes a turn's rules back out of the instructions: the lines the turn wrote, and nothing the person wrote
+    /// (`LearnedRules.undoing`). False when the turn rewrote the section and it changed since: the rules stay as they are.
     static func undo(turn: UUID, folder: URL, history: TurnHistory, writer: ClaudeTodoWriter) throws -> Bool {
         guard let record = try history.rulesChange(forTurn: turn), !record.undone else { return true }
         return try writer.perform { commands in
-            guard try commands.restoreTurnRules(before: record.before, after: record.after, folder: folder) else { return false }
+            guard try commands.restoreTurnRules(record, folder: folder) else { return false }
             try history.markRulesUndone(forTurn: turn)
             return true
         }
