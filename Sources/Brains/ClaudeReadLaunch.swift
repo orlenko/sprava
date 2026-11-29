@@ -176,10 +176,17 @@ package enum ClaudeReadLaunch {
         for name in ["CLAUDE.md", "AGENTS.md", ".claude", ".mcp.json", "settings.json", "settings.local.json", "plugins", "hooks", "agents", "skills"] {
             if lstat(home.appendingPathComponent(name).path, &info) == 0 || errno != ENOENT { throw Refused.unsafeHome }
         }
-        for name in ["CLAUDE.md", "AGENTS.md", ".mcp.json", "settings.json", "settings.local.json", "hooks", "agents", "skills"] {
-            if lstat(home.appendingPathComponent("config/" + name).path, &info) == 0 || errno != ENOENT { throw Refused.unsafeHome }
+        // The two checks of the CLI's configuration folder are for a session that must load no customization. One
+        // given the person's setup loads it on purpose and runs without the CLI's safe mode, where the CLI may keep
+        // more records of its own there than the one it kept before. Refusing over such a record would end every later
+        // turn of that session, and nothing found there is loaded anyway: restricted mode and the empty setting
+        // sources leave out the settings, skills, agents and commands of that folder (seen with CLI 2.1.332).
+        if reach?.setup == nil {
+            for name in ["CLAUDE.md", "AGENTS.md", ".mcp.json", "settings.json", "settings.local.json", "hooks", "agents", "skills"] {
+                if lstat(home.appendingPathComponent("config/" + name).path, &info) == 0 || errno != ENOENT { throw Refused.unsafeHome }
+            }
+            guard holdsOnlyTheCLIsOwnRecords(plugins: home.appendingPathComponent("config/plugins")) else { throw Refused.unsafeHome }
         }
-        guard holdsOnlyTheCLIsOwnRecords(plugins: home.appendingPathComponent("config/plugins")) else { throw Refused.unsafeHome }
         try directory.write(Data(policy.utf8), to: "app-policy.txt")
         try directory.write(Data((reach.map { sandbox(home: home, program: program, reach: $0, session: sessionID) } ?? sandbox(home: home, program: program)).utf8), to: "app-sandbox.sb")
         var environment = [
