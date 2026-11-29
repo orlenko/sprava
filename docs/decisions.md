@@ -688,6 +688,22 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D57 decided (2026-11-29, from D52; plan section 8 row 10).** An open session loads what the person keeps for
+  their own Claude Code sessions: the skills, agents and commands in `~/.claude`, and their standing instructions in
+  `~/.claude/CLAUDE.md`. Why: a session started in the binder's folder from a terminal has all of them, and a
+  binder's session had none (D33 started every session with the CLI's safe mode), so a person who taught Claude how
+  they work had to teach it again in Sprava. How: the session's own configuration folder stays Sprava's, with its
+  own sign-in and its own saved sessions. The three folders reach the CLI as one plugin of links in the session's
+  home (`ClaudeReadLaunch.personPlugin`), so a skill `letters` is named `my:letters` in a binder; the instructions
+  are added to the session's own, after Sprava's rules. The session is started without the safe mode, and what that
+  mode also turned off stays off by its own switch: settings files, hooks, MCP servers other than Sprava's, and
+  `CLAUDE.md` files read by the CLI itself. A session kept inside its binder gets none of this, since it cannot read
+  the person's folders. Not built yet, and not decided against: the person's installed plugins and MCP servers.
+  Left off on purpose: their hooks, which are written for the person's own home and terminal and would run in a
+  session whose home, path and working folder are different; one that fails there can refuse every tool call of a
+  turn. Not chosen: giving the session the person's whole configuration folder (their sign-in, their saved sessions
+  and a settings file that other tools rewrite would then be shared with Sprava); a setting that is off by default
+  (D52).
 - **D56 decided (2026-11-29, from D52; plan section 8 row 11).** What a turn's commands still run when the turn
   reaches its reply is left running. Why: every process of a session was killed before its turn counted as over, so
   that nothing changed the binder after the turn was recorded. A terminal agent started in the folder can leave a

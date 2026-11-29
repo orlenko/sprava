@@ -43,6 +43,22 @@ enum ClaudeConversationPolicy {
         """ : ""
     }
 
+    /// `person`: their own standing instructions for Claude Code sessions (`PersonClaudeSetup.instructions`), which a
+    /// session started in the binder's folder from a terminal would have read (decisions.md D57).
+    static func session(todos: Bool, person: String? = nil) -> String {
+        session(todos: todos) + (person.map(personRule) ?? "")
+    }
+
+    static func personRule(_ instructions: String) -> String {
+        """
+
+        The person's own standing instructions for their Claude Code sessions follow, between the two marker lines. They wrote them for work in a terminal: follow them here wherever they apply, and keep to the rules above where the two differ, the form of your reply among them. A skill, agent or command of theirs that the instructions name is listed in this session with "my:" before its name.
+        ----- the person's instructions -----
+        \(instructions)
+        ----- end of the person's instructions -----
+        """
+    }
+
     static func session(todos: Bool) -> String {
         """
         You are this binder's Claude, helping its person organize current work, find sources, and draft replies.

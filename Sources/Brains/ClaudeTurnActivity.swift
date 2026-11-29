@@ -51,6 +51,7 @@ package struct ClaudeTurnActivity: Sendable, Equatable {
         case "WebFetch": return "Reading a web page"
         case "Bash": return input?["description"]?.stringValue.flatMap { let said = short($0, 90); return said.isEmpty ? nil : said } ?? "Running a command"
         case "Task", "Agent": return input?["description"]?.stringValue.flatMap { let said = short($0, 80); return said.isEmpty ? nil : "A helper: " + said } ?? "Working with a helper"
+        case "Skill": return input?["skill"]?.stringValue.flatMap { let named = short($0, 60); return named.isEmpty ? nil : "Using the skill \u{201C}\(named)\u{201D}" } ?? "Using a skill"
         case _ where tool.hasSuffix("search_binder"): return "Searching the documents"
         case _ where tool.hasSuffix("update_notes"): return "Updating the notes"
         case _ where tool.contains(ClaudeAppTools.server): return "Updating the to-dos"
