@@ -90,6 +90,34 @@ public enum LearnedRules {
         return lines.joined(separator: "\n") + (endsWithBreak || end == nil ? "\n" : "")
     }
 
+    /// The person's part with the lines under the heading set to `lines`, as written, their dates kept. Everything
+    /// outside the section keeps its bytes; a part with no heading comes back as it is.
+    static func settingSection(_ lines: [String], in text: String) -> String {
+        var (all, endsWithBreak, start, end) = layout(text)
+        guard let start else { return text }
+        all.replaceSubrange((start + 1)..<(end ?? all.count), with: lines.isEmpty ? (end == nil ? [] : [""]) : [""] + lines + (end == nil ? [] : [""]))
+        return all.joined(separator: "\n") + (endsWithBreak || end == nil ? "\n" : "")
+    }
+
+    /// The person's part as Undo of a turn's rules leaves it (decisions.md D55). `before` and `after` are the part as
+    /// the turn found it and left it; `current` is the part now. Untouched since, it goes back whole. Edited since
+    /// outside the section, the section goes back. With the section edited too, the lines the turn added are taken
+    /// out when the turn only added lines, and everything the person wrote stays. Nil when the turn rewrote the
+    /// section and the section changed since: Undo cannot tell whose lines are whose, and changes nothing.
+    public static func undoing(before: String, after: String, in current: String) -> String? {
+        if current == after { return before }
+        let was = section(of: before), left = section(of: after), now = section(of: current)
+        if now == left { return settingSection(was, in: current) }
+        // Only added: every earlier line is still in what the turn left, in order, and the rest are the turn's.
+        var rest = left[...]
+        for line in was { guard let at = rest.firstIndex(of: line) else { return nil }; rest = rest[(at + 1)...] }
+        var added = left
+        for line in was { if let at = added.firstIndex(of: line) { added.remove(at: at) } }
+        var kept = now
+        for line in added { if let at = kept.firstIndex(of: line) { kept.remove(at: at) } }
+        return settingSection(kept, in: current)
+    }
+
     private static func bare(_ line: String) -> String { line.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r")) }
 
     /// The rule of a line written `- <date>: <rule>`; nil for any other line.

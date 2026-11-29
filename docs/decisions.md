@@ -585,7 +585,7 @@ Each line names what replaced the entry; its old text is in git history.
   `AGENTS.md`, by D43's save path, where the person can edit it. This amends D11: a rule learned from a correction goes
   to the person's part as plain words, through the same card, where D11 put it in Sprava's section in a fixed grammar.
   Claude still cannot write `AGENTS.md`. Not chosen: Claude editing Instructions itself; a separate list Sprava keeps
-  (Track L).
+  (Track L). Amended by D55: a learned rule is saved at once, with Undo.
 - **D47 decided (2026-11-25, the author: "3a+b as iteration"; "1a" for the export).** Automation grows by iteration.
   A binder automates itself with scripts its Claude writes and runs in a turn (D36). What recurs, or what it cannot
   do, becomes a suggestion: a card the person approves in the source binder, which then lands in a built-in
@@ -688,6 +688,17 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D55 decided (2026-11-28, from D52; plan section 8 row 14).** A rule the binder's agent learns is saved at once,
+  as a dated line under `## Learned rules` in the person's part of `AGENTS.md`, and the turn's line says what was
+  learned and offers Undo. Why: D46 made each rule a card the person accepts before it is in effect, and "Not
+  chosen: Claude editing Instructions itself". A terminal agent started in the folder edits its own instructions
+  when told "remember this", so the card fails D52's test. This amends D46 on that point: the binder still learns
+  through Sprava's tool and Sprava still writes the file, by the Instructions tab's save. A rewrite of the section
+  is applied at once too. Undo of the turn puts the person's part back as it was when nothing changed since; when
+  the person edited it since, it takes out only the lines the turn added and keeps theirs; after a rewrite whose
+  section changed since, it changes nothing and says so (`LearnedRules.undoing`). The turn's record
+  (`TurnHistory+Rules`) is written before the change. Rule cards written before this stay cards and are accepted
+  as before.
 - **D54 decided (2026-11-28, the author: "I drop it at the front desk (intake), the agent files").** A binder's agent
   files what the person leaves in `intake/`: it decides where each file belongs and what it is called, by the
   binder's instructions, moves it there and catalogues it, for one file or a batch of hundreds, with no card and no
