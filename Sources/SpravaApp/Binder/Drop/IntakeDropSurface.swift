@@ -4,18 +4,35 @@ import SwiftUI
 /// A binder's whole page as a drop target: emails dragged from Outlook or Mail, attachments, and files from Finder go to the
 /// binder's `intake/`, where each becomes a card to file. Text dragged onto a text being edited stays that text's own.
 /// ⌘V on the page takes the clipboard the same way (`ClipboardPaste`): copied files, a screenshot, a PDF, text.
+/// A file dropped on the box a message is written in (`MessageBox`), or pasted while the person writes in it, goes to
+/// `intake/` like any other and is also named in that message, so the binder's agent reads it (plan section 8 row 17).
 struct IntakeDropSurface<Content: View>: View {
     let folder: URL
     let enabled: Bool
     let content: Content
+    /// Given the binder and the paths in it of files added for the message being written.
+    let mentioned: @MainActor (URL, [String]) -> Void
     @StateObject private var model: IntakeDropModel
     @State private var targeted = false
+    @State private var overMessage = false
 
-    init(folder: URL, enabled: Bool, model: @autoclosure @escaping () -> IntakeDropModel = IntakeDropModel(), @ViewBuilder content: () -> Content) {
+    init(folder: URL, enabled: Bool, model: @autoclosure @escaping () -> IntakeDropModel = IntakeDropModel(),
+         mentioned: @escaping @MainActor (URL, [String]) -> Void = { _, _ in }, @ViewBuilder content: () -> Content) {
         self.folder = folder
         self.enabled = enabled
         self.content = content()
+        self.mentioned = mentioned
         _model = StateObject(wrappedValue: model())
+    }
+
+    private func take(_ drop: DropTargetView.Drop, mention: Bool) -> Bool {
+        model.mentioned = mentioned
+        switch drop {
+        case .files(let urls, let promises): return model.drop(urls, promises: promises, into: folder, mention: mention)
+        case .text(let html, let plain): return model.dropText(html: html, plain: plain, into: folder)
+        case .pasted(let content, let withoutAttachments):
+            return model.paste(content, withoutAttachments: withoutAttachments, into: folder, mention: mention)
+        }
     }
 
     var body: some View {
@@ -36,17 +53,13 @@ struct IntakeDropSurface<Content: View>: View {
         .overlay {
             if enabled {
                 ZStack {
-                    DropTarget(targeted: $targeted, refused: { model.explainWebDrag() }) { drop in
-                        switch drop {
-                        case .files(let urls, let promises): model.drop(urls, promises: promises, into: folder)
-                        case .text(let html, let plain): model.dropText(html: html, plain: plain, into: folder)
-                        case .pasted(let content, let withoutAttachments): model.paste(content, withoutAttachments: withoutAttachments, into: folder)
-                        }
-                    }
+                    DropTarget(targeted: $targeted, overMessage: $overMessage, refused: { model.explainWebDrag() },
+                               forMessage: { take($0, mention: true) }) { take($0, mention: false) }
                     if targeted {
                         RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.06))
                         RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2)
-                        Label("Release to add to this binder's intake", systemImage: "tray.and.arrow.down")
+                        Label(overMessage ? "Release to add to intake and to your message" : "Release to add to this binder's intake",
+                              systemImage: overMessage ? "paperclip" : "tray.and.arrow.down")
                             .padding(.horizontal, 14).padding(.vertical, 8)
                             .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
                             .overlay(Capsule().strokeBorder(Color.accentColor))
@@ -69,7 +82,9 @@ struct IntakeDropSurface<Content: View>: View {
 /// Outlook on the web, whose dragged messages carry only the page's own data.
 private struct DropTarget: NSViewRepresentable {
     @Binding var targeted: Bool
+    @Binding var overMessage: Bool
     let refused: () -> Void
+    let forMessage: (DropTargetView.Drop) -> Bool
     let dropped: (DropTargetView.Drop) -> Bool
 
     func makeNSView(context: Context) -> DropTargetView {
@@ -81,8 +96,39 @@ private struct DropTarget: NSViewRepresentable {
     func updateNSView(_ view: DropTargetView, context: Context) {
         let binding = $targeted
         view.onTargeted = { value in if binding.wrappedValue != value { binding.wrappedValue = value } }
+        let over = $overMessage
+        view.onOverMessage = { value in if over.wrappedValue != value { over.wrappedValue = value } }
         view.onRefused = refused
         view.onDrop = dropped
+        view.onMessageDrop = forMessage
+    }
+}
+
+/// Put behind the box a message is written in, so the page knows where that box is: `.background(MessageBox())`.
+/// A drop there, or a paste while the person writes in it, is for the message.
+struct MessageBox: NSViewRepresentable {
+    func makeNSView(context: Context) -> MessageBoxView { MessageBoxView() }
+    func updateNSView(_ view: MessageBoxView, context: Context) {}
+}
+
+final class MessageBoxView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private static func boxes(in view: NSView) -> [MessageBoxView] {
+        guard !view.isHidden else { return [] }
+        return ((view as? MessageBoxView).map { [$0] } ?? []) + view.subviews.flatMap(boxes)
+    }
+
+    /// Whether a point of the window is over a message box somewhere in `content`.
+    static func holds(windowPoint point: NSPoint, in content: NSView) -> Bool {
+        boxes(in: content).contains { $0.convert($0.bounds, to: nil).contains(point) }
+    }
+
+    /// Whether `text`, the text being edited, is a message box's: its middle lies in one.
+    static func holds(_ text: NSView, in content: NSView) -> Bool {
+        guard text.isDescendant(of: content) else { return false }
+        let shown = text.convert(text.visibleRect, to: nil)
+        return !shown.isEmpty && holds(windowPoint: NSPoint(x: shown.midX, y: shown.midY), in: content)
     }
 }
 
@@ -100,6 +146,10 @@ final class DropTargetView: NSView {
     var onTargeted: (Bool) -> Void = { _ in }
     var onRefused: () -> Void = {}
     var onDrop: (Drop) -> Bool = { _ in false }
+    /// Files dropped on a message box, or files, a PDF or an image pasted while the person writes in one. Without
+    /// it they go the way every drop goes.
+    var onMessageDrop: ((Drop) -> Bool)?
+    var onOverMessage: (Bool) -> Void = { _ in }
     /// The text being edited that a text drag is over, which gets that drag instead of this view.
     private var editor: NSTextView?
     /// The clipboard ⌘V reads; a test gives its own.
@@ -118,7 +168,9 @@ final class DropTargetView: NSView {
             return super.performKeyEquivalent(with: event)
         }
         // The press was the binder's; when the page is still busy with the last one, it says so with the system's sound.
-        if !onDrop(.pasted(content, withoutAttachments: ClipboardPaste.leavesAttachments(pasteboard))) { NSSound.beep() }
+        let writing = (window?.firstResponder as? NSTextView).flatMap { text in window?.contentView.map { MessageBoxView.holds(text, in: $0) } } ?? false
+        let take = writing ? onMessageDrop ?? onDrop : onDrop
+        if !take(.pasted(content, withoutAttachments: ClipboardPaste.leavesAttachments(pasteboard))) { NSSound.beep() }
         return true
     }
 
@@ -159,20 +211,24 @@ final class DropTargetView: NSView {
     }
     private func dragging(_ sender: NSDraggingInfo, offer: Offer) -> NSDragOperation {
         if let editor = routeToEditor(sender) {
-            onTargeted(false)
+            onTargeted(false); onOverMessage(false)
             return editor.draggingUpdated(sender)
         }
+        onOverMessage(offer == .files && overMessageBox(sender))
         onTargeted(offer == .files || offer == .text)
         return offer == .files || offer == .text ? .copy : []
     }
     override func draggingExited(_ sender: NSDraggingInfo?) {
         editor?.draggingExited(sender)
         editor = nil
-        onTargeted(false)
+        onTargeted(false); onOverMessage(false)
     }
     override func draggingEnded(_ sender: NSDraggingInfo) {
         editor = nil
-        onTargeted(false)
+        onTargeted(false); onOverMessage(false)
+    }
+    private func overMessageBox(_ sender: NSDraggingInfo) -> Bool {
+        window?.contentView.map { MessageBoxView.holds(windowPoint: sender.draggingLocation, in: $0) } ?? false
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -188,7 +244,8 @@ final class DropTargetView: NSView {
         switch Self.offer(pasteboard) {
         case .files:
             let objects = pasteboard.readObjects(forClasses: Self.classes, options: Self.options) ?? []
-            return onDrop(.files(objects.compactMap { $0 as? URL }, objects.compactMap { $0 as? NSFilePromiseReceiver }))
+            let take = overMessageBox(sender) ? onMessageDrop ?? onDrop : onDrop
+            return take(.files(objects.compactMap { $0 as? URL }, objects.compactMap { $0 as? NSFilePromiseReceiver }))
         case .text:
             return onDrop(.text(html: pasteboard.string(forType: .html), plain: pasteboard.string(forType: .string)))
         case .webOnly, .nothing:

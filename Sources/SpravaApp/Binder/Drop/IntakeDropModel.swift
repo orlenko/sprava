@@ -19,6 +19,9 @@ final class IntakeDropModel: ObservableObject {
     @Published private(set) var report: String?
     @Published private(set) var problem = false
     let send: Send
+    /// Told the paths, within the binder, of files added for the message being written (plan section 8 row 17): a
+    /// file dropped on the message box, or pasted while the person writes in it. The page puts them in that message.
+    var mentioned: @MainActor (_ binder: URL, _ paths: [String]) -> Void = { _, _ in }
 
     init(send: Send? = nil) {
         let client = RuntimeClient()
@@ -28,7 +31,7 @@ final class IntakeDropModel: ObservableObject {
     /// One drop. Promised files must be asked for while the drop is still being performed, so receiving starts here,
     /// into a private folder of the app's that is removed afterwards; the rest runs after. False when busy or empty.
     @discardableResult
-    func drop(_ urls: [URL], promises: [NSFilePromiseReceiver], into binder: URL) -> Bool {
+    func drop(_ urls: [URL], promises: [NSFilePromiseReceiver], into binder: URL, mention: Bool = false) -> Bool {
         guard !busy, !urls.isEmpty || !promises.isEmpty else { return false }
         busy = true
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent("sprava-drop-" + UUID().uuidString)
@@ -49,7 +52,7 @@ final class IntakeDropModel: ObservableObject {
                 files += received.files
                 if received.failed > 0 { held.append(("\(received.failed) promised file(s)", "the other app did not deliver them")) }
             }
-            await add(files, into: binder, held: held)
+            await add(files, into: binder, held: held, mention: mention)
             try? FileManager.default.removeItem(at: staging)
             busy = false
         }
@@ -73,18 +76,18 @@ final class IntakeDropModel: ObservableObject {
     /// `withoutAttachments`: the copied text held pictures or files that the form taken does not carry; the report
     /// says so, as a problem, so an incomplete file is never reported as the whole selection.
     @discardableResult
-    func paste(_ content: ClipboardPaste.Content, withoutAttachments: Bool = false, into binder: URL, now: Date = Date()) -> Bool {
+    func paste(_ content: ClipboardPaste.Content, withoutAttachments: Bool = false, into binder: URL, mention: Bool = false, now: Date = Date()) -> Bool {
         let note = withoutAttachments ? Self.attachmentsNote : nil
         switch content {
         case .files(let urls):
-            return drop(urls, promises: [], into: binder)
+            return drop(urls, promises: [], into: binder, mention: mention)
         case .text(let html, let plain):
             return text(html: html, plain: plain, verb: "Pasted", what: "the pasted text", note: note, into: binder, now: now)
         case .data(let data, let ext, let noun):
             guard !data.isEmpty else { return false }
             // Text kept as the bytes it came in (RTF) has the bound of text in any form.
             return keep(data, named: "Pasted \(noun) \(Self.stamp(now)).\(ext)", limit: noun == "text" ? Self.maxTextBytes : Self.maxPastedBytes,
-                        what: "the pasted \(noun)", note: note, into: binder)
+                        what: "the pasted \(noun)", note: note, into: binder, mention: mention)
         }
     }
 
@@ -106,7 +109,7 @@ final class IntakeDropModel: ObservableObject {
     }
 
     /// Writes what arrived without a file into a private folder of the app's, sends it like any file, and removes it.
-    private func keep(_ data: Data, named name: String, limit: Int, what: String, note: String? = nil, into binder: URL) -> Bool {
+    private func keep(_ data: Data, named name: String, limit: Int, what: String, note: String? = nil, into binder: URL, mention: Bool = false) -> Bool {
         guard !busy else { return false }
         guard data.count <= limit else {
             report = "Nothing was added: \(what) is over \(limit / (1024 * 1024)) MB."; problem = true; return false
@@ -118,7 +121,7 @@ final class IntakeDropModel: ObservableObject {
             do {
                 try AtomicFile.makePrivateFolder(staging)
                 try AtomicFile.write(data, to: file)
-                await add([file], into: binder)
+                await add([file], into: binder, mention: mention)
                 if let note { report = [report, note].compactMap { $0 }.joined(separator: "\n"); problem = true }
             } catch {
                 report = "Nothing was added: Sprava could not keep \(what) to send it."; problem = true
@@ -130,8 +133,8 @@ final class IntakeDropModel: ObservableObject {
     }
 
     /// Sends each plain file; a folder gives its plain files, one level deep. Nothing is sent when the drop is over
-    /// its bounds.
-    func add(_ items: [URL], into binder: URL, held initial: [(String, String)] = []) async {
+    /// its bounds. With `mention`, the page is told where each added file now is, for the message being written.
+    func add(_ items: [URL], into binder: URL, held initial: [(String, String)] = [], mention: Bool = false) async {
         var held = initial
         var files: [(url: URL, name: String, size: Int64)] = []
         for item in items {
@@ -167,7 +170,7 @@ final class IntakeDropModel: ObservableObject {
             problem = true
             return
         }
-        var added: [String] = []
+        var added: [String] = [], paths: [String] = []
         for file in files {
             if DocumentPaths.isKeyFile(file.name) { held.append((file.name, "a key or credential file, which Sprava never takes in")); continue }
             let fd = open(file.url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -177,7 +180,9 @@ final class IntakeDropModel: ObservableObject {
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             do {
                 let answer = try await send(binder, file.name, handle)
-                added.append(answer["path"]?.stringValue.map { ($0 as NSString).lastPathComponent } ?? file.name)
+                let path = answer["path"]?.stringValue
+                added.append(path.map { ($0 as NSString).lastPathComponent } ?? file.name)
+                if let path { paths.append(path) }
             } catch {
                 held.append((file.name, (error as? RuntimeClient.Failure)?.message ?? "it could not be copied"))
             }
@@ -185,6 +190,7 @@ final class IntakeDropModel: ObservableObject {
         }
         report = Self.describe(added: added, held: held)
         problem = !held.isEmpty
+        if mention, !paths.isEmpty { mentioned(binder, paths) }
     }
 
     static func describe(added: [String], held: [(String, String)]) -> String {

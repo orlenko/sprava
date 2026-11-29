@@ -219,6 +219,7 @@ private struct Composer: View {
         VStack(alignment: .leading, spacing: 6) {
             DraftEditor(text: Binding(get: { chat.draft }, set: { chat.draft = $0 }))
                 .frame(height: measure.height(chat.draft))
+                .background(MessageBox())
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measure.width = $0 }
                 .disabled(!chat.isAvailable)
             HStack {

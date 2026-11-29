@@ -250,7 +250,15 @@ batch's copies are not built yet.
 The app decodes none of it: the bytes go to `intake/` as the other app put them on the clipboard, and the sandboxed
 reader is the first to open them (adaptation-layer 4). What each file is, and where it belongs, is the intake's work,
 as for a drop. Not built: Paste in the Edit menu when no text is being edited (the key works; the menu item stays
-grey), and telling the conversation which file was just pasted.
+grey).
+
+**A file with a message (plan section 8 row 17, built 2026-11-29).** A file dropped on the box a message is written
+in, or files, a PDF or an image pasted while the person writes in it, goes to `intake/` as above and is also named in
+that message: its path within the binder, in quotes, on a line of its own, as a terminal session puts a dragged
+file's path in its prompt. The person sees the line in the box and can take it out; the binder's agent reads the
+file it is told of. While a file is dragged over the box, the page says "Release to add to intake and to your
+message". A drop or a paste anywhere else on the page is for the binder alone, as before. The file is not sent as
+part of the message itself: the agent opens it with its own tools.
 
 ### 5.2 Importing by path or description
 

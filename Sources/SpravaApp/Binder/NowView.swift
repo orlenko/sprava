@@ -63,7 +63,8 @@ struct NowView: View {
 
     var body: some View {
         let teka = row.teka
-        IntakeDropSurface(folder: row.folder, enabled: teka.isAdopted && !teka.writesBlocked) {
+        IntakeDropSurface(folder: row.folder, enabled: teka.isAdopted && !teka.writesBlocked,
+                          mentioned: { [conversation] binder, paths in conversation?.chat.mention(paths, in: binder) }) {
             VStack(spacing: 0) {
                 header.padding(.horizontal, 16).padding(.top, 10)
                 BinderPageLayers(settingsShown: showsSettings) {
