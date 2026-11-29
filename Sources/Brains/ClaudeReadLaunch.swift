@@ -45,9 +45,11 @@ package enum ClaudeReadLaunch {
     /// The system log is closed too: what a command writes there would be binder text outside the binder.
     static let systemServices = ["com.apple.system.opendirectoryd.libinfo", "com.apple.system.notification_center"]
     package enum Refused: Error, Equatable { case unsupportedInstallation, managedPolicy, unsafeHome, invalidInput }
-    /// The models a launch may name. A binder's conversation is Opus; reading one intake document in the clerk's place is
-    /// Sonnet (decisions.md D40). A type, not a string, so nothing else reaches the command line.
-    package enum Model: String, Sendable { case opus, sonnet }
+    /// The models a launch may name, by the CLI's own aliases for the latest of each. A binder's conversation is Opus
+    /// unless the person chose another (plan section 8 row 10: the model is a setting, as it is in a terminal
+    /// session); reading one intake document in the clerk's place is Sonnet (decisions.md D40). A type, not a
+    /// string, so nothing else reaches the command line.
+    package enum Model: String, Sendable, CaseIterable { case fable, opus, sonnet, haiku }
     package struct Prepared: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
         package let launch: ClaudeReadOnlyTurn.Launch
         package let programHash: String

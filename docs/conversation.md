@@ -1057,7 +1057,9 @@ tool from the start, rather than struggle through multiple attempts at less-capa
 - **Claude is the front door.** Every message typed in a binder goes to that binder's agent session when an
   engine is connected (D22). Sonnet drives the conversation; a turn that reads a document, or asks for hard
   reasoning or writing, runs on Opus (proposed: the driver hands it to an Opus subagent; the rule is measured,
-  18.7). Codex and Antigravity follow as engines behind the same contract, so the person's work goes to
+  18.7). As built, the conversation runs on one model for the whole turn: Opus unless the person chose another
+  for the binder (Fable, Opus, Sonnet or Haiku, the CLI's aliases; the app keeps the choice and sends it as `model`
+  with each message, and the runtime refuses any other word; plan section 8 row 10). Codex and Antigravity follow as engines behind the same contract, so the person's work goes to
   whichever engine has capacity (D28).
 - **Plain controls stay plain.** Marking a to-do done or cancelled, changing its deadline, priority or
   description, and adding one, are buttons and fields in the to-do list, applied by code with no model (D25). The

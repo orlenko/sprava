@@ -41,7 +41,11 @@ import Testing
         #expect(try model(nil) == ["opus"])
         #expect(try model(.opus) == ["opus"])
         #expect(try model(.sonnet) == ["sonnet"])
+        // The person's choice for a binder's conversation: each of the CLI's aliases, and nothing but them.
+        #expect(try model(.fable) == ["fable"] && model(.haiku) == ["haiku"])
+        #expect(ClaudeReadLaunch.Model.allCases.map(\.rawValue) == ["fable", "opus", "sonnet", "haiku"])
         #expect(ClaudeReadLaunch.Model(rawValue: "claude-invented") == nil)
+        #expect(ClaudeReadLaunch.Model(rawValue: "opus --dangerously-skip-permissions") == nil)
     }
 
     @Test func cachedCustomizationIsRefusedRatherThanLoaded() throws {
