@@ -378,7 +378,9 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         if value["todos_left"] != nil {
             let todos = names("todos_left")
             let notes = value["notes_left"] == .bool(true) ? "The notes changed after that turn, so they stay as they are. " : ""
-            return notes + documents + (todos.isEmpty ? "" : "These to-dos changed after that turn, so they stay as they are: \(todos). ") + "Everything else was undone."
+            // After a turn rewrote the learned rules and the person changed them again, Undo cannot tell whose lines are whose.
+            let rules = value["rules_left"] == .bool(true) ? "The learned rules changed after that turn rewrote them, so they stay as they are; edit them on the Instructions tab. " : ""
+            return notes + rules + documents + (todos.isEmpty ? "" : "These to-dos changed after that turn, so they stay as they are: \(todos). ") + "Everything else was undone."
         }
         let files = names("conflicts")
         return documentsUndone + documents + "\(nothing): \(files.isEmpty ? "these files" : files) changed after that turn."

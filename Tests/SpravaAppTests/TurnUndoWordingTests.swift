@@ -32,4 +32,14 @@ import Testing
                                                                ("documents_left", .array([.str("Invented letter")]))]))
         #expect(rest == "These documents changed after that turn, so their records and files stay as they are: Invented letter. Everything else was undone.")
     }
+
+    // A turn rewrote the learned rules and the person changed them again: the reply said only "Everything else was undone".
+    @Test func learnedRulesThatStayedAreSaidToStay() {
+        let line = ClaudeBinderConversation.undoRefusal(reply([("undone", .bool(false)), ("todos_left", .array([])), ("notes_left", .bool(false)),
+                                                               ("rules_left", .bool(true)), ("documents_left", .array([]))]))
+        #expect(line == "The learned rules changed after that turn rewrote them, so they stay as they are; edit them on the Instructions tab. Everything else was undone.")
+        let none = ClaudeBinderConversation.undoRefusal(reply([("undone", .bool(false)), ("todos_left", .array([.str("Invented chore")])), ("notes_left", .bool(false)),
+                                                               ("rules_left", .bool(false)), ("documents_left", .array([]))]))
+        #expect(none == "These to-dos changed after that turn, so they stay as they are: Invented chore. Everything else was undone.")
+    }
 }
