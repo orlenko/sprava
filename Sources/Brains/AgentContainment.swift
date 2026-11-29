@@ -2,10 +2,14 @@ import AgentSandboxProbe
 import Darwin
 import Foundation
 
-/// Ends every process a binder agent started, before its turn is recorded or its binder is released. A shell command can
-/// fork, start a new session, close its streams and change its environment, and it would go on changing files after the turn;
-/// the one thing it cannot leave is its sandbox. So each session's profile denies a service name of its own, and the
-/// kernel can be asked which processes that holds for.
+/// Finds and ends the processes a binder agent started. A shell command can fork, start a new session, close its streams
+/// and change its environment; the one thing it cannot leave is its sandbox. So each session's profile denies a service
+/// name of its own, and the kernel can be asked which processes that holds for.
+///
+/// What a turn's commands still run when the turn reaches its reply is left running, as it is in a terminal session
+/// (plan section 8 row 11, decisions.md D56): a server, a long download, a watcher. Everything is ended when a turn
+/// is stopped or fails, when the session is given up (the conversation cleared, the binder disconnected), and when
+/// the person asks. What such a process changes after its turn is no part of that turn's Undo.
 package enum AgentContainment {
     static func marker(session: UUID) -> String { "ca.orlenko.sprava.agent.\(session.uuidString.lowercased())" }
 
@@ -17,7 +21,7 @@ package enum AgentContainment {
 
     /// The processes in this session's sandbox. Another sandbox denies names it never heard of too, so the marker's sibling,
     /// which only a deny-by-default sandbox would refuse, must be allowed.
-    static func running(session: UUID) -> [pid_t] {
+    package static func running(session: UUID) -> [pid_t] {
         let marker = marker(session: session), me = getpid(), uid = getuid()
         let capacity = proc_listallpids(nil, 0) * 2
         guard capacity > 0 else { return [] }

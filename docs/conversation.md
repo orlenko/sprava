@@ -1137,7 +1137,15 @@ cannot reverse; renaming one first gets past that name rule. A turn whose change
 Reads outside the binder and the agent's home are closed except for the folders of system files, programs and libraries,
 and listening on a port is closed. If a turn's changes cannot be recorded, its line says so and it has no Undo. Before a turn counts as
 over, `AgentContainment` kills every process still in that session's sandbox, detached ones included, so nothing goes on
-changing the binder after its turn is recorded.
+changing the binder after its turn is recorded. **Changed 2026-11-29 (D56, plan section 8 row 11):** a turn that reached
+its reply leaves what its commands still run, as a terminal session does: a local server, a long download, a watcher. The
+session is told to start such work detached (`nohup … > log 2>&1 &`) and to say what it left. `chat_background` gives
+the number of processes the binder's earlier turns left running, and the conversation shows it with a Stop
+button (`chat_background_stop`). All of it is ended when a turn is stopped or fails, when the session is given up (the
+conversation cleared or filed, the binder disconnected or turned off, another account taking over), and when a turn was
+in flight as the runtime stopped; it carries on across a restart of the runtime otherwise. What such a process changes
+after its turn is recorded is outside that turn's Undo, as an edit by the person would be: Undo leaves a file changed
+since where it is and says so.
 
 ### 18.3.1 Web access (designed 2026-11-16, D42)
 
