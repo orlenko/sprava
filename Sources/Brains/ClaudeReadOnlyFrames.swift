@@ -26,8 +26,14 @@ struct ClaudeReadOnlyFrames {
     private(set) var contextWindow: Int?
     /// What the turn is doing now, for the person's status line and nothing else.
     private(set) var activity = ClaudeTurnActivity()
+    /// The model the session's own requests ran on, as its last frame named it. A subagent may run on another.
+    private var sessionModel: String?
     /// A binder's agent, which runs a whole session and is walled by its sandbox.
     private var hasShell: Bool { tools.contains("Bash") }
+    /// The CLI lists its subagent tool as Task and names its calls Agent (CLI 2.1.332); an older one used one name for both.
+    static func offered(_ name: String) -> String { name == "Agent" ? "Task" : name }
+    /// Whether a frame is a subagent's: one the session started with Task, working inside the same process.
+    private static func fromSubagent(_ value: JSONObject) -> Bool { value["parent_tool_use_id"] != nil && value["parent_tool_use_id"] != .null }
     var ended: Bool { receivedResult && (interruptID == nil || interruptAcknowledged) }
     var interruptID: UUID?
     static let maximumReplyBytes = 1024 * 1024
@@ -55,13 +61,18 @@ struct ClaudeReadOnlyFrames {
                   text(value["message"]?["content"]) == original else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
             acknowledged = true
         case "assistant":
-            guard initialized, acknowledged, !receivedResult, safeBlocks(value["message"]?["content"]) else {
+            // A subagent has the tools its kind is given, which the CLI chooses and may name as it likes; in a session
+            // with a shell they can do nothing the shell cannot, so its frames are held to the kinds of block only.
+            let subagent = Self.fromSubagent(value)
+            guard initialized, acknowledged, !receivedResult, safeBlocks(value["message"]?["content"], anyTool: subagent && hasShell) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
             if value["message"]?["content"]?.arrayValue?.contains(where: { $0["type"] == .str("tool_use") }) == true { toolUsed = true }
             activity.saw(value["message"]?["content"]?.arrayValue ?? [])
+            if !subagent, let model = value["message"]?["model"]?.stringValue, model.utf8.count <= 128 { sessionModel = model }
             // The last model request's whole prompt is how full the session is; the result's totals add up every request and every resume.
-            if let usage = value["message"]?["usage"] {
+            // A subagent's request is its own conversation, and says nothing of how full the session is.
+            if !subagent, let usage = value["message"]?["usage"] {
                 let parts: [Int] = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].map { key in
                     usage[key]?.numberValue?.safeInteger.map { Int(clamping: $0) } ?? 0
                 }
@@ -72,8 +83,9 @@ struct ClaudeReadOnlyFrames {
         case "stream_event":
             guard initialized, acknowledged, !receivedResult, let event = value["event"]?.objectValue,
                   event["type"]?.stringValue != nil else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
-            if let block = event["content_block"], !safeBlocks(.array([block])) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
-            if let blocks = event["message"]?["content"], !safeBlocks(blocks) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
+            let anyTool = Self.fromSubagent(value) && hasShell
+            if let block = event["content_block"], !safeBlocks(.array([block]), anyTool: anyTool) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
+            if let blocks = event["message"]?["content"], !safeBlocks(blocks, anyTool: anyTool) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
             if let delta = event["delta"] {
                 guard delta.objectValue != nil else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
                 let kind = delta["type"]?.stringValue ?? ""
@@ -86,7 +98,9 @@ struct ClaudeReadOnlyFrames {
                   let failed = value["is_error"]?.boolValue, let subtype = value["subtype"]?.stringValue else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
-            if let window = value["modelUsage"]?.objectValue?.entries.first?.value["contextWindow"]?.numberValue?.safeInteger { contextWindow = Int(clamping: window) }
+            // The session's own model when subagents ran on others; the only one otherwise.
+            let models = value["modelUsage"]?.objectValue?.entries
+            if let window = (models?.first { $0.key == sessionModel } ?? models?.first)?.value["contextWindow"]?.numberValue?.safeInteger { contextWindow = Int(clamping: window) }
             if failed, value["api_error_status"] == .int(401) { throw ClaudeReadOnlyTurn.Failure.authentication }
             // Before any tool ran nothing can have changed, so this turn can start again on another account.
             if failed, limitReached || value["api_error_status"] == .int(429) { throw toolUsed ? ClaudeReadOnlyTurn.Failure.usageLimitMidTurn : .usageLimit }
@@ -148,8 +162,12 @@ struct ClaudeReadOnlyFrames {
         if subtype == "init" {
             // The CLI turns dontAsk into default when it strips the token from commands' environments (CLI 2.1.316). With no
             // person to ask, a tool not on the launch's list is still refused.
+            // A session with a shell that lists fewer tools than it was offered still starts: a CLI that dropped or
+            // renamed one has taken nothing the shell cannot do, and refusing would end every turn in every binder.
+            // More than was offered fails as before, and so does a start without the shell.
+            let listed = Set((value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? ["(none)"]).map(Self.offered))
             guard !initialized, value["session_id"] == .str(sessionID.uuidString.lowercased()),
-                  Set(value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? ["(none)"]) == tools, serversAsExpected(value["mcp_servers"]),
+                  listed == tools || (hasShell && listed.contains("Bash") && listed.isSubset(of: tools)), serversAsExpected(value["mcp_servers"]),
                   value["permissionMode"] == .str("dontAsk") || (!tools.isEmpty && value["permissionMode"] == .str("default")) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
@@ -166,10 +184,10 @@ struct ClaudeReadOnlyFrames {
         }
     }
 
-    private func safeBlocks(_ value: JSONValue?) -> Bool {
+    private func safeBlocks(_ value: JSONValue?, anyTool: Bool = false) -> Bool {
         guard let blocks = value?.arrayValue else { return false }
         return blocks.allSatisfy { block in
-            if block["type"] == .str("tool_use") { return block["name"]?.stringValue.map(tools.contains) == true }
+            if block["type"] == .str("tool_use") { return block["name"]?.stringValue.map { anyTool || tools.contains(Self.offered($0)) } == true }
             return ["text", "thinking", "redacted_thinking"].contains(block["type"]?.stringValue ?? "")
         }
     }

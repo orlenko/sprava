@@ -296,7 +296,7 @@ import Testing
         let plan = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/2.1.317"), home: f.root.appendingPathComponent("tools"),
                                              sessionID: UUID(), credential: "invented", policy: "p", reach: .init(folder: f.binder, proxyPort: 4242, open: false))
         let allowed = try #require(plan.arguments.firstIndex(of: "--allowedTools")).advanced(by: 1)
-        #expect(plan.arguments[allowed].split(separator: ",").map(String.init) == ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"])
+        #expect(plan.arguments[allowed].split(separator: ",").map(String.init) == ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"])
         #expect(plan.arguments.contains("--restricted") && plan.arguments.contains("dontAsk") && !plan.arguments.contains("--dangerously-skip-permissions"))
         #expect(plan.environment["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1")
         #expect(plan.environment["DEVELOPER_DIR"] == "/Library/Developer/CommandLineTools")
@@ -489,7 +489,7 @@ import Testing
         #expect(free.tools.isEmpty && free.arguments.contains("*") && free.environment["HTTPS_PROXY"] == nil)
         let tools = try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("tools"), sessionID: UUID(), credential: credential, policy: "p",
                                               reach: .init(folder: f.binder, proxyPort: 4242))
-        #expect(tools.tools == Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"]))
+        #expect(tools.tools == Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]))
         #expect(tools.directory.path == f.binder.path)
         // Commands find the proxy in every spelling they read; nothing tells them to go around it.
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] { #expect(tools.environment[name] == "http://127.0.0.1:4242") }
