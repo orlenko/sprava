@@ -18,8 +18,10 @@ package enum ClaudeReadLaunch {
         /// Whether the session is open (decisions.md D52): it reaches what the person can, as an agent started in the
         /// binder's folder from a terminal would. False keeps it inside the binder, behind the walls of `walledSandbox`.
         package let open: Bool
-        package init(folder: URL, proxyPort: UInt16, variables: [String: String] = [:], open: Bool = true) {
-            self.folder = folder; self.proxyPort = proxyPort; self.variables = variables; self.open = open
+        /// The person's own Claude Code setup, which an open session loads as their terminal sessions do; nil for none.
+        package let setup: Setup?
+        package init(folder: URL, proxyPort: UInt16, variables: [String: String] = [:], open: Bool = true, setup: Setup? = nil) {
+            self.folder = folder; self.proxyPort = proxyPort; self.variables = variables; self.open = open; self.setup = setup
         }
         /// How many variables, never a name or a value: a description can end up in an error or a log.
         package var description: String { "Reach(folder: \(folder.path), proxyPort: \(proxyPort), variables: \(variables.count))" }
@@ -49,6 +51,56 @@ package enum ClaudeReadLaunch {
     static let systemServices = ["com.apple.system.opendirectoryd.libinfo", "com.apple.system.notification_center"]
     package enum Refused: Error, Equatable { case unsupportedInstallation, managedPolicy, unsafeHome, invalidInput }
     /// The models a launch may name, by the CLI's own aliases for the latest of each. A binder's conversation is Opus
+    /// What the person keeps for their own Claude Code sessions (plan section 8 row 10, decisions.md D57): the folders
+    /// of skills, agents and commands in `~/.claude`. A session started in a binder's folder from a terminal has
+    /// them, so an open session does too. They reach the CLI as one plugin of links in the session's home
+    /// (`personPlugin`), named `my`, so a skill `letters` is `my:letters` there. The session's own configuration
+    /// folder stays Sprava's: the person's settings, hooks, plugins and MCP servers are not loaded by this.
+    package struct Setup: Sendable, Equatable {
+        static let parts = ["skills", "agents", "commands"]
+        package let skills: URL?, agents: URL?, commands: URL?
+        package init(skills: URL? = nil, agents: URL? = nil, commands: URL? = nil) {
+            self.skills = skills; self.agents = agents; self.commands = commands
+        }
+        func folder(_ part: String) -> URL? { part == "skills" ? skills : part == "agents" ? agents : commands }
+        /// What `claude`, the person's Claude Code folder, holds of these; nil when it holds none. A part is a folder,
+        /// or a link to one, as a person who keeps theirs in another place has it.
+        package static func found(in claude: URL) -> Setup? {
+            func folder(_ name: String) -> URL? {
+                let url = claude.appendingPathComponent(name, isDirectory: true)
+                var isFolder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue,
+                      !url.path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+                return url
+            }
+            let setup = Setup(skills: folder("skills"), agents: folder("agents"), commands: folder("commands"))
+            return setup == Setup() ? nil : setup
+        }
+    }
+
+    /// Makes the plugin of links an open session loads the person's setup through: `person/my` in the session's
+    /// home, with the manifest the CLI asks for and one link for each part the person has. Written again for every
+    /// turn, so a part added or removed since the last one is followed. Only a link is ever removed here.
+    static func personPlugin(_ setup: Setup, home: URL, directory: StateDirectory) throws -> String {
+        guard let person = try directory.directory("person", create: true), let plugin = try person.directory("my", create: true),
+              let manifest = try plugin.directory(".claude-plugin", create: true) else { throw Refused.unsafeHome }
+        try manifest.write(Data(#"{"name":"my","version":"1.0.0","description":"The person's own skills, agents and commands"}"#.utf8), to: "plugin.json")
+        let root = home.appendingPathComponent("person/my")
+        for part in Setup.parts {
+            let link = root.appendingPathComponent(part).path, target = setup.folder(part)?.path
+            var info = stat()
+            if lstat(link, &info) == 0 {
+                guard info.st_mode & S_IFMT == S_IFLNK else { throw Refused.unsafeHome }
+                if let target, (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == target { continue }
+                guard unlink(link) == 0 else { throw Refused.unsafeHome }
+            } else if errno != ENOENT {
+                throw Refused.unsafeHome
+            }
+            if let target, symlink(target, link) != 0 { throw Refused.unsafeHome }
+        }
+        return root.path
+    }
+
     /// unless the person chose another (plan section 8 row 10: the model is a setting, as it is in a terminal
     /// session); reading one intake document in the clerk's place is Sonnet (decisions.md D40). A type, not a
     /// string, so nothing else reaches the command line.
@@ -101,7 +153,9 @@ package enum ClaudeReadLaunch {
             defer { free(real) }
             // Checked here, before anything is written: a set that is not usable starts no session.
             guard CommandVariables.usable(reach.variables) else { throw Refused.invalidInput }
-            return Reach(folder: URL(fileURLWithPath: String(cString: real), isDirectory: true), proxyPort: reach.proxyPort, variables: reach.variables, open: reach.open)
+            // A session kept inside its binder cannot read the person's folders, so it is given none of their setup.
+            return Reach(folder: URL(fileURLWithPath: String(cString: real), isDirectory: true), proxyPort: reach.proxyPort, variables: reach.variables,
+                         open: reach.open, setup: reach.open ? reach.setup : nil)
         }
         guard program.isFileURL, home.isFileURL, !credential.isEmpty, credential.utf8.count <= 16_384,
               !credential.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }),
@@ -136,11 +190,16 @@ package enum ClaudeReadLaunch {
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
             "DISABLE_TELEMETRY": "1"
         ]
-        let toolList = tools.joined(separator: ",")
+        // With the person's setup the session is offered the tool that runs a skill, and is started without the
+        // CLI's safe mode, which would leave every skill, agent and command out. What that mode also turned off stays
+        // off by its own switch below: settings files, hooks, MCP servers other than Sprava's, and CLAUDE.md files.
+        let plugin = try reach?.setup.map { try personPlugin($0, home: home, directory: directory) }
+        let offered = tools + (plugin == nil ? [] : ["Skill"])
+        let toolList = offered.joined(separator: ",")
         let appNames = appTools?.names ?? []
         let toolArguments = reach == nil
             ? (appNames.isEmpty ? ["--tools", "", "--disallowedTools", "*"] : ["--tools", "", "--allowedTools", appNames.joined(separator: ",")])
-            : ["--tools", toolList, "--allowedTools", (allowedTools + appNames).joined(separator: ",")]
+            : ["--tools", toolList, "--allowedTools", (allowedTools + (plugin == nil ? [] : ["Skill"]) + appNames).joined(separator: ",")]
         let servers = appTools == nil ? "{\"mcpServers\":{}}" : JSONWriter.compact(.obj([("mcpServers", .obj([(ClaudeAppTools.server, .obj([("type", .str("sdk")), ("name", .str(ClaudeAppTools.server))]))]))]))
         if let reach {
             environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -184,15 +243,15 @@ package enum ClaudeReadLaunch {
         // only through the shell, which shows no pages. An open session reads and writes where the person can
         // (plan section 8 row 3), so the whole disk is a working folder; the sandbox profile still denies what it denies.
         let outside = reach?.open == true ? ["--add-dir", "/"] : []
-        let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path,
-                    "--safe-mode", "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--replay-user-messages"] + toolArguments + outside + [
+        let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path] + (plugin == nil ? ["--safe-mode"] : []) + [
+                    "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--verbose", "--replay-user-messages"] + toolArguments + outside + (plugin.map { ["--plugin-dir", $0] } ?? []) + [
                     "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers,
                     "--settings", "{\"disableAllHooks\":true}", "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
         return ClaudeReadOnlyTurn.Launch(executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,
-                                        tools: Set((reach == nil ? [] : tools) + appNames), secret: reach == nil ? nil : credential,
+                                        tools: Set((reach == nil ? [] : offered) + appNames), secret: reach == nil ? nil : credential,
                                         appTools: appTools, onSpawn: onSpawn)
     }
 

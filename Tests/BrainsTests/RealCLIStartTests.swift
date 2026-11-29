@@ -12,7 +12,7 @@ import Testing
 /// a tool or an option shows here, before a build with it is installed. Invented folder and tool.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SPRAVA_REAL_CLAUDE"]?.isEmpty == false), .serialized)
 struct RealCLIStartTests {
-    struct Started { let initialized: Bool, acknowledged: Bool, failure: String? }
+    struct Started { let initialized: Bool, acknowledged: Bool, failure: String?; var skills: [String] = [] }
 
     /// Starts `launch`, sends the person's line, answers the session's questions about Sprava's tools, and stops as
     /// soon as the reader has accepted the session's start, or after `seconds`.
@@ -24,7 +24,7 @@ struct RealCLIStartTests {
         var outgoing = try ClaudeInputFrames.userLine("Invented line.", sessionID: launch.sessionID), offset = 0
         var buffer = [UInt8](repeating: 0, count: 65536)
         let deadline = Date().addingTimeInterval(seconds)
-        var said = "", kinds: [String] = []
+        var said = "", kinds: [String] = [], skills: [String] = []
         do {
             while Date() < deadline, !frames.initialized {
                 var polls = [pollfd(fd: child.output, events: Int16(POLLIN), revents: 0),
@@ -47,6 +47,7 @@ struct RealCLIStartTests {
                 }
                 guard count > 0 else { continue }
                 try decoder.append(Data(buffer.prefix(count))) { value in
+                    if value["subtype"] == .str("init") { skills = value["skills"]?.arrayValue?.compactMap(\.stringValue) ?? [] }
                     kinds.append([value["type"]?.stringValue, value["subtype"]?.stringValue ?? value["request"]?["subtype"]?.stringValue].compactMap { $0 }.joined(separator: "/"))
                     try frames.receive(value)
                 }
@@ -61,7 +62,7 @@ struct RealCLIStartTests {
         guard frames.initialized else {
             return Started(initialized: frames.initialized, acknowledged: frames.acknowledged, failure: "no start in \(Int(seconds)) s; frames: \(kinds.suffix(12)); it said: \(said.suffix(400))")
         }
-        return Started(initialized: true, acknowledged: frames.acknowledged, failure: nil)
+        return Started(initialized: true, acknowledged: frames.acknowledged, failure: nil, skills: skills)
     }
 
     /// `inCaches`: under the person's own Caches folder, for the tool-free session, whose profile reads nothing on
@@ -96,6 +97,22 @@ struct RealCLIStartTests {
                                                policy: "Invented policy.", reach: .init(folder: f.binder, proxyPort: 9), appTools: tools)
         let started = try start(launch)
         #expect(started.failure == nil, "the session did not start as Sprava's reader expects: \(started.failure ?? "")")
+    }
+
+    /// A binder's session with the person's own skills (plan section 8 row 10): started without the CLI's safe mode
+    /// and with a plugin of links, it still starts as the reader expects.
+    @Test func theInstalledCLIStartsASessionWithThePersonsSetup() throws {
+        let f = try folders(); defer { try? FileManager.default.removeItem(at: f.root) }
+        let skill = f.root.appendingPathComponent("person-claude/skills/letters")
+        try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
+        try Data("---\nname: letters\ndescription: An invented skill.\n---\n\nInvented.\n".utf8).write(to: skill.appendingPathComponent("SKILL.md"))
+        let setup = try #require(ClaudeReadLaunch.Setup.found(in: f.root.appendingPathComponent("person-claude")))
+        let tools = ClaudeAppTools(tools: [Self.tool]) { _, _ in .init(content: .obj([])) }
+        let launch = try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("home"), sessionID: UUID(), credential: "invented-not-a-token",
+                                               policy: "Invented policy.", reach: .init(folder: f.binder, proxyPort: 9, setup: setup), appTools: tools)
+        let started = try start(launch)
+        #expect(started.failure == nil, "the session did not start as Sprava's reader expects: \(started.failure ?? "")")
+        #expect(started.skills.contains("my:letters"), "the person's skill was not listed: \(started.skills.filter { $0.hasPrefix("my:") })")
     }
 
     /// The other two launches: a session kept inside its binder, and the tool-free one of the sign-in check.
