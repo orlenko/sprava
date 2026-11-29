@@ -356,6 +356,38 @@ import Testing
         }
     }
 
+    // A binder's conversation ran on Opus whatever the person wanted. A message now names the model, and only one of
+    // the four words a launch takes.
+    @Test func aMessageNamesTheModelItsSessionRunsOn() async throws {
+        let c = try await Conversation()
+        let id = try #require(try ClaudeReadConnections(at: c.s.support.appendingPathComponent("brains/read-scopes.sqlite")).savedID(for: c.s.folder))
+        #expect(c.runtime.models.model(for: id) == .opus)
+        func send(_ model: JSONValue?) async throws -> JSONObject {
+            let request = UUID()
+            let accepted = try await c.request("chat_send", [("request_id", .str(request.uuidString)), ("text", .str("Invented request"))] + (model.map { [("model", $0)] } ?? []))
+            for _ in 0..<400 {
+                let r = try await c.request("chat_poll", [("request_id", .str(request.uuidString))])
+                if !["accepted", "running"].contains(r["phase"]?.stringValue ?? "") { return accepted }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return accepted
+        }
+        _ = try await send(.str("fable"))
+        #expect(c.runtime.models.model(for: id) == .fable)
+        _ = try await send(.str("haiku"))
+        #expect(c.runtime.models.model(for: id) == .haiku)
+        // A message that names none goes back to the usual one.
+        _ = try await send(nil)
+        #expect(c.runtime.models.model(for: id) == .opus)
+        // Anything else is refused before a turn is made, and the choice stays.
+        _ = try await send(.str("sonnet"))
+        for bad in [JSONValue.str("claude-invented"), .str("opus --dangerously-skip-permissions"), .str(""), .int(4), .null] {
+            await #expect(throws: ClaudeConversationRuntime.Refused.invalidRequest) { _ = try await send(bad) }
+        }
+        #expect(c.runtime.models.model(for: id) == .sonnet)
+        #expect(try await c.request("chat_history")["turns"]?.arrayValue?.count == 4)
+    }
+
     /// The app can say why a turn failed; the log gets the reason and none of the turn's words.
     @Test func aFailedTurnGivesItsReasonAndLogsNoWords() async throws {
         let c = try await Conversation()

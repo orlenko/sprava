@@ -67,6 +67,8 @@ public actor ClaudeConversationRuntime {
     static let closingTimeLimit: Duration = .seconds(120)
     private let secrets: Secrets
     private let makeDriver: MakeDriver
+    /// The model each binder's person chose, read by the production driver when it launches a turn's session.
+    nonisolated let models: ClaudeModelChoices
     private let makeReader: MakeReader
     private let readContext: ReadContext
     private let searchBinder: SearchBinder
@@ -99,11 +101,11 @@ public actor ClaudeConversationRuntime {
     private var configuring = false
     private var recovered = false
 
-    init(support: URL, secrets: Secrets, makeDriver: @escaping MakeDriver, context: @escaping ReadContext,
+    init(support: URL, secrets: Secrets, models: ClaudeModelChoices = .init(), makeDriver: @escaping MakeDriver, context: @escaping ReadContext,
          search: @escaping SearchBinder = { _, _, _, _ in .init(sources: [], incomplete: 0) },
          chooser: @escaping @Sendable (String) -> ClaudeAccountChooser.Outcome = { ClaudeAccountChooser.run($0) }, available: @escaping @Sendable (URL) throws -> Bool = { _ in true },
          makeReader: MakeReader? = nil) throws {
-        self.support = support; self.available = available; self.secrets = secrets; self.makeDriver = makeDriver; readContext = context; searchBinder = search
+        self.support = support; self.available = available; self.secrets = secrets; self.models = models; self.makeDriver = makeDriver; readContext = context; searchBinder = search
         self.makeReader = makeReader ?? { program, credential, home, session, policy, onSpawn in
             try await makeDriver(program, credential, home, session, policy, nil, nil, onSpawn)
         }
@@ -120,10 +122,14 @@ public actor ClaudeConversationRuntime {
     /// Production registration is explicit in the runtime. Initializing this owner opens only Sprava
     /// state; it does not read Keychain, launch a model, discover binders or enable a backend by itself.
     public static func production(support: URL) throws -> ClaudeConversationRuntime {
-        try Self(support: support, secrets: ClaudeSubscriptionSecrets.keychain,
+        let models = ClaudeModelChoices()
+        return try Self(support: support, secrets: ClaudeSubscriptionSecrets.keychain, models: models,
                  makeDriver: { program, credential, connection, session, policy, binder, appTools, onSpawn in
+            // A binder's conversation runs on the model its person chose. A session with no binder is Sprava's own
+            // check of the sign-in, which stays on the usual one.
             try await ClaudeNativeConversation.driver(program: program, support: support, credential: credential, connection: connection,
-                                                      session: session, policy: policy, binder: binder, appTools: appTools, onSpawn: onSpawn)
+                                                      session: session, policy: policy, binder: binder, appTools: appTools,
+                                                      model: binder == nil ? ClaudeModelChoices.usual : models.model(for: connection), onSpawn: onSpawn)
         }, context: { folder, documents, intake, query, cancelled in
             try ClaudeBinderContext.build(folder: folder, support: support, documents: documents, intake: intake,
                                           query: query, reader: HelperDocumentReader(binder: folder, reader: .located()), cancelled: cancelled)
@@ -416,7 +422,12 @@ public actor ClaudeConversationRuntime {
         }
         if command == "chat_send" {
             guard let text = request["text"]?.stringValue, request["attachments"] == nil || request["attachments"] == .array([]) else { throw Refused.invalidRequest }
-            return recordJSON(try await send(scope: scope, requestID: requestID, text: text)).objectValue!
+            // `model`: fable, opus, sonnet or haiku, as the person chose for this binder; none is Opus. Anything else
+            // is refused before a turn is made, so nothing but those four words reaches the launch.
+            guard request["model"] == nil || request["model"]?.stringValue != nil else { throw Refused.invalidRequest }
+            let model = try ClaudeModelChoices.named(request["model"]?.stringValue)
+            let record = try await send(scope: scope, requestID: requestID, text: text, model: model)
+            return recordJSON(record).objectValue!
         }
         guard let record = try receipts.record(conversationID: scope.id, requestID: requestID) else { throw Refused.invalidRequest }
         if command == "chat_stop" {
@@ -493,7 +504,7 @@ public actor ClaudeConversationRuntime {
         }
     }
 
-    private func send(scope: ClaudeReadConnections.Connection, requestID: UUID, text: String) async throws -> ConversationTurnStore.Record {
+    private func send(scope: ClaudeReadConnections.Connection, requestID: UUID, text: String, model: ClaudeReadLaunch.Model? = nil) async throws -> ConversationTurnStore.Record {
         if let previous = try receipts.record(conversationID: scope.id, requestID: requestID) {
             guard previous.text.unicodeScalars.elementsEqual(text.unicodeScalars) else { throw Refused.invalidRequest }; return previous
         }
@@ -501,6 +512,9 @@ public actor ClaudeConversationRuntime {
         guard active[scope.id] == nil, !preparing.contains(scope.id), !configuring else { throw Refused.busy }
         guard let account = try state.account(), try !allTokenNames().isEmpty else { throw Refused.notConnected }
         _ = try currentFolder(scope)
+        // The model this turn's session starts on. A session picked up again takes the model of the message that
+        // picks it up, as a terminal session does after /model.
+        models.choose(model, for: scope.id)
         // A binder with file tools keeps one native session, whose static instructions stay in the prompt cache; it reads
         // the binder's current state itself. Without tools each turn is rebuilt from the durable app history and the scoped
         // source pack, so native cache can never freeze prior binder state.
