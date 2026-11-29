@@ -83,6 +83,42 @@ extension Commands {
         return try DashboardKeeper(folder: f, impl: client).restoreNotes(before, ifStill: after, now: now)
     }
 
+    /// Changes the person's part of a binder's instructions for a conversation turn (decisions.md D55): a learned rule
+    /// added, or the learned rules rewritten. `change` gives the new text from the text now, and throws to refuse.
+    /// `noting` is called with both before anything is written, so a change with no record for Undo cannot happen. The
+    /// write is the Instructions tab's save: one atomic write, the earlier file kept for Undo last save, the text
+    /// recorded as accepted. Text the person changed outside Sprava and has not confirmed is saved with it: nothing
+    /// but the person and this save writes that file.
+    func changeTurnRules(folder f: URL, change: (String) throws -> String, noting: (String, String) throws -> Void) throws {
+        try refuseUnwritable(f)
+        let teka = Teka.read(f)
+        guard teka.isAdopted, !teka.writesBlocked else { throw Failure(message: "this binder cannot be written now") }
+        let instructions: BinderInstructions
+        switch BinderInstructions.read(f) {
+        case .success(let found): instructions = found
+        case .failure(let problem): throw Failure(message: problem.description)
+        }
+        let text = try change(instructions.text)
+        guard BinderInstructions.fits(text) else {
+            throw Failure(message: "this binder's instructions are full (\(BinderInstructions.maxCharacters) characters); the person shortens them on the Instructions tab")
+        }
+        try noting(instructions.text, text)
+        do { try BinderInstructions.save(text, expected: instructions.digest, in: f) }
+        catch let refused as BinderInstructions.Refused { throw Failure(message: refused == .changed ? "the instructions changed just now; try again" : refused.description) }
+    }
+
+    /// Takes a turn's rules back out (`TurnHistory.TurnRules.undoing`): the turn's own lines and nothing else. False
+    /// when Undo cannot tell the turn's lines from the person's, and nothing changes.
+    func restoreTurnRules(_ record: TurnHistory.TurnRules, folder f: URL) throws -> Bool {
+        try refuseUnwritable(f)
+        guard case .success(let instructions) = BinderInstructions.read(f) else { return false }
+        guard let text = record.undoing(in: instructions.text) else { return false }
+        guard text != instructions.text else { return true }
+        guard BinderInstructions.fits(text) else { return false }
+        do { try BinderInstructions.save(text, expected: instructions.digest, in: f) } catch is BinderInstructions.Refused { return false }
+        return true
+    }
+
     private func refuseUnwritable(_ f: URL) throws {
         if Teka.expungePending(in: f) { throw Failure(message: "an expunge in this binder was interrupted") }
         if FileManager.default.fileExists(atPath: f.appendingPathComponent(".sprava/ops.ndjson").path), ownerDevice(f) != deviceID {
