@@ -326,14 +326,14 @@ public actor ClaudeConversationRuntime {
                 // (TurnHistory+Documents). Then the files, whole or not at all. Only then the to-dos, each on its own. A document
                 // or to-do changed since stays as it is, and is named.
                 let todos = try history.todoChanges(forTurn: turn), notes = try history.notesChange(forTurn: turn)
-                let documents = try history.documentChanges(forTurn: turn)
+                let documents = try history.documentChanges(forTurn: turn), rules = try history.rulesChange(forTurn: turn)
                 let files = try history.entry(forTurn: turn)
                 let documentsLeft = documents == nil ? [] : try ClaudeDocumentTools.undo(turn: turn, folder: folder, history: history, writer: writer)
                 // What the app says of the documents when the files then stay as they are.
                 // A turn that only added log entries has no document change to undo: the entries stay (binder-v0 §6.10).
                 let documentFields: [(key: String, value: JSONValue)] = documents?.undoable != true ? [] : [
                     (key: "documents_undone", value: .bool(documentsLeft.isEmpty)), (key: "documents_left", value: .array(documentsLeft.prefix(20).map { .str($0) }))]
-                if (todos == nil && notes == nil && documents?.undoable != true) || files?.unrecorded == false {
+                if (todos == nil && notes == nil && rules == nil && documents?.undoable != true) || files?.unrecorded == false {
                     switch try history.undo(turn: turn, in: folder) {
                     case .undone: break
                     case .conflict(let paths): return .init([(key: "undone", value: .bool(false)), (key: "conflicts", value: .array(paths.prefix(20).map { .str($0) }))] + documentFields)
@@ -342,8 +342,10 @@ public actor ClaudeConversationRuntime {
                 }
                 let left = todos == nil ? [] : try ClaudeTodoTools.undo(turn: turn, folder: folder, history: history, writer: writer)
                 let notesBack = try ClaudeTodoTools.undoNotes(turn: turn, folder: folder, history: history, writer: writer)
-                if left.isEmpty, notesBack, documentsLeft.isEmpty { return .init([(key: "undone", value: .bool(true))]) }
+                let rulesBack = try ClaudeRuleTool.undo(turn: turn, folder: folder, history: history, writer: writer)
+                if left.isEmpty, notesBack, rulesBack, documentsLeft.isEmpty { return .init([(key: "undone", value: .bool(true))]) }
                 return .init([(key: "undone", value: .bool(false)), (key: "todos_left", value: .array(left.prefix(20).map { .str($0) })), (key: "notes_left", value: .bool(!notesBack)),
+                              (key: "rules_left", value: .bool(!rulesBack)),
                               (key: "documents_left", value: .array(documentsLeft.prefix(20).map { .str($0) }))])
             }.value
         }
@@ -867,13 +869,13 @@ public actor ClaudeConversationRuntime {
         if r.phase == .failed, let account = failureAccounts[r.requestID] { fields.append(("account", .str(account))) }
         let history = TurnHistory(support: support, binder: r.conversationID)
         let entry = try? history.entry(forTurn: r.turnID), todos = try? history.todoChanges(forTurn: r.turnID), notes = try? history.notesChange(forTurn: r.turnID)
-        let documents = try? history.documentChanges(forTurn: r.turnID)
+        let documents = try? history.documentChanges(forTurn: r.turnID), rules = try? history.rulesChange(forTurn: r.turnID)
         let sites = try? turnSites.line(turn: r.turnID)
-        if entry != nil || todos != nil || notes != nil || documents != nil {
-            let summary = [entry?.summary, documents?.summary, todos?.summary, notes == nil ? nil : "Updated the notes", sites].compactMap { $0 }.joined(separator: ". ")
+        if entry != nil || todos != nil || notes != nil || documents != nil || rules != nil {
+            let summary = [entry?.summary, documents?.summary, todos?.summary, notes == nil ? nil : "Updated the notes", rules?.summary, sites].compactMap { $0 }.joined(separator: ". ")
             fields.append(("changes", .obj([("summary", .str(summary)),
-                                            ("undone", .bool(entry?.undone ?? true && todos?.undone ?? true && notes?.undone ?? true && documents?.undone ?? true)),
-                                            ("undoable", .bool(todos != nil || notes != nil || documents?.undoable == true || entry?.unrecorded == false))])))
+                                            ("undone", .bool(entry?.undone ?? true && todos?.undone ?? true && notes?.undone ?? true && documents?.undone ?? true && rules?.undone ?? true)),
+                                            ("undoable", .bool(todos != nil || notes != nil || rules != nil || documents?.undoable == true || entry?.unrecorded == false))])))
         } else if let sites {
             fields.append(("changes", .obj([("summary", .str(sites)), ("undone", .bool(false)), ("undoable", .bool(false))])))
         }
