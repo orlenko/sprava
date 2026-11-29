@@ -90,32 +90,65 @@ public enum LearnedRules {
         return lines.joined(separator: "\n") + (endsWithBreak || end == nil ? "\n" : "")
     }
 
-    /// The person's part with the lines under the heading set to `lines`, as written, their dates kept. Everything
-    /// outside the section keeps its bytes; a part with no heading comes back as it is.
-    static func settingSection(_ lines: [String], in text: String) -> String {
-        var (all, endsWithBreak, start, end) = layout(text)
-        guard let start else { return text }
-        all.replaceSubrange((start + 1)..<(end ?? all.count), with: lines.isEmpty ? (end == nil ? [] : [""]) : [""] + lines + (end == nil ? [] : [""]))
-        return all.joined(separator: "\n") + (endsWithBreak || end == nil ? "\n" : "")
+    /// One change a conversation turn made to the section (decisions.md D55), as the lines it wrote and, for a rewrite,
+    /// the lines it replaced. Undo works from these and from nothing else: it takes out the turn's own lines, or puts
+    /// back the ones a rewrite replaced, and never writes a text it kept from earlier, so nothing the person wrote in
+    /// between can be lost and no line of theirs is retyped.
+    public struct Change: Codable, Equatable, Sendable {
+        /// The lines the turn wrote under the heading, as written.
+        public let written: [String]
+        /// For a rewrite, everything that was under the heading, line for line, blank lines and indentation too; nil
+        /// when the turn only added a line.
+        public let replaced: [String]?
+        /// Whether the turn made the heading, which then goes with its last line.
+        public let madeHeading: Bool
     }
 
-    /// The person's part as Undo of a turn's rules leaves it (decisions.md D55). `before` and `after` are the part as
-    /// the turn found it and left it; `current` is the part now. Untouched since, it goes back whole. Edited since
-    /// outside the section, the section goes back. With the section edited too, the lines the turn added are taken
-    /// out when the turn only added lines, and everything the person wrote stays. Nil when the turn rewrote the
-    /// section and the section changed since: Undo cannot tell whose lines are whose, and changes nothing.
-    public static func undoing(before: String, after: String, in current: String) -> String? {
-        if current == after { return before }
-        let was = section(of: before), left = section(of: after), now = section(of: current)
-        if now == left { return settingSection(was, in: current) }
-        // Only added: every earlier line is still in what the turn left, in order, and the rest are the turn's.
-        var rest = left[...]
-        for line in was { guard let at = rest.firstIndex(of: line) else { return nil }; rest = rest[(at + 1)...] }
-        var added = left
-        for line in was { if let at = added.firstIndex(of: line) { added.remove(at: at) } }
-        var kept = now
-        for line in added { if let at = kept.firstIndex(of: line) { kept.remove(at: at) } }
-        return settingSection(kept, in: current)
+    /// The change from `before` to `after`, both the person's part: a rule added (`rewrote` false) or the section
+    /// replaced.
+    public static func change(from before: String, to after: String, rewrote: Bool) -> Change {
+        let was = layout(before)
+        let old = was.start.map { Array(was.lines[($0 + 1)..<(was.end ?? was.lines.count)]) }
+        let earlier = section(of: before)
+        var written = section(of: after)
+        if !rewrote { for line in earlier { if let at = written.firstIndex(of: line) { written.remove(at: at) } } }
+        return Change(written: written, replaced: rewrote ? (old ?? []) : nil, madeHeading: was.start == nil)
+    }
+
+    /// The person's part with a turn's changes taken back, newest first. An added line is taken out where it still
+    /// stands, and one the person already removed or reworded is left alone; a heading the turn made goes when
+    /// nothing is left under it. A rewrite goes back only while the section reads exactly as the rewrite left it:
+    /// then the replaced lines return as they were. Otherwise whose lines are whose cannot be told, and the answer
+    /// is nil: nothing changes. Every line this does not name keeps its bytes.
+    public static func undoing(_ changes: [Change], in current: String) -> String? {
+        var text = current
+        for change in changes.reversed() {
+            var (lines, endsWithBreak, start, end) = layout(text)
+            guard let start else {
+                // No section any more: an added rule is already gone; a rewrite has nothing to put back into.
+                if change.replaced != nil { return nil }
+                continue
+            }
+            var stop = end ?? lines.count
+            if let replaced = change.replaced {
+                guard lines[(start + 1)..<stop].map(bare).filter({ !$0.isEmpty }) == change.written else { return nil }
+                lines.replaceSubrange((start + 1)..<stop, with: replaced)
+            } else {
+                for line in change.written {
+                    guard let at = lines[(start + 1)..<stop].firstIndex(where: { bare($0) == line }) else { continue }
+                    lines.remove(at: at)
+                    stop -= 1
+                }
+                if change.madeHeading, lines[(start + 1)..<stop].allSatisfy({ bare($0).isEmpty }) {
+                    // The heading, the empty lines under it, and the empty line that set it apart from the text above.
+                    var from = start
+                    if from > 0, bare(lines[from - 1]).isEmpty { from -= 1 }
+                    lines.removeSubrange(from..<stop)
+                }
+            }
+            text = lines.isEmpty ? "" : lines.joined(separator: "\n") + (endsWithBreak ? "\n" : "")
+        }
+        return text
     }
 
     private static func bare(_ line: String) -> String { line.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r")) }
