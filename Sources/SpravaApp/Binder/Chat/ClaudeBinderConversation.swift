@@ -2,7 +2,6 @@ import AppKit
 import BinderFormat
 import Combine
 import Foundation
-import LocalAuthentication
 import Services
 import Shelf
 import SpravaKit
@@ -72,7 +71,6 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
     private var pending: [URL: SavedTurn] = [:]
     private(set) var folder: URL?
     let client: RuntimeClient
-    let authenticate: () async throws -> Void
     var changed: () -> Void = {}
     var draftState: DraftState {
         chat.draftState.merging(DraftState(hasChanges: cards.values.contains { !$0.saved && $0.originalTask != nil && $0.taskDraft != $0.originalTask },
@@ -109,9 +107,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
     lazy var sharing = ConversationSharing(client: client)
     var scopeID: String? { folder.flatMap { scopes[$0] } }
     var hasSavedScope: Bool { folder.flatMap { scopes[$0] } != nil }
-    init(client: RuntimeClient = RuntimeClient(), authenticate: @escaping () async throws -> Void = {
-        guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Share this binder's selected information with Claude.") else { throw CancellationError() }
-    }) { self.client = client; self.authenticate = authenticate }
+    init(client: RuntimeClient = RuntimeClient()) { self.client = client }
 
     func show(_ folder: URL) async {
         let folder = folder.standardizedFileURL
@@ -149,13 +145,9 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
 
     func connect() async {
         guard !busy, let folder else { return }; busy = true; defer { busy = false }
-        // Each outcome is reported only while its binder is still the one shown.
-        do {
-            try await authenticate()
-        } catch {
-            if self.folder == folder { message = "Connecting needs your Touch ID or login password. Nothing was changed." }
-            return
-        }
+        // One step (decisions.md D52): the button connects, with what is ticked above it, and asks for nothing more.
+        // Before, each connection also asked for Touch ID or the login password. Each outcome is reported only while
+        // its binder is still the one shown.
         do {
             _ = try await client.command("claude_enable", binder: folder, [("documents", .bool(documents)), ("intake", .bool(intake)), ("files", .bool(allowsFiles))], timeout: 30)
             if self.folder == folder { await show(folder) }

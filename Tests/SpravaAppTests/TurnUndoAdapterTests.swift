@@ -37,7 +37,7 @@ import Testing
     }
 
     func model(_ server: Server) -> ClaudeBinderConversation {
-        ClaudeBinderConversation(client: RuntimeClient(answer: { try server.answer($0) }), authenticate: {})
+        ClaudeBinderConversation(client: RuntimeClient(answer: { try server.answer($0) }))
     }
 
     @Test func aSavedTurnShowsItsLineAndUndoGoesToTheRuntime() async throws {

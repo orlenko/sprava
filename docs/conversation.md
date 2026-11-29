@@ -749,8 +749,8 @@ even after a kill. Codex allows one writer per thread, so Open in Terminal stops
   wrapper), resolves it at start and checks `--version`. One app server per open binder; it stops when its
   standard input closes. `usageLimitExceeded` or `rateLimitExceeded` hands the request to the front desk.
 
-**Consent and what leaves the Mac.** Turning a back office on for a binder is a widening change, made only in
-the app's window with Touch ID or the password, on a screen that says plainly that this binder's documents,
+**Consent and what leaves the Mac.** Turning a back office on for a binder is made only in the app's window, in one
+step since D52 (2026-11-28; before, it also asked for Touch ID or the password), on a screen that says plainly that this binder's documents,
 private and intake ones included, go to Anthropic (or OpenAI) when the back office reads them (decisions.md
 D4). Disclosure governs cross-binder surfaces and does not limit the binder's own engine, as it does not limit
 the clerk (architecture 7.6). The intake rule for registered clients (issue #283) stays.

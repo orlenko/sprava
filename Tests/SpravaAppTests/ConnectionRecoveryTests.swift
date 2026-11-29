@@ -38,7 +38,7 @@ import Testing
             default: throw ChatCommandFailure.invalidRequest
             }
             return JSONWriter.compact(.obj(fields))
-        }), authenticate: {})
+        }))
         await model.show(folder)
         return model
     }
@@ -143,7 +143,7 @@ import Testing
             case "chat_history": return JSONWriter.compact(.obj([("ok", .bool(true)), ("turns", .array([]))]))
             default: throw ChatCommandFailure.invalidRequest
             }
-        }), authenticate: {})
+        }))
         await model.show(folder)
         #expect(model.connectionState == .noAnswer && !model.connected)
         answers.up = true

@@ -88,7 +88,7 @@ import Testing
             default: throw ChatCommandFailure.invalidRequest
             }
             return JSONWriter.compact(.obj(fields))
-        }), authenticate: {})
+        }))
         await model.show(folder)
         return model
     }

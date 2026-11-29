@@ -54,7 +54,7 @@ import Testing
         #expect(condition())
     }
     func model(_ server: Server) -> ClaudeBinderConversation {
-        ClaudeBinderConversation(client: RuntimeClient(answer: { try server.answer($0) }), authenticate: {})
+        ClaudeBinderConversation(client: RuntimeClient(answer: { try server.answer($0) }))
     }
     @Test func theRealAdapterKeepsExactWordsAndRecoversALostAcceptanceReply() async throws {
         let server = Server(), model = model(server); server.loseSendReply = true
@@ -171,7 +171,7 @@ import Testing
                 return try server.answer(text)
             }
         })
-        let model = ClaudeBinderConversation(client: client, authenticate: {})
+        let model = ClaudeBinderConversation(client: client)
         let first = Task { await model.show(old) }
         try await Task.sleep(for: .milliseconds(50))
         await model.show(new)
@@ -199,7 +199,7 @@ import Testing
                 return try server.answer(text)
             }
         })
-        let model = ClaudeBinderConversation(client: client, authenticate: {})
+        let model = ClaudeBinderConversation(client: client)
         await model.show(old)
         let connecting = Task { await model.connect() }
         try await Task.sleep(for: .milliseconds(50))
