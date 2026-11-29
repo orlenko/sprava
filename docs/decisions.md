@@ -688,6 +688,15 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D56 decided (2026-11-29, from D52; plan section 8 row 11).** What a turn's commands still run when the turn
+  reaches its reply is left running. Why: every process of a session was killed before its turn counted as over, so
+  that nothing changed the binder after the turn was recorded. A terminal agent started in the folder can leave a
+  server, a download or a watcher running and come back to it, so the kill fails D52's test. Sprava still knows
+  every such process by its session's sandbox mark (`AgentContainment`): the conversation shows how many there are
+  and stops them on the person's word, and they are ended when a turn is stopped or fails and whenever the session
+  is given up, so none is ever left that Sprava cannot find. The cost, accepted: what such a process changes after
+  its turn is no part of that turn's Undo; Undo treats it as it treats the person's own later edit. Not chosen:
+  keeping only processes the session names (bookkeeping that a `&` defeats); a setting that is off by default (D52).
 - **D55 decided (2026-11-28, from D52; plan section 8 row 14).** A rule the binder's agent learns is saved at once,
   as a dated line under `## Learned rules` in the person's part of `AGENTS.md`, and the turn's line says what was
   learned and offers Undo. Why: D46 made each rule a card the person accepts before it is in effect, and "Not
