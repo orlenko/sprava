@@ -103,6 +103,9 @@ public actor ClaudeConversationRuntime {
 
     /// The processes of a native session that are running, and their end; a test gives its own.
     private let countRunning: @Sendable (UUID) -> Int
+    /// The person's own standing instructions for Claude Code sessions, read when a turn with tools starts
+    /// (decisions.md D57); a test gives its own, and none by default.
+    private let personInstructions: @Sendable () -> String?
     private let endRunning: @Sendable (UUID) -> Bool
 
     init(support: URL, secrets: Secrets, models: ClaudeModelChoices = .init(),
@@ -111,7 +114,8 @@ public actor ClaudeConversationRuntime {
          makeDriver: @escaping MakeDriver, context: @escaping ReadContext,
          search: @escaping SearchBinder = { _, _, _, _ in .init(sources: [], incomplete: 0) },
          chooser: @escaping @Sendable (String) -> ClaudeAccountChooser.Outcome = { ClaudeAccountChooser.run($0) }, available: @escaping @Sendable (URL) throws -> Bool = { _ in true },
-         makeReader: MakeReader? = nil) throws {
+         makeReader: MakeReader? = nil, personInstructions: @escaping @Sendable () -> String? = { nil }) throws {
+        self.personInstructions = personInstructions
         self.support = support; self.available = available; self.secrets = secrets; self.models = models; self.makeDriver = makeDriver; readContext = context; searchBinder = search
         self.makeReader = makeReader ?? { program, credential, home, session, policy, onSpawn in
             try await makeDriver(program, credential, home, session, policy, nil, nil, onSpawn)
@@ -159,7 +163,7 @@ public actor ClaudeConversationRuntime {
         }, makeReader: { program, credential, home, session, policy, onSpawn in
             try await ClaudeNativeConversation.driver(program: program, support: support, credential: credential, connection: home, session: session,
                                                       policy: policy, binder: nil, appTools: nil, model: .sonnet, onSpawn: onSpawn)
-        })
+        }, personInstructions: { PersonClaudeSetup.instructions() })
     }
 
     // MARK: - Reading intake in the clerk's place (decisions.md D40)
@@ -599,7 +603,7 @@ public actor ClaudeConversationRuntime {
             guard !signal.stopped else { throw Refused.stopped }
             _ = try currentFolder(scope)
             let history = try receipts.history(conversationID: scope.id).filter { $0.requestID != record.requestID }
-            let policy = try reach != nil ? ClaudeConversationPolicy.session(todos: todos != nil)
+            let policy = try reach != nil ? ClaudeConversationPolicy.session(todos: todos != nil, person: personInstructions())
                 : ClaudeConversationPolicy.make(context: context, history: session.resumed ? [] : history, tools: false, todos: todos != nil)
             let corrections = ClaudeFilingCorrections.line(corrected, since: history.last?.createdAt)
             let line = reach != nil ? ClaudeConversationPolicy.message(record.text, revision: revision, history: session.resumed ? [] : history.map { ($0.text, $0.reply) },

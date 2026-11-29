@@ -327,14 +327,14 @@ import Testing
 
     struct Conversation {
         let s: PSetup, runtime: ClaudeConversationRuntime, engine: ClaudeConversationTests.Engine
-        init(attach: Bool = true, files: Bool = true) async throws {
+        init(attach: Bool = true, files: Bool = true, person: String? = nil) async throws {
             let s = try pSetup(); self.s = s
             let engine = ClaudeConversationTests.Engine(); self.engine = engine
             runtime = try ClaudeConversationRuntime(support: s.support, secrets: .init(read: { engine.lock.withLock { engine.token } }, replace: { token in engine.lock.withLock { engine.token = token } }),
                 makeDriver: { _, _, _, session, policy, reach, appTools, _ in
                     engine.lock.withLock { engine.reaches.append(reach); engine.appTools = appTools }
                     return engine.driver(policy: policy, session: session)
-                }, context: { _, _, _, _, _ in .init(data: .obj([]), sources: []) })
+                }, context: { _, _, _, _, _ in .init(data: .obj([]), sources: []) }, personInstructions: { person })
             if attach { runtime.todoWriter.attach(commands: s.commands, queue: DispatchQueue(label: "invented-writer")) }
             _ = try await runtime.handle(.init([(key: "command", value: .str("claude_configure")), (key: "program", value: .str("/invented/claude")), (key: "credential", value: .str("invented-token"))]))
             _ = try await request("claude_enable", [("documents", .bool(files)), ("intake", .bool(files)), ("files", .bool(files))])

@@ -1096,7 +1096,12 @@ outside the binder too: the session is started with `--add-dir /`, since the CLI
 them to the binder (found in a real turn, 2026-11-29). It can start the CLI's own subagents
 (the Task tool: Explore, general-purpose, Plan; built 2026-11-29, plan section 8 row 10), which work inside the session's
 process with the same tools and reach; the turn's status line says "A helper: …" while one works, and the session's
-fullness is counted from its own requests, never a subagent's. Two things stay closed to writing: system
+fullness is counted from its own requests, never a subagent's. It has what the person keeps for their own Claude
+Code sessions (decisions.md D57, built 2026-11-29): the skills, agents and commands in `~/.claude`, each named with `my:`
+before its name (a skill `letters` is `my:letters`; the status line says "Using the skill …" while one runs), and the
+standing instructions in `~/.claude/CLAUDE.md`, which are added to the session's own after Sprava's rules. The
+session's configuration folder stays Sprava's: the person's sign-in, settings, saved sessions, installed plugins, MCP
+servers and hooks are not loaded. Two things stay closed to writing: system
 files, and Sprava's own files in the binder (`.sprava/`, `catalog.json`, `DASHBOARD.md`, `AGENTS.md`, `CLAUDE.md`), which
 have one writer so the op log stays whole. The cost, accepted by the author: a document's text can steer the session to
 read, send or delete whatever the person can, as it can steer a terminal agent. Undo covers what a turn changed inside
