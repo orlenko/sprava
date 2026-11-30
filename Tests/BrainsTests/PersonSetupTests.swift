@@ -50,7 +50,7 @@ import Testing
         // which would leave the plugin out. What safe mode also turned off is still off by its own switch.
         #expect(value(after: "--plugin-dir", in: plan.arguments) == plugin && plan.arguments.filter { $0 == "--plugin-dir" }.count == 1)
         #expect(!plan.arguments.contains("--safe-mode") && plan.arguments.contains("--restricted") && plan.arguments.contains("--strict-mcp-config"))
-        #expect(value(after: "--setting-sources", in: plan.arguments) == "" && value(after: "--settings", in: plan.arguments) == "{\"disableAllHooks\":true}")
+        #expect(value(after: "--setting-sources", in: plan.arguments) == "" && value(after: "--settings", in: plan.arguments)?.hasPrefix("{\"disableAllHooks\":true,") == true)
         #expect(plan.environment["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1")
         #expect(value(after: "--tools", in: plan.arguments)?.split(separator: ",").last == "Skill")
         #expect(value(after: "--allowedTools", in: plan.arguments)?.split(separator: ",").contains("Skill") == true && plan.tools.contains("Skill"))

@@ -59,6 +59,11 @@ final class PersonEnvironment: @unchecked Sendable {
         // The ssh agent of the login session, which macOS gives every program it starts and no profile exports: a
         // terminal's shell has it the same way, and an open session's `git` and `ssh` need it (decisions.md D52).
         if let agent = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"], agent.hasPrefix("/") { start["SSH_AUTH_SOCK"] = agent }
+        // The login session's temporary folder, which macOS gives the same way. Without it an open session's
+        // commands and the person's servers kept the session's own, deep in Sprava's support folder, and a program
+        // that puts a socket there failed: a socket's path holds 104 bytes, and that folder's is longer (a
+        // browser-automation server said so in a real turn, 2026-11-30).
+        if let temporary = ProcessInfo.processInfo.environment["TMPDIR"], temporary.hasPrefix("/") { start["TMPDIR"] = temporary }
         let pid = Self.start(shell, arguments: ["-l", "-i", "-c", "printf %s \(mark); /usr/bin/env -0; printf %s \(mark)"],
                              environment: start, directory: home, output: ends[1])
         close(ends[1])

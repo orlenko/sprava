@@ -688,6 +688,39 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D58 decided (2026-11-30, from D52; plan section 8 row 20).** An open session runs with no sandbox around it.
+  Why: on macOS a process that is inside a sandbox cannot give itself another one, however much the first allows.
+  Found 2026-11-30 with a real turn (CLI 2.1.332) that called a browser-automation server of the person's: the
+  server was listed as connected, its first call never came back, and the turn would have waited out its limit. A
+  browser applies its own sandbox to its helper processes and stops when it cannot. The same holds for
+  `swift build`, which sandboxes the package's manifest, and for any other program that does this; each ran when
+  started with no profile and failed under a profile that held only `(allow default)`. An agent started in the
+  binder's folder from a terminal has no such trouble, so the profile failed D52's test, whatever its rules said.
+  What the profile did for an open session, and what does it now:
+  - *It marked the session's processes*, so a turn's end, Stop and the proxy found them. They are now found by
+    descent (`AgentContainment`). The kernel numbers every process once, keeps the number when the process becomes
+    another program, and keeps for each process the number of the one that started it, also after that one has
+    ended and the process has a new session and no streams. While a turn runs Sprava is told of each fork and reads
+    the new process's number at once, so what a command leaves running is still known as the session's when its
+    shell is long gone. Not found: a process whose own starter began and ended between a fork and that reading,
+    which takes a program that forks twice within a fraction of a millisecond, started by a command. For those the
+    session's id is also in the environment every process of the session is started with (`SPRAVA_AGENT_SESSION`),
+    which the kernel shows for a program that is not the system's own; tried first as the only mark, and not enough,
+    since macOS shows nobody the environment of `/bin/sleep` or a system shell. The numbers are kept in memory, so
+    after Sprava's runtime starts again, a command an earlier turn left running is found by that id alone. What is
+    not found is the person's to end, as a command they left running from a terminal is.
+  - *It refused writes to Sprava's own files in the binder* (`.sprava`, `catalog.json`, `DASHBOARD.md`, `AGENTS.md`,
+    `CLAUDE.md`). The CLI is now given a rule of its own for those five names, which holds its file tools, and in a
+    command its redirections and the file commands it recognizes. A script can write them. Sprava takes such a change
+    as it takes any other program's: an edit of the catalog is absorbed into the op log or put on a card, and
+    instructions changed outside Sprava are shown to the person before a rule is added to them. A terminal agent in
+    the folder can write all five.
+  - *It refused writes to system files*, the author's one limit. The person cannot write those without `sudo`, and
+    so neither can a session started as the person.
+  A session kept inside its binder keeps its sandbox, and so cannot run a program that sandboxes itself; that mode is
+  for a binder whose person asks for walls. Not chosen: passing each such program a switch that turns its own
+  sandbox off (a list of programs, each with its own switch, which the next program is not on); starting the
+  person's servers outside the session (a command of the session would still fail).
 - **D57 decided (2026-11-29, from D52; plan section 8 row 10).** An open session loads what the person keeps for
   their own Claude Code sessions: the skills, agents and commands in `~/.claude`, and their standing instructions in
   `~/.claude/CLAUDE.md`. Why: a session started in the binder's folder from a terminal has all of them, and a
@@ -717,6 +750,11 @@ Each line names what replaced the entry; its old text is in git history.
   every tool call of a turn. Not chosen: giving the session the person's whole configuration folder (their sign-in, their saved sessions
   and a settings file that other tools rewrite would then be shared with Sprava); a setting that is off by default
   (D52).
+  Added 2026-11-30: the commands and servers of an open session get the login session's temporary folder
+  (`TMPDIR`), which macOS gives every program it starts and no profile exports, as it does the ssh agent
+  (`PersonEnvironment`). They had the session's own, deep inside Sprava's support folder, and a program that puts a
+  socket in its temporary folder failed there, a socket's path being at most 104 bytes: the person's
+  browser-automation server said so in a real turn. The CLI itself keeps the session's folder.
   Added 2026-11-30: what Sprava's reader holds a session with a shell to. With the person's setup in the session
   and a CLI that updates itself, the session can list or call a tool Sprava did not offer (one a plugin adds, one a
   newer CLI always has), list another server, or send a kind of block or notice the reader has not seen. Each of

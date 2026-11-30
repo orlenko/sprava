@@ -37,7 +37,7 @@ import Testing
         #expect(values(after: "--plugin-dir", in: plan.arguments) == plugins.prefix(2).map(\.path))
         #expect(!plan.arguments.contains("--safe-mode") && plan.arguments.contains("--restricted") && plan.tools.contains("Skill"))
         // Hooks stay off, a plugin's included, and no server loads but the ones named here.
-        #expect(values(after: "--settings", in: plan.arguments) == ["{\"disableAllHooks\":true}"] && plan.arguments.contains("--strict-mcp-config"))
+        #expect(values(after: "--settings", in: plan.arguments).first?.hasPrefix("{\"disableAllHooks\":true,") == true && plan.arguments.contains("--strict-mcp-config"))
         let at = try #require(plan.arguments.firstIndex(of: "--mcp-config"))
         #expect(plan.arguments[at + 1] == "{\"mcpServers\":{}}" && plan.arguments[at + 2] == real + "/person-servers.json" && plan.arguments[at + 3] == "--settings")
         // Only the servers with a name their tools can carry, each allowed by that name.

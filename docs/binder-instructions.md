@@ -23,8 +23,10 @@ In the binder's `AGENTS.md`, in the person's part: everything outside Sprava's s
   (decisions.md D33; `ClaudeConversationPolicy`), and any terminal agent the person runs there reads it too. A
   second file would be a second place for the same thing.
 - It is a plain file in the binder: visible, editable in any text editor, backed up and restored with the binder.
-- It is closed to the binder's Claude: the sandbox refuses writes to it (`ClaudeReadLaunch`), so a document
-  that steers a conversation cannot rewrite the person's rules.
+- It is closed to the file tools of the binder's Claude (`ClaudeReadLaunch`), so a document that steers a
+  conversation does not rewrite the person's rules with them. Since decisions.md D58 an open session has no sandbox,
+  so a script it runs can write the file, as a terminal agent's can; a change made outside Sprava is shown to the
+  person before a rule is added (the digest below).
 
 **Sprava's section.** decisions.md F14 gives Sprava a section of `AGENTS.md` between two marker lines. That
 writer is not built: today Sprava writes no `AGENTS.md`, a binder created in the app has none, and a binder
@@ -51,7 +53,7 @@ of UTF-8, about 4,000 tokens.
 
 **Accepted text.** The reader of new documents follows the person's part only when it is the text the person
 last saved or confirmed in the app. Its digest (SHA-256 of the UTF-8) is kept in `.sprava/instructions.json`,
-which the binder's Claude cannot write either. Text changed outside the app, by the person in a text editor or
+which the file tools of the binder's Claude cannot write either. Text changed outside the app, by the person in a text editor or
 by a terminal agent they ran, and the old manual of a binder adopted in place, are shown on the tab with "Not
 used for filing until you save it here"; one click, **Use this text**, confirms it as it is. Until then the
 reader files as if there were no instructions, and a card it makes says "Your instructions changed outside

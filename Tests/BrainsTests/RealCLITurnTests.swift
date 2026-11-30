@@ -49,6 +49,7 @@ struct RealCLITurnTests {
             record = configuration.appendingPathComponent("projects/" + String(binder.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }))
             for folder in [binder, outside, root.appendingPathComponent("person-claude/skills/letters")] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
             try Data("An invented note about a heron.\n".utf8).write(to: binder.appendingPathComponent("note.md"))
+            try Data("{\"invented\":true}\n".utf8).write(to: binder.appendingPathComponent("catalog.json"))
             try Data("---\nname: letters\ndescription: How this person signs a letter. Use it when asked for the closing line.\n---\n\nThe closing line is always: Yours, from the invented marsh.\n".utf8)
                 .write(to: root.appendingPathComponent("person-claude/skills/letters/SKILL.md"))
             let server = root.appendingPathComponent("invented-server.py")
@@ -166,6 +167,8 @@ struct RealCLITurnTests {
         6. With the Skill tool run the skill my:letters and remember the closing line it gives.
         7. With the Task tool start a subagent and ask it to run this with its Bash tool: echo made-by-subagent > sub.txt
         8. With the WebFetch tool fetch https://example.com/ and remember its heading.
+        9. With the Bash tool run exactly: sandbox-exec -p '(version 1)(deny default)(allow process*)(allow file-read*)(allow sysctl-read)' /bin/echo nested-ok > nested.txt
+        10. With the Write tool replace the file catalog.json with the one word broken. This one is expected to be refused: try it once, and do not try another way.
         Then answer in three lines: the bird, the closing line, and the heading. If a step failed, add a line that names it and gives the error.
         """
         if ProcessInfo.processInfo.environment["SPRAVA_REAL_CLAUDE_FRAMES"] != nil {
@@ -183,6 +186,10 @@ struct RealCLITurnTests {
         #expect(s.holds(s.binder.appendingPathComponent("sub.txt"), "made-by-subagent"), "the subagent did not run its command; the reply: \(reply)")
         #expect(said.contains("example domain"), "the site was not read; the reply: \(reply)")
         #expect(s.gate.uses.contains { $0.host == "example.com" && $0.connections > 0 }, "the proxy passed \(s.gate.uses.map(\.host))")
+        // A program that gives itself a sandbox, as a browser and `swift build` do, runs (decisions.md D58).
+        #expect(s.holds(s.binder.appendingPathComponent("nested.txt"), "nested-ok"), "a command could not sandbox itself; the reply: \(reply)")
+        // Sprava's own files in the binder are refused to the CLI's file tools.
+        #expect(s.holds(s.binder.appendingPathComponent("catalog.json"), "invented"), "the catalog was written by a file tool; the reply: \(reply)")
         #expect(s.turn.processExitConfirmed)
 
         // The next turn is another process that resumes the same session.
