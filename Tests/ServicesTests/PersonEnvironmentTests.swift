@@ -40,15 +40,19 @@ import Testing
         #expect(whole["EXAMPLE_SERVICE_KEY"] == value && whole["EXAMPLE_LINES"] == "first\nsecond" && whole["PATH"]?.hasPrefix("/invented/bin:") == true)
         // The shell starts from a login's few variables, never from this process's own environment.
         #expect(whole["HOME"] == NSHomeDirectory() && whole["SHELL"] == path)
-        for name in ProcessInfo.processInfo.environment.keys where !["HOME", "USER", "LOGNAME", "SHELL", "PATH", "PWD", "OLDPWD", "SHLVL", "_", "SSH_AUTH_SOCK"].contains(name) {
+        for name in ProcessInfo.processInfo.environment.keys where !["HOME", "USER", "LOGNAME", "SHELL", "PATH", "PWD", "OLDPWD", "SHLVL", "_", "SSH_AUTH_SOCK", "TMPDIR"].contains(name) {
             #expect(whole[name] == nil)
         }
-        // The login session's ssh agent is the one thing of the runtime's own environment the shell starts with.
+        // The login session's ssh agent and temporary folder are the two things of the runtime's own environment the
+        // shell starts with.
         #expect(whole["SSH_AUTH_SOCK"] == ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"].flatMap { $0.hasPrefix("/") ? $0 : nil })
+        #expect(whole["TMPDIR"] == ProcessInfo.processInfo.environment["TMPDIR"].flatMap { $0.hasPrefix("/") ? $0 : nil })
         let given = environment.forCommands()
         #expect(given["EXAMPLE_SERVICE_KEY"] == value && given["EXAMPLE_REGION"] == "north")
         // The person's own path and home go along, for an open session's commands (decisions.md D52).
         #expect(given["PATH"]?.hasPrefix("/invented/bin:") == true && given["HOME"] == NSHomeDirectory())
+        // And the temporary folder, short enough for a socket's path, which the session's own is not.
+        #expect(given["TMPDIR"] == whole["TMPDIR"])
         for name in ["SHELL", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "EXAMPLE_LINES", "PWD"] { #expect(given[name] == nil) }
         #expect(CommandVariables.usable(given))
     }

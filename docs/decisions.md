@@ -750,6 +750,11 @@ Each line names what replaced the entry; its old text is in git history.
   every tool call of a turn. Not chosen: giving the session the person's whole configuration folder (their sign-in, their saved sessions
   and a settings file that other tools rewrite would then be shared with Sprava); a setting that is off by default
   (D52).
+  Added 2026-11-30: the commands and servers of an open session get the login session's temporary folder
+  (`TMPDIR`), which macOS gives every program it starts and no profile exports, as it does the ssh agent
+  (`PersonEnvironment`). They had the session's own, deep inside Sprava's support folder, and a program that puts a
+  socket in its temporary folder failed there, a socket's path being at most 104 bytes: the person's
+  browser-automation server said so in a real turn. The CLI itself keeps the session's folder.
   Added 2026-11-30: what Sprava's reader holds a session with a shell to. With the person's setup in the session
   and a CLI that updates itself, the session can list or call a tool Sprava did not offer (one a plugin adds, one a
   newer CLI always has), list another server, or send a kind of block or notice the reader has not seen. Each of
