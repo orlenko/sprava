@@ -12,8 +12,9 @@ import SpravaKit
 enum ClaudeRuleTool {
     typealias Refusal = ClaudeTodoTools.Refusal
     static let name = "learn_rule"
-    /// The rules one turn may add: more than any real turn learns.
-    static let maximumPerTurn = 20
+    /// The rules one turn may add: more than any real turn learns, a turn that takes a list of them from an old
+    /// manual included (plan section 8, row 9). It was 20 until 2026-11-30.
+    static let maximumPerTurn = 200
 
     private static func save(folder: URL, turn: UUID, history: TurnHistory, writer: ClaudeTodoWriter, rule: String?,
                              change: @escaping (String) throws -> String) throws {

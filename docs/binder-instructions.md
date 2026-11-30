@@ -181,7 +181,7 @@ The reading records which choices came from the instructions (`folder_from: "ins
 A rule the binder learns is a line the person accepted, in their own part of `AGENTS.md`, not in Sprava's
 section (D46 amends D11 in this): there they can read, edit and remove it like any other line.
 
-A rule arrives as a card (`RuleCard`): the rule, one line of at most 500 characters with no comment markers and no
+A rule arrives as a card (`RuleCard`): the rule, one line of at most 4,000 characters (500 until 2026-11-30) with no comment markers and no
 control characters; a reason; and what it is about (filing, drafting or routine). The card's one op is a log entry
 that says a rule was accepted and what it is about, never its text. Only a card Sprava itself wrote and recorded is
 accepted as a rule, and the ordinary Approve refuses it, since that would apply the card and write nothing.
@@ -211,7 +211,7 @@ sends the person's text, which is checked as a proposed rule is. Dismiss rejects
 Sprava did not write shows no rule and can only be cleared away.
 
 Replacing the whole section (`RulesRewrite`). When rules repeat or disagree, or the person asks to tidy them, the
-conversation proposes a rewrite with `rewrite_rules`: every rule as it should read, at most 60, never more lines
+conversation proposes a rewrite with `rewrite_rules`: every rule as it should read, at most 1,000 (60 until 2026-11-30), never more lines
 than the section holds, and only when it holds at least two. The card shows the section's lines as they were when
 it was proposed and the lines that would replace them, with the reason; its buttons are Replace the rules and
 Dismiss, with no Edit. Accept replaces everything under the heading with the new lines, dated that day, by the same

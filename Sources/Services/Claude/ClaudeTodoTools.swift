@@ -49,7 +49,8 @@ final class ClaudeTodoTools: @unchecked Sendable {
     /// How much one turn may do through these tools. The counts stop a session that loops, not a turn that works: each
     /// is past what a real turn does, such as filing a whole import (decisions.md D52; plan section 8, row 9). Before, a
     /// turn made 50 changes, 40 searches, 5 drafts, 10 log entries, 3 rule proposals and 2 suggestions, and a larger job
-    /// stopped part-way. Rules and suggestions are cards for the person, so a turn may fill the waiting cards and no more.
+    /// stopped part-way. Suggestions are cards for the person, so a turn may fill the waiting cards and no more. Rules
+    /// are saved at once (D55), so their count is like the others: past what a real turn does.
     struct Caps: Sendable {
         var changes = 2_000, searches = 1_000, drafts = 100, logEntries = 500
         var rules = ClaudeRuleTool.maximumPerTurn, suggestions = ClaudeSuggestionTool.maximumWaiting

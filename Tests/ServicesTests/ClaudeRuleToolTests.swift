@@ -59,6 +59,22 @@ import Testing
         #expect(try undo(turn))   // A second Undo finds nothing left to do.
     }
 
+    // A routine of several steps kept as one rule, and a turn that takes a list of rules from an old manual. Until
+    // 2026-11-30 a rule stopped at 500 characters and a turn at 20 rules.
+    @Test func aLongRuleAndManyRulesInOneTurnAreSaved() throws {
+        let s = try pSetup(), turn = try Turn(s)
+        let routine = String(repeating: "Invented step of the invented routine. ", count: 30).trimmingCharacters(in: .whitespaces)
+        let long = learn(turn, routine)
+        #expect(routine.count > 1_000 && !long.refused, "\(long.content)")
+        for number in 1...25 {
+            let answer = learn(turn, "Invented rule number \(number).")
+            #expect(!answer.refused, "\(answer.content)")
+        }
+        #expect(LearnedRules.section(of: try text(s)).count == 26)
+        #expect(try undo(turn))
+        #expect(try text(s) == "")
+    }
+
     // A binder kept for months in a terminal has a manual far longer than the reader of new documents takes. Until
     // 2026-11-30 a save refused it at 16,000 characters and learn_rule answered that the instructions were full (#692).
     @Test func aLongManualIsSavedAndStillLearns() throws {

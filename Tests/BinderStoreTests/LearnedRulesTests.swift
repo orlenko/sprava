@@ -64,8 +64,10 @@ import Testing
 
     @Test func aRuleIsOnePlainLine() {
         #expect(LearnedRules.problem(rule) == nil)
-        #expect(LearnedRules.problem(String(repeating: "r", count: 500)) == nil)
-        let bad = ["", "   ", " leading space", "trailing space ", String(repeating: "r", count: 501), "two\nlines", "a\ttab", "a\u{0}nul",
+        // A routine of a few steps is longer than the 500 characters a rule had until 2026-11-30.
+        #expect(LearnedRules.problem(String(repeating: "Invented step of the invented routine. ", count: 40).trimmingCharacters(in: .whitespaces)) == nil)
+        #expect(LearnedRules.problem(String(repeating: "r", count: LearnedRules.maxRule)) == nil)
+        let bad = ["", "   ", " leading space", "trailing space ", String(repeating: "r", count: LearnedRules.maxRule + 1), "two\nlines", "a\ttab", "a\u{0}nul",
                    "a line\u{2028}separator", "right\u{202E}to left", "zero\u{FEFF}width",
                    BinderInstructions.begin, "text \(BinderInstructions.end)", ManualAddendum.marker, "an <!-- open comment", "a close --> comment"]
         for text in bad { #expect(LearnedRules.problem(text) != nil, "\(text.debugDescription)") }

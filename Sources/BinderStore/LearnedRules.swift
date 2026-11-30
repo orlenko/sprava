@@ -7,8 +7,9 @@ import SpravaKit
 /// The text logic only; `BinderInstructions.save` writes.
 public enum LearnedRules {
     public static let heading = "## Learned rules"
-    /// The longest rule, in characters.
-    public static let maxRule = 500
+    /// The longest rule, in characters: a paragraph's worth on one line. It was 500 until 2026-11-30, which a routine
+    /// with a few steps does not fit; an agent in a terminal writes its instructions at any length (decisions.md D52).
+    public static let maxRule = 4_000
     public static let maxReason = 1_000
 
     /// What a rule is about; the card says so.
@@ -60,8 +61,9 @@ public enum LearnedRules {
         return lines.joined(separator: "\n") + (endsWithBreak || end == nil ? "\n" : "")
     }
 
-    /// The most lines a rewrite of the section may hold.
-    public static let maxRules = 60
+    /// The most lines a rewrite of the section may hold: more than a binder learns in years. It was 60 until
+    /// 2026-11-30, so a section with more rules than that could be tidied only by merging some away.
+    public static let maxRules = 1_000
 
     /// The lines with text under the heading, as written, in order; empty when the heading is not there. What a card
     /// that replaces the section shows as what is there now, and holds to at Accept.
