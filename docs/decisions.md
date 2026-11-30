@@ -739,9 +739,16 @@ Each line names what replaced the entry; its old text is in git history.
   person's home, path and exported variables, and no proxy), by a shell line that takes the proxy names out, since
   the CLI's own environment is the session's; `${NAME}` in a server's settings is filled in from that environment. A server's settings can hold a
   key: they are in that one file, written again for every turn, and never on a command line, in a log or in a
-  description. Not loaded, and not decided against: a plugin's own MCP servers; servers added for one project or
-  one folder (`.mcp.json`); the connectors of the person's claude.ai account; a server that needs a sign-in in the
-  browser has none in a binder's session, since that sign-in is kept by the person's own Claude Code. A server at
+  description. Not loaded, and not decided against: a plugin's own MCP servers; the connectors of the person's
+  claude.ai account; a server that needs a sign-in in the
+  browser has none in a binder's session, since that sign-in is kept by the person's own Claude Code.
+  Added 2026-11-30: the servers of the binder's own folder, as a terminal session started there has them: the ones
+  the person added for that folder alone (the folder's entry under `projects` in `~/.claude.json`) and the ones the
+  folder names in its own `.mcp.json`. For a name used twice the CLI's order holds: the folder's entry, the folder's
+  file, then every project. The CLI asks before it starts a server from `.mcp.json`; a binder's session asks nothing
+  (D52) and leaves out only the ones the person turned off for the folder (`disabledMcpjsonServers`). A binder's
+  agent can write that file, which gives it nothing new: it runs any program already. An imported binder's old
+  `.mcp.json` is still set aside at import (F15), so only one written since is read. A server at
   an address on this Mac is reached directly: the session's own requests go through Sprava's proxy, which passes
   only public hosts, so loopback is exempted for an open session. Every turn is its own process, so every turn
   starts the servers again.

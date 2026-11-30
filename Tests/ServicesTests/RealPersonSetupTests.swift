@@ -32,12 +32,16 @@ import Testing
 @Suite(.enabled(if: ["SPRAVA_REAL_CLAUDE", "SPRAVA_REAL_PERSON_SETUP"].allSatisfy { ProcessInfo.processInfo.environment[$0]?.isEmpty == false }), .serialized)
 struct RealPersonSetupTests {
     @Test func aSessionWithThePersonsOwnSetupStarts() throws {
-        let setup = try #require(PersonClaudeSetup.launch(), "this Mac's person keeps nothing for Claude Code that a session loads")
         let build = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build")
         let root = URL(fileURLWithPath: String(cString: realpath(build.path, nil))).appendingPathComponent("real-person-setup-\(UUID().uuidString)")
         let binder = root.appendingPathComponent("invented-binder")
         try FileManager.default.createDirectory(at: binder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        // The folder names a server of its own, as a project's `.mcp.json` does. Its program is no server, so the
+        // CLI lists it as failed: listed at all, the CLI was told of it.
+        let named = "sprava-invented-folder-server"
+        try Data(#"{"mcpServers":{"\#(named)":{"command":"/usr/bin/false"}}}"#.utf8).write(to: binder.appendingPathComponent(".mcp.json"))
+        let setup = try #require(PersonClaudeSetup.launch(binder: binder))
         let program = URL(fileURLWithPath: ((ProcessInfo.processInfo.environment["SPRAVA_REAL_CLAUDE"] ?? "") as NSString).expandingTildeInPath).resolvingSymlinksInPath()
         let session = UUID()
         let launch = try ClaudeReadLaunch.plan(program: program, home: root.appendingPathComponent("home"), sessionID: session, credential: "invented-not-a-token",
@@ -79,7 +83,8 @@ struct RealPersonSetupTests {
         }
         #expect(refused == nil && frames.initialized, "the session did not start: \(refused ?? "no start in two minutes")")
         print("RealPersonSetupTests: the launch was given \(setup); the session listed \(plugins) plugins, \(skills) skills, \(tools) tools and these servers: \(servers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })")
-        let down = servers.filter { $0.value != "connected" }.keys.sorted()
+        #expect(servers[named] != nil, "the server the folder names in .mcp.json was not given to the session")
+        let down = servers.filter { $0.key != named && $0.value != "connected" }.keys.sorted()
         #expect(down.isEmpty, "servers of the person's that did not connect: \(down)")
     }
 

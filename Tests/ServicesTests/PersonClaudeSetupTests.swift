@@ -73,8 +73,8 @@ import Testing
         let home = try scratch(); defer { try? FileManager.default.removeItem(at: home) }
         let record = PersonClaudeSetup.record(home: home)
         #expect(record.path == home.path + "/.claude.json" && PersonClaudeSetup.servers(in: record).entries.isEmpty)
-        // The record holds much else: an account, and servers added for one project only. Only the servers for every
-        // project are taken, as written.
+        // The record holds much else: an account, and servers added for one project only. With no binder named, only
+        // the servers for every project are taken, as written.
         try Data(#"""
         {"oauthAccount":{"emailAddress":"invented@example.invalid"},"numStartups":7,
          "mcpServers":{"notes":{"type":"stdio","command":"npx","args":["-y","invented-notes-server"],"env":{"NOTES_SETTING":"invented-value"}},
@@ -94,6 +94,51 @@ import Testing
         try FileManager.default.removeItem(at: record)
         try FileManager.default.createDirectory(at: record, withIntermediateDirectories: false)
         #expect(PersonClaudeSetup.servers(in: record).entries.isEmpty && PersonClaudeSetup.launch(home: home) == nil)
+    }
+
+    /// A session started in a folder from a terminal also has the servers the person added for that folder alone and
+    /// the ones the folder names in its `.mcp.json` (plan section 8 row 10).
+    @Test func aBindersFolderBringsItsOwnServersAheadOfTheOnesForEveryProject() throws {
+        let home = try scratch(); defer { try? FileManager.default.removeItem(at: home) }
+        let binder = home.appendingPathComponent("Invented binder", isDirectory: true), record = PersonClaudeSetup.record(home: home)
+        try FileManager.default.createDirectory(at: binder, withIntermediateDirectories: false)
+        try Data(#"""
+        {"mcpServers":{"notes":{"command":"everywhere"},"far":{"type":"http","url":"https://mcp.example.invalid/mcp"}},
+         "projects":{"BINDER":{"mcpServers":{"notes":{"command":"here"},"desk":{"command":"added"}},"disabledMcpjsonServers":["off"]},
+                     "/invented/other":{"mcpServers":{"elsewhere":{"command":"one"}}}}}
+        """#.replacingOccurrences(of: "BINDER", with: binder.path).utf8).write(to: record)
+        let named = binder.appendingPathComponent(".mcp.json")
+        try Data(#"{"mcpServers":{"desk":{"command":"named"},"shelf":{"command":"shelf","env":{"SHELF":"${HOME}/invented"}},"off":{"command":"off"}}}"#.utf8).write(to: named)
+
+        // For a name used twice the folder's own entry wins, then the folder's file, then the one for every project;
+        // a server the person turned off for the folder stays off.
+        let servers = PersonClaudeSetup.servers(in: record, binder: binder)
+        #expect(servers.keys == ["notes", "desk", "shelf", "far"])
+        #expect(servers["notes"]?["command"] == .str("here") && servers["desk"]?["command"] == .str("added"))
+        #expect(servers["shelf"]?["env"]?["SHELF"] == .str("${HOME}/invented"))
+        #expect(PersonClaudeSetup.launch(binder: binder, home: home)?.servers == servers)
+        // The same folder reached through a link is the same folder.
+        let link = home.appendingPathComponent("linked")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: binder)
+        #expect(PersonClaudeSetup.servers(in: record, binder: link).keys == ["notes", "desk", "shelf", "far"])
+        // No binder, or another folder: neither this folder's entry nor its file.
+        #expect(PersonClaudeSetup.servers(in: record).keys == ["notes", "far"])
+        #expect(PersonClaudeSetup.servers(in: record, binder: home).keys == ["notes", "far"])
+        #expect(PersonClaudeSetup.launch(home: home)?.servers.keys == ["notes", "far"])
+
+        // A file that is no JSON object, or no file, names no server; the rest still come.
+        for bad in [#"{"mcpServers":["shelf"]}"#, #"["mcpServers"]"#, "{", ""] {
+            try Data(bad.utf8).write(to: named)
+            #expect(PersonClaudeSetup.servers(in: record, binder: binder).keys == ["notes", "desk", "far"])
+        }
+        try FileManager.default.removeItem(at: named)
+        try FileManager.default.createDirectory(at: named, withIntermediateDirectories: false)
+        #expect(PersonClaudeSetup.servers(in: record, binder: binder).keys == ["notes", "desk", "far"])
+        // With no record at all the folder's file is enough.
+        try FileManager.default.removeItem(at: named)
+        try FileManager.default.removeItem(at: record)
+        try Data(#"{"mcpServers":{"shelf":{"command":"shelf"}}}"#.utf8).write(to: named)
+        #expect(PersonClaudeSetup.launch(binder: binder, home: home)?.servers.keys == ["shelf"])
     }
 
     @Test func theSessionsRulesComeFirstAndThePersonsInstructionsAfterThem() {
