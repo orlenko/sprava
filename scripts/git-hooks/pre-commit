@@ -90,8 +90,11 @@ if [ "$tokens_state" = present ]; then
         }
         END { if (bad || old > 0 || new > 0) exit 1 }
     ' "$work/diff" > "$work/added" || reject "could not parse the staged diff"
-    # Every added line must reach the scanner exactly once: the parsed count must equal git's own count.
-    staged_diff --numstat > "$work/numstat" || reject "could not count the staged changes"
+    # Every added line must reach the scanner exactly once: the parsed count must equal git's own count. Git counts
+    # the same reading of the change that was parsed, with no context: with context it compares a long shared
+    # ending too, and in a file of many repeated lines that can add a different number of lines (issue #793). The
+    # options stay in this order, where git prints the counts and no patch.
+    staged_diff --inter-hunk-context=0 -U0 --no-patch --numstat > "$work/numstat" || reject "could not count the staged changes"
     expected=$(awk -F'\t' '$1 != "-" { n += $1 } END { print n + 0 }' "$work/numstat") \
         || reject "could not count the staged changes"
     parsed=$(wc -l < "$work/added" | tr -d ' ')
