@@ -698,10 +698,23 @@ Each line names what replaced the entry; its old text is in git history.
   are added to the session's own, after Sprava's rules. The session is started without the safe mode, and what that
   mode also turned off stays off by its own switch: settings files, hooks, MCP servers other than Sprava's, and
   `CLAUDE.md` files read by the CLI itself. A session kept inside its binder gets none of this, since it cannot read
-  the person's folders. Not built yet, and not decided against: the person's installed plugins and MCP servers.
-  Left off on purpose: their hooks, which are written for the person's own home and terminal and would run in a
-  session whose home, path and working folder are different; one that fails there can refuse every tool call of a
-  turn. Not chosen: giving the session the person's whole configuration folder (their sign-in, their saved sessions
+  the person's folders. Added the same day: the plugins the person installed for every project and has turned on
+  (`plugins/installed_plugins.json` and `enabledPlugins` in `settings.json`), each loaded from its own folder under
+  its own name; and the MCP servers they added for every project (`mcpServers` in `~/.claude.json`), written into a
+  configuration file in the session's private folder and allowed by name, so their tools are `mcp__<server>__<tool>`
+  as in a terminal. A server that is a program is started in the environment the session's commands get (the
+  person's home, path and exported variables, and no proxy), by a shell line that takes the proxy names out, since
+  the CLI's own environment is the session's; `${NAME}` in a server's settings is filled in from that environment. A server's settings can hold a
+  key: they are in that one file, written again for every turn, and never on a command line, in a log or in a
+  description. Not loaded, and not decided against: a plugin's own MCP servers; servers added for one project or
+  one folder (`.mcp.json`); the connectors of the person's claude.ai account; a server that needs a sign-in in the
+  browser has none in a binder's session, since that sign-in is kept by the person's own Claude Code. A server at
+  an address on this Mac is reached directly: the session's own requests go through Sprava's proxy, which passes
+  only public hosts, so loopback is exempted for an open session. Every turn is its own process, so every turn
+  starts the servers again.
+  Left off on purpose: their hooks, a plugin's included, which are written for the person's own home and terminal
+  and would run in a session whose home, path and working folder are different; one that fails there can refuse
+  every tool call of a turn. Not chosen: giving the session the person's whole configuration folder (their sign-in, their saved sessions
   and a settings file that other tools rewrite would then be shared with Sprava); a setting that is off by default
   (D52).
 - **D56 decided (2026-11-29, from D52; plan section 8 row 11).** What a turn's commands still run when the turn

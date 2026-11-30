@@ -159,8 +159,10 @@ Use an invented binder adopted in the installed app, with invented documents onl
 
 Claude Code updates itself, and a version that renames a tool or an option would stop every binder's turn at its
 start. One test starts the installed program with Sprava's whole launch (arguments, environment, sandbox profile,
-Sprava's own tools) and checks that Sprava's reader accepts the session's start, for a binder's session, one kept
-inside its binder, and the tool-free one of the sign-in check. It asks nothing of a model and needs no sign-in:
+Sprava's own tools) and checks that Sprava's reader accepts the session's start, for a binder's session, one with
+the person's skills, one with a plugin and an MCP server of theirs (invented ones; the server needs
+`/usr/bin/python3`), one kept inside its binder, and the tool-free one of the sign-in check. It asks nothing of a
+model and needs no sign-in:
 
     SPRAVA_REAL_CLAUDE=~/.local/bin/claude ./scripts/test.sh --filter RealCLIStartTests
 

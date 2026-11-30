@@ -1,5 +1,6 @@
 import Brains
 import Foundation
+import SpravaKit
 import Testing
 @testable import Services
 
@@ -33,10 +34,66 @@ import Testing
     }
 
     @Test func theFoldersAreTheOnesTheLaunchLinks() throws {
-        let claude = try scratch(); defer { try? FileManager.default.removeItem(at: claude) }
-        #expect(PersonClaudeSetup.launch(in: claude) == nil)
+        let home = try scratch(); defer { try? FileManager.default.removeItem(at: home) }
+        let claude = PersonClaudeSetup.folder(home: home)
+        #expect(PersonClaudeSetup.launch(home: home) == nil)
         try FileManager.default.createDirectory(at: claude.appendingPathComponent("skills/letters"), withIntermediateDirectories: true)
-        #expect(PersonClaudeSetup.launch(in: claude) == ClaudeReadLaunch.Setup(skills: claude.appendingPathComponent("skills", isDirectory: true)))
+        #expect(PersonClaudeSetup.launch(home: home) == ClaudeReadLaunch.Setup(skills: claude.appendingPathComponent("skills", isDirectory: true)))
+    }
+
+    @Test func thePluginsAreTheOnesInstalledForEveryProjectAndTurnedOn() throws {
+        let home = try scratch(); defer { try? FileManager.default.removeItem(at: home) }
+        let claude = PersonClaudeSetup.folder(home: home), cache = claude.appendingPathComponent("plugins/cache/invented-market")
+        for name in ["letters/1.0.0", "charts/2.1.0", "off/1.0.0", "project/1.0.0", "my/1.0.0", "mystery/1.0.0"] { try FileManager.default.createDirectory(at: cache.appendingPathComponent(name), withIntermediateDirectories: true) }
+        try Data("a file".utf8).write(to: cache.appendingPathComponent("file"))
+        func entry(_ scope: String, _ path: String) -> String { #"[{"scope":"\#(scope)","installPath":"\#(cache.path)/\#(path)","version":"1"}]"# }
+        let installed = #"""
+        {"version":2,"plugins":{"letters@invented-market":\#(entry("user", "letters/1.0.0")),"charts@invented-market":\#(entry("user", "charts/2.1.0")),
+          "off@invented-market":\#(entry("user", "off/1.0.0")),"project@invented-market":\#(entry("project", "project/1.0.0")),
+          "gone@invented-market":\#(entry("user", "gone/1.0.0")),"file@invented-market":\#(entry("user", "file")),
+          "my@invented-market":\#(entry("user", "my/1.0.0")),"mystery@invented-market":\#(entry("user", "mystery/1.0.0")),
+          "relative@invented-market":[{"scope":"user","installPath":"plugins/cache"}],"odd@invented-market":"not a list"}}
+        """#
+        try Data(installed.utf8).write(to: claude.appendingPathComponent("plugins/installed_plugins.json"))
+        // Installed, and no switch recorded: none is loaded.
+        #expect(PersonClaudeSetup.plugins(in: claude).isEmpty)
+        let on = ["letters", "charts", "project", "gone", "file", "relative", "odd", "my", "mystery"].map { #""\#($0)@invented-market":true"# }.joined(separator: ",")
+        try Data(#"{"theme":"invented","hooks":{"Stop":[]},"enabledPlugins":{\#(on),"off@invented-market":false,"never-installed@invented-market":true}}"#.utf8).write(to: claude.appendingPathComponent("settings.json"))
+        // Not the one for a single project, the ones whose folder is gone or no folder, the one switched off, nor
+        // the one that would take the name `my`.
+        let expected = ["charts/2.1.0", "letters/1.0.0", "mystery/1.0.0"].map { cache.appendingPathComponent($0, isDirectory: true) }
+        #expect(PersonClaudeSetup.plugins(in: claude) == expected)
+        #expect(PersonClaudeSetup.launch(home: home) == ClaudeReadLaunch.Setup(plugins: expected))
+        // A record that is not JSON, or is a folder, gives none.
+        try Data("{not json".utf8).write(to: claude.appendingPathComponent("settings.json"))
+        #expect(PersonClaudeSetup.plugins(in: claude).isEmpty && PersonClaudeSetup.launch(home: home) == nil)
+    }
+
+    @Test func theServersAreTheOnesAddedForEveryProject() throws {
+        let home = try scratch(); defer { try? FileManager.default.removeItem(at: home) }
+        let record = PersonClaudeSetup.record(home: home)
+        #expect(record.path == home.path + "/.claude.json" && PersonClaudeSetup.servers(in: record).entries.isEmpty)
+        // The record holds much else: an account, and servers added for one project only. Only the servers for every
+        // project are taken, as written.
+        try Data(#"""
+        {"oauthAccount":{"emailAddress":"invented@example.invalid"},"numStartups":7,
+         "mcpServers":{"notes":{"type":"stdio","command":"npx","args":["-y","invented-notes-server"],"env":{"NOTES_SETTING":"invented-value"}},
+                       "far":{"type":"http","url":"https://mcp.example.invalid/mcp"}},
+         "projects":{"/invented/project":{"mcpServers":{"only-here":{"command":"one"}}}}}
+        """#.utf8).write(to: record)
+        let servers = PersonClaudeSetup.servers(in: record)
+        #expect(servers.keys == ["notes", "far"] && servers["notes"]?["env"]?["NOTES_SETTING"] == .str("invented-value"))
+        let setup = try #require(PersonClaudeSetup.launch(home: home))
+        #expect(setup.servers == servers && setup.plugins.isEmpty && setup.skills == nil)
+        // Described, the setup names no server and none of its settings.
+        #expect(!"\(setup)".contains("notes") && !"\(setup)".contains("invented"))
+        for bad in [#"{"mcpServers":["notes"]}"#, #"["mcpServers"]"#, "{", ""] {
+            try Data(bad.utf8).write(to: record)
+            #expect(PersonClaudeSetup.servers(in: record).entries.isEmpty)
+        }
+        try FileManager.default.removeItem(at: record)
+        try FileManager.default.createDirectory(at: record, withIntermediateDirectories: false)
+        #expect(PersonClaudeSetup.servers(in: record).entries.isEmpty && PersonClaudeSetup.launch(home: home) == nil)
     }
 
     @Test func theSessionsRulesComeFirstAndThePersonsInstructionsAfterThem() {

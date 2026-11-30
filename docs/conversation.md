@@ -1099,9 +1099,14 @@ process with the same tools and reach; the turn's status line says "A helper: �
 fullness is counted from its own requests, never a subagent's. It has what the person keeps for their own Claude
 Code sessions (decisions.md D57, built 2026-11-29): the skills, agents and commands in `~/.claude`, each named with `my:`
 before its name (a skill `letters` is `my:letters`; the status line says "Using the skill …" while one runs), and the
-standing instructions in `~/.claude/CLAUDE.md`, which are added to the session's own after Sprava's rules. The
-session's configuration folder stays Sprava's: the person's sign-in, settings, saved sessions, installed plugins, MCP
-servers and hooks are not loaded. Two things stay closed to writing: system
+standing instructions in `~/.claude/CLAUDE.md`, which are added to the session's own after Sprava's rules; the
+plugins they installed for every project and have turned on, each under its own name (a skill `draw` of the plugin
+`charts` is `charts:draw`); and the MCP servers they added for every project, whose tools are named as in a terminal
+(`mcp__notes__find`; the status line says "Using “notes”" while one runs). A server that is a program runs in the
+environment the session's commands get; every turn starts the servers again. The session's configuration folder
+stays Sprava's: the person's sign-in, settings, saved sessions and hooks (a plugin's included) are not loaded, nor
+are a plugin's own MCP servers, the servers of one project, or the connectors of their claude.ai account; a server
+that needs a sign-in in the browser has none here. Two things stay closed to writing: system
 files, and Sprava's own files in the binder (`.sprava/`, `catalog.json`, `DASHBOARD.md`, `AGENTS.md`, `CLAUDE.md`), which
 have one writer so the op log stays whole. The cost, accepted by the author: a document's text can steer the session to
 read, send or delete whatever the person can, as it can steer a terminal agent. Undo covers what a turn changed inside
