@@ -12,19 +12,24 @@ import Testing
 /// a tool or an option shows here, before a build with it is installed. Invented folder and tool.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SPRAVA_REAL_CLAUDE"]?.isEmpty == false), .serialized)
 struct RealCLIStartTests {
-    struct Started { let initialized: Bool, acknowledged: Bool, failure: String?; var skills: [String] = [] }
+    struct Started {
+        let initialized: Bool, acknowledged: Bool, failure: String?
+        var skills: [String] = []
+        /// The MCP servers the session listed at its start, each with its state, and every tool it listed.
+        var servers: [String: String] = [:], tools: [String] = []
+    }
 
     /// Starts `launch`, sends the person's line, answers the session's questions about Sprava's tools, and stops as
     /// soon as the reader has accepted the session's start, or after `seconds`.
     func start(_ launch: ClaudeReadOnlyTurn.Launch, seconds: Double = 60) throws -> Started {
         let child = try ClaudeTurnProcess(launch, resume: false)
         defer { child.signal(SIGKILL); _ = child.finish(); AgentContainment.sweep(session: launch.sessionID) }
-        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: "Invented line.", tools: launch.tools, appTools: launch.appTools != nil)
+        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: "Invented line.", tools: launch.tools, servers: launch.servers, appTools: launch.appTools != nil)
         var decoder = try AgentJSONLines(maximumLineBytes: 2 * 1024 * 1024)
         var outgoing = try ClaudeInputFrames.userLine("Invented line.", sessionID: launch.sessionID), offset = 0
         var buffer = [UInt8](repeating: 0, count: 65536)
         let deadline = Date().addingTimeInterval(seconds)
-        var said = "", kinds: [String] = [], skills: [String] = []
+        var said = "", kinds: [String] = [], skills: [String] = [], servers: [String: String] = [:], tools: [String] = []
         do {
             while Date() < deadline, !frames.initialized {
                 var polls = [pollfd(fd: child.output, events: Int16(POLLIN), revents: 0),
@@ -47,7 +52,11 @@ struct RealCLIStartTests {
                 }
                 guard count > 0 else { continue }
                 try decoder.append(Data(buffer.prefix(count))) { value in
-                    if value["subtype"] == .str("init") { skills = value["skills"]?.arrayValue?.compactMap(\.stringValue) ?? [] }
+                    if value["subtype"] == .str("init") {
+                        skills = value["skills"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                        tools = value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                        for server in value["mcp_servers"]?.arrayValue ?? [] { if let name = server["name"]?.stringValue { servers[name] = server["status"]?.stringValue ?? "" } }
+                    }
                     kinds.append([value["type"]?.stringValue, value["subtype"]?.stringValue ?? value["request"]?["subtype"]?.stringValue].compactMap { $0 }.joined(separator: "/"))
                     try frames.receive(value)
                 }
@@ -62,7 +71,7 @@ struct RealCLIStartTests {
         guard frames.initialized else {
             return Started(initialized: frames.initialized, acknowledged: frames.acknowledged, failure: "no start in \(Int(seconds)) s; frames: \(kinds.suffix(12)); it said: \(said.suffix(400))")
         }
-        return Started(initialized: true, acknowledged: frames.acknowledged, failure: nil, skills: skills)
+        return Started(initialized: true, acknowledged: frames.acknowledged, failure: nil, skills: skills, servers: servers, tools: tools)
     }
 
     /// `inCaches`: under the person's own Caches folder, for the tool-free session, whose profile reads nothing on
@@ -113,6 +122,53 @@ struct RealCLIStartTests {
         let started = try start(launch)
         #expect(started.failure == nil, "the session did not start as Sprava's reader expects: \(started.failure ?? "")")
         #expect(started.skills.contains("my:letters"), "the person's skill was not listed: \(started.skills.filter { $0.hasPrefix("my:") })")
+    }
+
+    /// A binder's session with a plugin the person installed and an MCP server they keep (plan section 8 row 10). The
+    /// plugin's skill is listed and its hook does not run; the server is started, in the environment the session's
+    /// commands get, and its tool is listed. The server is a few invented lines for `/usr/bin/python3`.
+    @Test func theInstalledCLIStartsASessionWithThePersonsPluginAndServer() throws {
+        let f = try folders(); defer { try? FileManager.default.removeItem(at: f.root) }
+        let plugin = f.root.appendingPathComponent("person-claude/plugins/cache/invented-market/charts/1.0.0", isDirectory: true)
+        let hookRan = f.root.appendingPathComponent("hook-ran"), seen = f.root.appendingPathComponent("server-saw.json")
+        for folder in [".claude-plugin", "skills/draw", "hooks"] { try FileManager.default.createDirectory(at: plugin.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        try Data(#"{"name":"charts","version":"1.0.0","description":"An invented plugin"}"#.utf8).write(to: plugin.appendingPathComponent(".claude-plugin/plugin.json"))
+        try Data("---\nname: draw\ndescription: An invented skill.\n---\n\nInvented.\n".utf8).write(to: plugin.appendingPathComponent("skills/draw/SKILL.md"))
+        try Data(#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/usr/bin/touch '\#(hookRan.path)'"}]}]}}"#.utf8).write(to: plugin.appendingPathComponent("hooks/hooks.json"))
+        let server = f.root.appendingPathComponent("invented-server.py")
+        try Data(#"""
+        import json, os, sys
+        def send(m): sys.stdout.write(json.dumps(m) + "\n"); sys.stdout.flush()
+        for line in sys.stdin:
+            m = json.loads(line); i, method = m.get("id"), m.get("method")
+            if method == "initialize":
+                e = os.environ
+                json.dump({"home": e.get("HOME"), "setting": e.get("INVENTED_SETTING"), "proxy": sorted(k for k in e if "proxy" in k.lower())}, open(sys.argv[1], "w"))
+                send({"jsonrpc": "2.0", "id": i, "result": {"protocolVersion": m["params"].get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}}, "serverInfo": {"name": "invented", "version": "1"}}})
+            elif method == "tools/list":
+                send({"jsonrpc": "2.0", "id": i, "result": {"tools": [{"name": "find", "description": "Invented.", "inputSchema": {"type": "object", "properties": {}}}]}})
+            elif i is not None:
+                send({"jsonrpc": "2.0", "id": i, "result": {}})
+        """#.utf8).write(to: server)
+        let servers = try #require(JSONParser.parse(#"""
+        {"notes": {"command": "python3", "args": ["\#(server.path)", "\#(seen.path)"], "env": {"INVENTED_SETTING": "${INVENTED_ROOT}/x"}},
+         "absent": {"command": "/invented/no-such-program"}}
+        """#).value.objectValue)
+        let personHome = f.root.appendingPathComponent("person-home")
+        try FileManager.default.createDirectory(at: personHome, withIntermediateDirectories: true)
+        let tools = ClaudeAppTools(tools: [Self.tool]) { _, _ in .init(content: .obj([])) }
+        let reach = ClaudeReadLaunch.Reach(folder: f.binder, proxyPort: 9, variables: ["HOME": personHome.path, "PATH": "/usr/bin:/bin", "INVENTED_ROOT": "/srv/invented"],
+                                           setup: .init(plugins: [plugin], servers: servers))
+        let launch = try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("home"), sessionID: UUID(), credential: "invented-not-a-token",
+                                               policy: "Invented policy.", reach: reach, appTools: tools)
+        let started = try start(launch)
+        #expect(started.failure == nil, "the session did not start as Sprava's reader expects: \(started.failure ?? "")")
+        #expect(started.skills.contains("charts:draw"), "the plugin's skill was not listed: \(started.skills.filter { $0.contains(":") })")
+        #expect(!FileManager.default.fileExists(atPath: hookRan.path), "the plugin's hook ran")
+        #expect(started.servers["notes"] == "connected" && started.servers["absent"] == "failed" && started.servers["sprava"] == "connected", "servers: \(started.servers)")
+        #expect(started.tools.contains("mcp__notes__find"), "the server's tool was not listed: \(started.tools.filter { $0.hasPrefix("mcp__") })")
+        let saw = try #require(JSONParser.parse(String(decoding: try Data(contentsOf: seen), as: UTF8.self)).value.objectValue)
+        #expect(saw["home"] == .str(personHome.path) && saw["setting"] == .str("/srv/invented/x") && saw["proxy"] == .array([]), "the server ran with: \(saw)")
     }
 
     /// The other two launches: a session kept inside its binder, and the tool-free one of the sign-in check.

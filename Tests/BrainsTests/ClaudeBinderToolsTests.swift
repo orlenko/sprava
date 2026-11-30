@@ -116,7 +116,7 @@ import Testing
         #expect(open.environment["HOME"] != "/invented/person" && open.environment["HTTPS_PROXY"] == "http://127.0.0.1:4242")
         #expect(open.environment["CLAUDE_ENV_FILE"] != nil)
         for line in ["export HOME='/invented/person'\n", "export SSH_AUTH_SOCK='/invented/agent.sock'\n", "export EXAMPLE_SERVICE_KEY='invented'\n",
-                     "unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NODE_USE_ENV_PROXY\n"] {
+                     "unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NODE_USE_ENV_PROXY NO_PROXY no_proxy\n"] {
             #expect(openScript.contains(line), "\(line)")
         }
         let (kept, keptScript) = try plan(open: false, "kept-home")
@@ -509,9 +509,13 @@ import Testing
                                               reach: .init(folder: f.binder, proxyPort: 4242))
         #expect(tools.tools == Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]))
         #expect(tools.directory.path == f.binder.path)
-        // Commands find the proxy in every spelling they read; nothing tells them to go around it.
+        // The session finds the proxy in every spelling it reads. An open one goes around it only for this Mac, which
+        // the proxy would refuse; one kept inside its binder is told of no way around it.
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] { #expect(tools.environment[name] == "http://127.0.0.1:4242") }
-        #expect(tools.environment["NODE_USE_ENV_PROXY"] == "1" && tools.environment["NO_PROXY"] == nil && tools.environment["no_proxy"] == nil)
+        #expect(tools.environment["NODE_USE_ENV_PROXY"] == "1" && tools.environment["NO_PROXY"] == "127.0.0.1,localhost,::1" && tools.environment["no_proxy"] == "127.0.0.1,localhost,::1")
+        let kept = try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("kept"), sessionID: UUID(), credential: credential, policy: "p",
+                                             reach: .init(folder: f.binder, proxyPort: 4242, open: false))
+        #expect(kept.environment["HTTPS_PROXY"] == "http://127.0.0.1:4242" && kept.environment["NO_PROXY"] == nil && kept.environment["no_proxy"] == nil)
         // A command runs as long as in a terminal session, and a session with tools has no limit on spend (D52).
         #expect(tools.environment["BASH_DEFAULT_TIMEOUT_MS"] == "1800000" && tools.environment["BASH_MAX_TIMEOUT_MS"] == "7200000")
         #expect(!tools.arguments.contains("--max-budget-usd"))
