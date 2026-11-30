@@ -195,6 +195,16 @@ did not connect, and prints how many plugins, skills and tools the session liste
 
     SPRAVA_REAL_CLAUDE=~/.local/bin/claude SPRAVA_REAL_PERSON_SETUP=1 ./scripts/test.sh --filter RealPersonSetupTests
 
+With `SPRAVA_REAL_CLAUDE_SIGNED_IN` and a line of your own in `SPRAVA_REAL_PERSON_LINE`, the same suite also runs
+one whole turn with that setup in an invented folder and prints the reply, which is how to find out whether one of
+your servers or a plugin's skill works in a binder's session before a build is installed. On 2026-11-30 this found
+that a browser could not start inside the session's sandbox, which an open session no longer has (decisions.md D58).
+`SPRAVA_REAL_PERSON_EXPECT` names text the reply has to contain. With an invented server:
+
+    SPRAVA_REAL_CLAUDE=~/.local/bin/claude SPRAVA_REAL_PERSON_SETUP=1 SPRAVA_REAL_CLAUDE_SIGNED_IN=~/.claude \
+        SPRAVA_REAL_PERSON_LINE='Call the tool of the server named notes and answer with what it returned.' \
+        SPRAVA_REAL_PERSON_EXPECT=bittern ./scripts/test.sh --filter RealPersonSetupTests
+
 ## Unfinished work
 
 Use invented text in an Inbox note, a binder note, a To-do draft, an item edit, a review-card edit, a filing answer,

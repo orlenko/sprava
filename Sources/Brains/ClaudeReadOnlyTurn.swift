@@ -113,8 +113,11 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         // A turn that reached its reply leaves what its commands still run (AgentContainment). Any other end, a Stop or
         // a failure, ends all of it before the turn counts as over, earlier turns' work included: the session is given up then.
         var replied = false
+        // What the turn's process starts is learned while it runs, so a command it leaves running is found later.
+        let following = launch.tools.isEmpty ? nil : AgentContainment.follow(session: launch.sessionID, root: child.pid)
         defer {
             if !child.finish() { lock.withLock { quarantined = true } }
+            following?.stop()
             if !launch.tools.isEmpty, !replied, !AgentContainment.sweep(session: launch.sessionID) { lock.withLock { quarantined = true } }
         }
         // Persist the worker identity BEFORE any person line can enter its stdin. A failed journal

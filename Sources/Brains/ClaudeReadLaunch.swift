@@ -29,6 +29,15 @@ package enum ClaudeReadLaunch {
         package var customMirror: Mirror { Mirror(self, children: ["folder": folder.path, "proxyPort": proxyPort, "variables": variables.count]) }
     }
     static let tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]
+    /// What only Sprava writes in a binder, and the person in the two instruction files: the CLI's rules that
+    /// refuse its file tools there. A rule names a path from the root of the disk with two slashes and reads it as
+    /// a pattern, so the characters a pattern gives a meaning are escaped; a rule written from the working folder
+    /// with one slash was not applied (CLI 2.1.332, 2026-11-30).
+    static func ownFileRules(binder: URL) -> [String] {
+        var path = ""
+        for character in binder.path { if "\\*?[]".contains(character) { path.append("\\") }; path.append(character) }
+        return ["/.sprava/**", "/catalog.json", "/DASHBOARD.md", "/AGENTS.md", "/CLAUDE.md"].map { "Edit(/\(path)\($0))" }
+    }
     /// How long one command of a binder's session may run, in seconds: by default, and at most when Claude asks for
     /// longer. A turn's own limit on silence has to be longer than `most` (`ClaudeNativeConversation`).
     package static let commandSeconds = (usual: 30 * 60, most: 2 * 60 * 60)
@@ -105,8 +114,9 @@ package enum ClaudeReadLaunch {
     /// that takes the proxy names out and then becomes the server's program, whatever its name, and is given the
     /// environment the session's commands get (the person's home, path and exported variables), under whatever its
     /// own settings name. `${NAME}` and `${NAME:-default}` in a server's settings are filled in from that
-    /// environment here, since the CLI would fill them from its own.
-    static func personServers(_ servers: JSONObject, variables: [String: String]) -> (configuration: JSONValue, names: [String]) {
+    /// environment here, since the CLI would fill them from its own. `marked` is added last: the session's mark, by
+    /// which a turn's end finds the server and what it started.
+    static func personServers(_ servers: JSONObject, variables: [String: String], marked: [String: String] = [:]) -> (configuration: JSONValue, names: [String]) {
         func filled(_ value: JSONValue) -> JSONValue {
             switch value {
             case .string(let text): return .string(filledIn(text, from: variables))
@@ -123,6 +133,7 @@ package enum ClaudeReadLaunch {
                 let arguments = written["args"]?.arrayValue ?? []
                 var environment = variables
                 for (key, value) in written["env"]?.objectValue?.entries ?? [] { if let value = value.stringValue { environment[key] = value } }
+                environment.merge(marked) { _, mark in mark }
                 entries.removeAll { ["command", "args", "env"].contains($0.key) }
                 entries.append(("command", .str("/bin/sh")))
                 entries.append(("args", .array([.str("-c"), .str("unset \(proxyNames.joined(separator: " ")); exec \"$@\""), .str("sprava-server"), .str(command)] + arguments)))
@@ -255,7 +266,11 @@ package enum ClaudeReadLaunch {
             guard holdsOnlyTheCLIsOwnRecords(plugins: home.appendingPathComponent("config/plugins")) else { throw Refused.unsafeHome }
         }
         try directory.write(Data(policy.utf8), to: "app-policy.txt")
-        try directory.write(Data((reach.map { sandbox(home: home, program: program, reach: $0, session: sessionID) } ?? sandbox(home: home, program: program)).utf8), to: "app-sandbox.sb")
+        // An open session is started as it is, with no sandbox around it (decisions.md D58).
+        let unwrapped = reach?.open == true
+        if !unwrapped {
+            try directory.write(Data((reach.map { walledSandbox(home: home, program: program, reach: $0, session: sessionID) } ?? sandbox(home: home, program: program)).utf8), to: "app-sandbox.sb")
+        }
         var environment = [
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8",
             "HOME": home.path, "CLAUDE_CONFIG_DIR": home.appendingPathComponent("config").path,
@@ -277,7 +292,11 @@ package enum ClaudeReadLaunch {
         } ?? []
         // Written for every session with a folder, so a server the person has since removed, and whatever key its
         // settings held, does not stay in the session's home.
-        let person = personServers(setup?.servers ?? JSONObject(), variables: reach.map { CommandVariables.given($0.variables, open: $0.open) } ?? [:])
+        // What marks the session's processes for `AgentContainment`: the CLI, its commands and the person's servers
+        // are each started with it.
+        let mark = sessionID.uuidString.lowercased()
+        let person = personServers(setup?.servers ?? JSONObject(), variables: reach.map { CommandVariables.given($0.variables, open: $0.open) } ?? [:],
+                                   marked: [AgentContainment.variable: mark])
         if reach != nil { try directory.write(Data(JSONWriter.compact(person.configuration).utf8), to: "person-servers.json") }
         let offered = tools + (setup == nil ? [] : ["Skill"])
         let toolList = offered.joined(separator: ",")
@@ -287,6 +306,7 @@ package enum ClaudeReadLaunch {
             : ["--tools", toolList, "--allowedTools", (allowedTools + (setup == nil ? [] : ["Skill"]) + appNames + person.names.map { "mcp__" + $0 }).joined(separator: ",")]
         let servers = appTools == nil ? "{\"mcpServers\":{}}" : JSONWriter.compact(.obj([("mcpServers", .obj([(ClaudeAppTools.server, .obj([("type", .str("sdk")), ("name", .str(ClaudeAppTools.server))]))]))]))
         if let reach {
+            environment[AgentContainment.variable] = mark
             environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             if reach.open {
                 // The person's own path, so what they installed is found; the rest of their places reach commands
@@ -323,64 +343,45 @@ package enum ClaudeReadLaunch {
             // a local server, another port or ssh would fail through it. Claude's own WebFetch keeps the proxy, so
             // the turn's line still says what it read.
             var script = CommandVariables.script(CommandVariables.given(reach.variables, open: reach.open))
-            if reach.open { script += "unset \(proxyNames.joined(separator: " "))\n" }
+            // The session's mark is written here too, so a command has it whatever the CLI passes on.
+            if reach.open { script += "unset \(proxyNames.joined(separator: " "))\nexport \(AgentContainment.variable)='\(mark)'\n" }
             try directory.write(Data(script.utf8), to: "command-env.sh")
             if !script.isEmpty { environment["CLAUDE_ENV_FILE"] = home.appendingPathComponent("command-env.sh").path }
         }
         // `--restricted` confines the CLI's own Read, Write and Edit to its working folders: in a real turn (CLI
         // 2.1.332, 2026-11-29) each was refused on a path outside the binder, so a PDF in Downloads could be read
         // only through the shell, which shows no pages. An open session reads and writes where the person can
-        // (plan section 8 row 3), so the whole disk is a working folder; the sandbox profile still denies what it denies.
-        let outside = reach?.open == true ? ["--add-dir", "/"] : []
-        let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path] + (setup == nil ? ["--safe-mode"] : []) + [
+        // (plan section 8 row 3), so the whole disk is a working folder.
+        let outside = unwrapped ? ["--add-dir", "/"] : []
+        // Sprava's own files in the binder have one writer, so the op log stays whole. A session kept inside its
+        // binder is held to that by its sandbox. An open one has none, so the CLI is told to refuse its own file
+        // tools there, and its commands' redirections and the file commands it recognizes; a script can still write
+        // them, and Sprava then takes the change as it takes any other program's (`TekaStore+Recovery`).
+        let rules = reach.flatMap { $0.open ? ownFileRules(binder: $0.folder) : nil } ?? []
+        let settings = JSONWriter.compact(.obj([("disableAllHooks", .bool(true))] + (rules.isEmpty ? [] : [("permissions", .obj([("deny", .array(rules.map { .str($0) }))]))])))
+        let args = (unwrapped ? [] : ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path]) + (setup == nil ? ["--safe-mode"] : []) + [
                     "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--replay-user-messages"] + toolArguments + outside + plugins.flatMap { ["--plugin-dir", $0] } + [
                     "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers]
                     + (person.names.isEmpty ? [] : [home.appendingPathComponent("person-servers.json").path]) + [
-                    "--settings", "{\"disableAllHooks\":true}", "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
+                    "--settings", settings, "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
-        return ClaudeReadOnlyTurn.Launch(executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
+        return ClaudeReadOnlyTurn.Launch(executable: unwrapped ? program : URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,
                                         tools: Set((reach == nil ? [] : offered) + appNames), secret: reach == nil ? nil : credential,
                                         appTools: appTools, onSpawn: onSpawn)
     }
 
-    /// The walls of a binder's agent (conversation.md 18.3). It reads and writes its binder and its own home, and nothing
-    /// else of the person's: reads are closed except for those and the folders of system files, programs and libraries. `.sprava`, the catalog and the
-    /// dashboard have one writer, Sprava, and the instruction files one, the person: the agent may only read them. It runs only what is in `programFolders`, which the rules
-    /// below keep from the person's other apps, clipboard and Keychain, and no program or library from a writable folder can run or load. Its only way out is the proxy's port: name lookups,
-    /// direct connections and listening on a port fail whatever a command tries, so nothing read can leave except to the model. A key file can be
-    /// deleted without being read. Renaming one first would get past that name rule: it stops an accidental read, it is not
-    /// a wall.
-    static func sandbox(home: URL, program: URL, reach: Reach, session: UUID) -> String {
-        reach.open ? openSandbox(reach: reach, session: session) : walledSandbox(home: home, program: program, reach: reach, session: session)
-    }
-
-    /// An open session (decisions.md D52, plan-2026-11-25.md section 8): it does what an agent started in the binder's
-    /// folder from a terminal with every permission does. It reads what the person can read, runs any program, uses
-    /// the system's services and the network, and writes where the person can, with two exceptions. System files, the
-    /// author's one limit, which the person could not write without `sudo` either. And Sprava's own files in the
-    /// binder, which have one writer so the op log stays whole: `.sprava`, the catalog, the dashboard and the
-    /// instruction files. The last rule only marks the session's processes, so a turn's end finds them.
-    ///
-    /// What this costs, accepted by the author: a document's text can steer the session to read, send or delete
-    /// whatever the person can, as it can steer a terminal agent.
-    static func openSandbox(reach: Reach, session: UUID) -> String {
-        func q(_ value: String) -> String { JSONWriter.compact(.str(value)) }
-        let binder = reach.folder.path
-        return """
-        (version 1)
-        (allow default)
-        (deny file-write* (subpath "/System") (subpath "/bin") (subpath "/sbin") (subpath "/private/etc") (require-all (subpath "/usr") (require-not (subpath "/usr/local"))))
-        (deny file-write* (subpath \(q(binder + "/.sprava"))) (literal \(q(binder + "/catalog.json"))) (literal \(q(binder + "/DASHBOARD.md"))) (literal \(q(binder + "/AGENTS.md"))) (literal \(q(binder + "/CLAUDE.md"))))
-        (deny file-write-mode (literal \(q(binder))))
-        (deny file-write-flags (literal \(q(binder))))
-        \(AgentContainment.rule(session: session))
-        """
-    }
-
-    /// The walls of a session kept inside its binder, which is what every session had before D52 and what a binder
-    /// gets when its person asks for it.
+    /// The walls of a session kept inside its binder (conversation.md 18.3), which is what every session had before D52
+    /// and what a binder gets when its person asks for it. An open session has no profile at all (decisions.md D58).
+    /// It reads and writes its binder and its own home, and nothing else of the person's: reads are closed except
+    /// for those and the folders of system files, programs and libraries. `.sprava`, the catalog and the dashboard
+    /// have one writer, Sprava, and the instruction files one, the person: the agent may only read them. It runs
+    /// only what is in `programFolders`, which the rules below keep from the person's other apps, clipboard and
+    /// Keychain, and no program or library from a writable folder can run or load. Its only way out is the proxy's
+    /// port: name lookups, direct connections and listening on a port fail whatever a command tries, so nothing read
+    /// can leave except to the model. A key file can be deleted without being read. Renaming one first would get
+    /// past that name rule: it stops an accidental read, it is not a wall.
     static func walledSandbox(home: URL, program: URL, reach: Reach, session: UUID) -> String {
         func q(_ value: String) -> String { JSONWriter.compact(.str(value)) }
         let binder = reach.folder.path
