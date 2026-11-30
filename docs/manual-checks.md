@@ -190,8 +190,10 @@ it refuses shows here and not as a failed turn in every binder. It passed with h
 
 A third starts a session with what this Mac's person really keeps: their folders, installed plugins and MCP servers,
 and the environment their shell exports. It asks nothing of a model, but it starts their servers, as each of their
-terminal sessions does, so it has a switch of its own. It fails when Sprava's reader refuses the start or a server
-did not connect, and prints how many plugins, skills and tools the session listed and each server's state:
+terminal sessions does, so it has a switch of its own. Its invented folder names one more server in a `.mcp.json`,
+whose program is no server: the session has to list it. It fails when Sprava's reader refuses the start, a server
+of the person's did not connect or the folder's server is not listed, and prints how many plugins, skills and tools
+the session listed and each server's state:
 
     SPRAVA_REAL_CLAUDE=~/.local/bin/claude SPRAVA_REAL_PERSON_SETUP=1 ./scripts/test.sh --filter RealPersonSetupTests
 

@@ -5,9 +5,9 @@ import SpravaKit
 /// What the person keeps for their own Claude Code sessions (plan section 8 row 10, decisions.md D57), read when a
 /// binder's turn starts. From `~/.claude`: the folders of skills, agents and commands, which the launch links into
 /// the session; the plugins they installed and turned on, which it loads from where they are; and their standing
-/// instructions, which join the session's own. From `~/.claude.json`: their MCP servers, which the launch names to
-/// the session's CLI. Nothing else of either is read or kept: not the sign-in, the hooks, the other settings, the
-/// saved sessions or the history.
+/// instructions, which join the session's own. From `~/.claude.json` and the binder's own `.mcp.json`: their MCP
+/// servers, for every project and for the binder's folder, which the launch names to the session's CLI. Nothing
+/// else of these is read or kept: not the sign-in, the hooks, the other settings, the saved sessions or the history.
 enum PersonClaudeSetup {
     /// More than any instructions file a person writes; a larger one is left out whole rather than cut mid-sentence.
     static let maximumInstructionBytes = 256 * 1024
@@ -18,16 +18,17 @@ enum PersonClaudeSetup {
     static func folder(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         home.appendingPathComponent(".claude", isDirectory: true)
     }
-    /// The CLI's record beside that folder, where it keeps the servers the person added for every project.
+    /// The CLI's record beside that folder, where it keeps the servers the person added for every project and for
+    /// one folder.
     static func record(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         home.appendingPathComponent(".claude.json")
     }
 
-    /// What an open session loads; nil when the person keeps none of it.
-    static func launch(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ClaudeReadLaunch.Setup? {
+    /// What an open session in `binder` loads; nil when the person keeps none of it.
+    static func launch(binder: URL? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ClaudeReadLaunch.Setup? {
         let claude = folder(home: home), folders = ClaudeReadLaunch.Setup.found(in: claude)
         let setup = ClaudeReadLaunch.Setup(skills: folders?.skills, agents: folders?.agents, commands: folders?.commands,
-                                           plugins: plugins(in: claude), servers: servers(in: record(home: home)))
+                                           plugins: plugins(in: claude), servers: servers(in: record(home: home), binder: binder))
         return setup.isEmpty ? nil : setup
     }
 
@@ -49,10 +50,29 @@ enum PersonClaudeSetup {
         return folders
     }
 
-    /// The MCP servers the person added for every project, by name, each as the CLI's record writes it. A server's
-    /// settings can hold a key: the launch writes them only into the session's own private folder.
-    static func servers(in record: URL) -> JSONObject {
-        object(record)?["mcpServers"]?.objectValue ?? JSONObject()
+    /// The MCP servers a Claude Code session started in `binder` has, by name, each as it is written. As the CLI
+    /// orders them when a name is used twice: the servers the person added for that folder alone (the folder's
+    /// entry under `projects` in the record), then the ones the folder itself names (`.mcp.json` in it), then the
+    /// ones for every project. The CLI asks before it starts a server from `.mcp.json`; a binder's session asks
+    /// nothing (decisions.md D52), and leaves out only the ones the person turned off for the folder
+    /// (`disabledMcpjsonServers`). A server's settings can hold a key: the launch writes them only into the
+    /// session's own private folder.
+    static func servers(in record: URL, binder: URL? = nil) -> JSONObject {
+        let whole = object(record)
+        var found: [(key: String, value: JSONValue)] = []
+        func add(_ servers: JSONObject?, except: Set<String> = []) {
+            for server in servers?.entries ?? [] where !except.contains(server.key) && !found.contains(where: { $0.key == server.key }) { found.append(server) }
+        }
+        if let binder {
+            // The CLI names a folder by the path it was started in, which a volume or a link can spell two ways.
+            let projects = whole?["projects"]?.objectValue
+            let folder = [binder.path, binder.resolvingSymlinksInPath().path].lazy.compactMap { projects?[$0]?.objectValue }.first
+            add(folder?["mcpServers"]?.objectValue)
+            let off = Set((folder?["disabledMcpjsonServers"]?.arrayValue ?? []).compactMap(\.stringValue))
+            add(object(binder.appendingPathComponent(".mcp.json"))?["mcpServers"]?.objectValue, except: off)
+        }
+        add(whole?["mcpServers"]?.objectValue)
+        return JSONObject(found)
     }
 
     /// The text of `CLAUDE.md`; nil when there is none, or it is empty, too long or not text. A line that takes in

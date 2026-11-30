@@ -13,7 +13,7 @@ enum ClaudeNativeConversation {
     static func driver(program: URL, support: URL, credential: String, connection: UUID, session: UUID,
                        policy: String, binder: URL?, appTools: ClaudeAppTools?, model: ClaudeReadLaunch.Model = .opus,
                        environment: @escaping @Sendable () -> [String: String] = { PersonEnvironment.shared.forCommands() },
-                       setup: @escaping @Sendable () -> ClaudeReadLaunch.Setup? = { PersonClaudeSetup.launch() },
+                       setup: @escaping @Sendable (URL) -> ClaudeReadLaunch.Setup? = { PersonClaudeSetup.launch(binder: $0) },
                        onSpawn: @escaping @Sendable (Int32) throws -> Void) async throws -> ClaudeConversationRuntime.Driver {
         let proxy = try binder.map { _ in try AgentEgressProxy.shared() }
         // A binder's commands run with what the person's shell exports (decisions.md D50). Asking the shell can take
@@ -21,8 +21,9 @@ enum ClaudeNativeConversation {
         let variables: [String: String] = binder == nil ? [:] : await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: environment()) }
         }
-        // What the person keeps for their own Claude Code sessions goes with a binder's session (decisions.md D57).
-        let reach = binder.flatMap { folder in proxy.map { ClaudeReadLaunch.Reach(folder: folder, proxyPort: $0.port, variables: variables, setup: setup()) } }
+        // What the person keeps for their own Claude Code sessions, and for this folder, goes with a binder's session
+        // (decisions.md D57).
+        let reach = binder.flatMap { folder in proxy.map { ClaudeReadLaunch.Reach(folder: folder, proxyPort: $0.port, variables: variables, setup: setup(folder)) } }
         // The turn's gate to the binder's sites may come before or after the agent starts; either way the proxy gets it.
         final class Sites: @unchecked Sendable { let lock = NSLock(); var pid: Int32?; var gate: AgentSiteGate? }
         let sites = Sites()

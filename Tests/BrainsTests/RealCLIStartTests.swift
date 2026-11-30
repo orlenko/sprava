@@ -183,4 +183,22 @@ struct RealCLIStartTests {
         let second = try start(free)
         #expect(second.failure == nil, "tool-free: \(second.failure ?? "")")
     }
+
+    /// The account check the app runs before every turn (`ClaudeReadAccount`), for each of the three launches. It is
+    /// the program's own `auth status`, which asks no service, so an invented token passes it. Build 1522 failed it
+    /// for every open session.
+    @Test func theInstalledCLIAnswersTheAccountCheckForEveryLaunch() throws {
+        let f = try folders(); defer { try? FileManager.default.removeItem(at: f.root) }
+        let g = try folders(inCaches: true); defer { try? FileManager.default.removeItem(at: g.root) }
+        let launches = [
+            ("open", try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("home"), sessionID: UUID(), credential: "invented-not-a-token",
+                                               policy: "Invented policy.", reach: .init(folder: f.binder, proxyPort: 9))),
+            ("walled", try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("walled"), sessionID: UUID(), credential: "invented-not-a-token",
+                                                 policy: "Invented policy.", reach: .init(folder: f.binder, proxyPort: 9, open: false))),
+            ("tool-free", try ClaudeReadLaunch.plan(program: program, home: g.root.appendingPathComponent("free"), sessionID: UUID(), credential: "invented-not-a-token", policy: "Invented policy.")),
+        ]
+        for (name, launch) in launches {
+            #expect(throws: Never.self, "the account check failed for the \(name) launch") { try ClaudeReadAccount.check(launch) }
+        }
+    }
 }
