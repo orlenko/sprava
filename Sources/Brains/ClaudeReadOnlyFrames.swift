@@ -3,16 +3,19 @@ import SpravaKit
 
 /// The installed CLI's contract, checked on invented binders (Claude 2.1.304; with tools, 2.1.316).
 /// A genuine result, the original input acknowledgment, and the same verified session are all required.
-/// `tools` is what the launch offered: a frame naming any other tool fails the turn, and with none it is the tool-free
-/// contract of the setup check. This does not authorize a launch or grant any capability.
+/// `tools` is what the launch offered: without a shell among them, a frame naming any other tool fails the turn, and
+/// with none it is the tool-free contract of the setup check. This does not authorize a launch or grant any capability.
+///
+/// A session with a shell is a binder's agent, which does what the person can (decisions.md D52), and it runs with the
+/// person's own Claude Code setup under a CLI that updates itself. It is held only to what makes a turn: its own
+/// session, a start that lists the shell and has Sprava's tools connected, the person's line taken, and one result.
+/// A tool, a server, a kind of block or a notice it was not told of does not fail the turn: a plugin the person
+/// installed or a newer CLI may add any of them, none can do what the shell cannot, and refusing would end every turn
+/// in every binder until Sprava was changed.
 struct ClaudeReadOnlyFrames {
     let sessionID: UUID
     let original: String
     var tools: Set<String> = []
-    /// The person's own MCP servers the launch named to the CLI (decisions.md D57). The session may use their tools,
-    /// which the CLI names `mcp__<server>__<tool>`, and the start may list each in any state: one that did not
-    /// connect takes nothing from the session.
-    var servers: Set<String> = []
     /// Whether the launch offered Sprava's own tools, so the agent may send their requests on this pipe.
     var appTools = false
     /// Requests from the agent for Sprava's tools, oldest first, to be answered on the same pipe.
@@ -36,11 +39,6 @@ struct ClaudeReadOnlyFrames {
     private var hasShell: Bool { tools.contains("Bash") }
     /// The CLI lists its subagent tool as Task and names its calls Agent (CLI 2.1.332); an older one used one name for both.
     static func offered(_ name: String) -> String { name == "Agent" ? "Task" : name }
-    /// Whether a tool is one of a server the person keeps.
-    private func personTool(_ name: String) -> Bool {
-        guard name.hasPrefix("mcp__"), let end = name.dropFirst(5).firstRange(of: "__") else { return false }
-        return servers.contains(String(name.dropFirst(5)[..<end.lowerBound]))
-    }
     /// Whether a frame is a subagent's: one the session started with Task, working inside the same process.
     private static func fromSubagent(_ value: JSONObject) -> Bool { value["parent_tool_use_id"] != nil && value["parent_tool_use_id"] != .null }
     var ended: Bool { receivedResult && (interruptID == nil || interruptAcknowledged) }
@@ -70,10 +68,10 @@ struct ClaudeReadOnlyFrames {
                   text(value["message"]?["content"]) == original else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
             acknowledged = true
         case "assistant":
-            // A subagent has the tools its kind is given, which the CLI chooses and may name as it likes; in a session
-            // with a shell they can do nothing the shell cannot, so its frames are held to the kinds of block only.
+            // In a session with a shell the blocks are not checked (see the type's note): a subagent has the tools its
+            // kind is given, and the session's own may come from a plugin or a newer CLI.
             let subagent = Self.fromSubagent(value)
-            guard initialized, acknowledged, !receivedResult, safeBlocks(value["message"]?["content"], anyTool: subagent && hasShell) else {
+            guard initialized, acknowledged, !receivedResult, hasShell || safeBlocks(value["message"]?["content"]) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
             if value["message"]?["content"]?.arrayValue?.contains(where: { $0["type"] == .str("tool_use") }) == true { toolUsed = true }
@@ -92,9 +90,9 @@ struct ClaudeReadOnlyFrames {
         case "stream_event":
             guard initialized, acknowledged, !receivedResult, let event = value["event"]?.objectValue,
                   event["type"]?.stringValue != nil else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
-            let anyTool = Self.fromSubagent(value) && hasShell
-            if let block = event["content_block"], !safeBlocks(.array([block]), anyTool: anyTool) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
-            if let blocks = event["message"]?["content"], !safeBlocks(blocks, anyTool: anyTool) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
+            if hasShell { return } // Partial data; only the result makes a reply.
+            if let block = event["content_block"], !safeBlocks(.array([block])) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
+            if let blocks = event["message"]?["content"], !safeBlocks(blocks) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
             if let delta = event["delta"] {
                 guard delta.objectValue != nil else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
                 let kind = delta["type"]?.stringValue ?? ""
@@ -157,13 +155,15 @@ struct ClaudeReadOnlyFrames {
     /// Whether a tool may run now: the person's line has arrived, the turn has no result yet and no Stop was sent.
     var turnOpen: Bool { acknowledged && !receivedResult && interruptID == nil }
 
+    /// Sprava's own server is there exactly when the launch offered its tools, and connected. A session with a shell
+    /// may list others in any state: the person's own (decisions.md D57), one that did not connect taking nothing
+    /// from the session. Without a shell no other server may be listed.
     private var serversAsExpected: (JSONValue?) -> Bool {
-        let expected = appTools, person = servers
+        let expected = appTools, others = hasShell
         return { value in
             guard let listed = value?.arrayValue else { return false }
             let own = listed.filter { $0["name"] == .str(ClaudeAppTools.server) }
-            guard own.count == (expected ? 1 : 0), own.allSatisfy({ $0["status"] == .str("connected") }) else { return false }
-            return listed.allSatisfy { $0["name"] == .str(ClaudeAppTools.server) || ($0["name"]?.stringValue).map(person.contains) == true }
+            return own.count == (expected ? 1 : 0) && own.allSatisfy({ $0["status"] == .str("connected") }) && (others || own.count == listed.count)
         }
     }
 
@@ -172,23 +172,23 @@ struct ClaudeReadOnlyFrames {
         if subtype == "init" {
             // The CLI turns dontAsk into default when it strips the token from commands' environments (CLI 2.1.316). With no
             // person to ask, a tool not on the launch's list is still refused.
-            // A session with a shell that lists fewer tools than it was offered still starts: a CLI that dropped or
-            // renamed one has taken nothing the shell cannot do, and refusing would end every turn in every binder.
-            // More than was offered fails as before, and so does a start without the shell.
-            let listed = Set((value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? ["(none)"]).filter { !personTool($0) }.map(Self.offered))
+            // A session with a shell starts whatever else it lists, fewer tools than it was offered or more, and
+            // whatever it calls its mode, as long as the shell is there (see the type's note). Without a shell the
+            // list must be the one offered.
+            let listed = Set((value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? ["(none)"]).map(Self.offered))
             guard !initialized, value["session_id"] == .str(sessionID.uuidString.lowercased()),
-                  listed == tools || (hasShell && listed.contains("Bash") && listed.isSubset(of: tools)), serversAsExpected(value["mcp_servers"]),
-                  value["permissionMode"] == .str("dontAsk") || (!tools.isEmpty && value["permissionMode"] == .str("default")) else {
+                  listed == tools || (hasShell && listed.contains("Bash")), serversAsExpected(value["mcp_servers"]),
+                  hasShell || value["permissionMode"] == .str("dontAsk") || (!tools.isEmpty && value["permissionMode"] == .str("default")) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
             initialized = true
         } else {
             // CLI 2.1.304 emits ui_invalidate/status and further system telemetry. None establishes
             // readiness or turn success. Unexpected capability activity/scope changes still fail closed.
-            // With servers of the person's in the session, the CLI may say more about them after the start: one that
-            // connects late, or its tools. None of that changes what the session was given.
-            guard !(tools.isEmpty ? ["hook_", "tool_", "mcp_", "permission_"] : servers.isEmpty ? ["hook_", "mcp_"] : ["hook_"]).contains(where: subtype.hasPrefix),
-                  (servers.isEmpty ? ["tools", "mcp_servers", "permissionMode"] : ["permissionMode"]).allSatisfy({ value[$0] == nil }) else {
+            // A session with a shell is told whatever the CLI tells it: of a server of the person's that connects
+            // late, of its tools, or anything a newer CLI adds. None of that makes a reply.
+            guard hasShell || (!(tools.isEmpty ? ["hook_", "tool_", "mcp_", "permission_"] : ["hook_", "mcp_"]).contains(where: subtype.hasPrefix)
+                               && ["tools", "mcp_servers", "permissionMode"].allSatisfy({ value[$0] == nil })) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
             if initialized, subtype == "api_retry", value["error"] == .str("authentication_failed"),
@@ -196,10 +196,11 @@ struct ClaudeReadOnlyFrames {
         }
     }
 
-    private func safeBlocks(_ value: JSONValue?, anyTool: Bool = false) -> Bool {
+    /// For a session without a shell: only text, thinking and the tools the launch offered.
+    private func safeBlocks(_ value: JSONValue?) -> Bool {
         guard let blocks = value?.arrayValue else { return false }
         return blocks.allSatisfy { block in
-            if block["type"] == .str("tool_use") { return block["name"]?.stringValue.map { anyTool || tools.contains(Self.offered($0)) || personTool($0) } == true }
+            if block["type"] == .str("tool_use") { return block["name"]?.stringValue.map { tools.contains(Self.offered($0)) } == true }
             return ["text", "thinking", "redacted_thinking"].contains(block["type"]?.stringValue ?? "")
         }
     }

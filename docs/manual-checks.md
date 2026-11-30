@@ -183,6 +183,13 @@ person's home and their user name, where the app gives it a folder and a home of
 on a pipe. So this does not check the sign-in Sprava keeps, nor the person's real plugins and servers. It passed with
 2.1.332, haiku and opus, on 2026-11-30.
 
+A third starts a session with what this Mac's person really keeps: their folders, installed plugins and MCP servers,
+and the environment their shell exports. It asks nothing of a model, but it starts their servers, as each of their
+terminal sessions does, so it has a switch of its own. It fails when Sprava's reader refuses the start or a server
+did not connect, and prints how many plugins, skills and tools the session listed and each server's state:
+
+    SPRAVA_REAL_CLAUDE=~/.local/bin/claude SPRAVA_REAL_PERSON_SETUP=1 ./scripts/test.sh --filter RealPersonSetupTests
+
 ## Unfinished work
 
 Use invented text in an Inbox note, a binder note, a To-do draft, an item edit, a review-card edit, a filing answer,

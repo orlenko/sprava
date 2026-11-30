@@ -41,7 +41,6 @@ import Testing
         let at = try #require(plan.arguments.firstIndex(of: "--mcp-config"))
         #expect(plan.arguments[at + 1] == "{\"mcpServers\":{}}" && plan.arguments[at + 2] == real + "/person-servers.json" && plan.arguments[at + 3] == "--settings")
         // Only the servers with a name their tools can carry, each allowed by that name.
-        #expect(plan.servers == ["notes", "far"])
         let allowed = try #require(values(after: "--allowedTools", in: plan.arguments).first).split(separator: ",").map(String.init)
         #expect(allowed.filter { $0.hasPrefix("mcp__") } == ["mcp__notes", "mcp__far"])
         // No setting of a server is on the command line or in the environment.
@@ -70,12 +69,12 @@ import Testing
         // The next turn, after the person removed their servers: nothing of them stays in the session's home.
         let next = try ClaudeReadLaunch.plan(program: program, home: home, sessionID: UUID(), credential: "invented", policy: "p",
                                              reach: .init(folder: f.binder, proxyPort: 4242, variables: variables, setup: .init(plugins: [plugins[0]])))
-        #expect(next.servers.isEmpty && !next.arguments.contains(file.path) && !next.arguments.contains { $0.hasPrefix("mcp__") })
+        #expect(!next.arguments.contains(file.path) && !next.arguments.contains { $0.hasPrefix("mcp__") })
         #expect(try String(decoding: Data(contentsOf: file), as: UTF8.self) == "{\"mcpServers\":{}}")
         // A session kept inside its binder is given none of this.
         let walled = try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("walled"), sessionID: UUID(), credential: "invented", policy: "p",
                                                reach: .init(folder: f.binder, proxyPort: 4242, variables: variables, open: false, setup: setup))
-        #expect(walled.servers.isEmpty && walled.arguments.contains("--safe-mode") && !walled.arguments.contains("--plugin-dir"))
+        #expect(!walled.arguments.contains { $0.contains("mcp__") } && walled.arguments.contains("--safe-mode") && !walled.arguments.contains("--plugin-dir"))
         // A server the person runs on this Mac is reached directly, past the proxy that passes only public hosts.
         #expect(plan.environment["NO_PROXY"] == "127.0.0.1,localhost,::1" && plan.environment["no_proxy"] == plan.environment["NO_PROXY"])
         #expect(plan.environment["HTTPS_PROXY"] == "http://127.0.0.1:4242" && walled.environment["NO_PROXY"] == nil && walled.environment["no_proxy"] == nil)
@@ -97,8 +96,8 @@ import Testing
     @Test func aTurnThatUsesAServerOfThePersonsReachesItsReply() throws {
         let session = UUID(), id = session.uuidString.lowercased()
         let tools = Set(ClaudeReadLaunch.tools + ["Skill"])
-        func started(servers: Set<String>, listed: String, extra: [String] = ["mcp__notes__find"]) throws -> ClaudeReadOnlyFrames {
-            var frames = ClaudeReadOnlyFrames(sessionID: session, original: "Find the note", tools: tools, servers: servers)
+        func started(listed: String, extra: [String] = ["mcp__notes__find"]) throws -> ClaudeReadOnlyFrames {
+            var frames = ClaudeReadOnlyFrames(sessionID: session, original: "Find the note", tools: tools)
             let list = (tools.sorted() + extra).map { "\"\($0)\"" }.joined(separator: ",")
             try frames.receive(object(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":[\#(list)],"mcp_servers":[\#(listed)],"permissionMode":"default"}"#))
             try frames.receive(object(#"{"type":"user","session_id":"\#(id)","parent_tool_use_id":null,"isReplay":true,"message":{"role":"user","content":"Find the note"}}"#))
@@ -108,7 +107,7 @@ import Testing
         func call(_ tool: String) -> String {
             #"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"m1","name":"\#(tool)","input":{}}]}}"#
         }
-        var frames = try started(servers: ["notes", "far"], listed: listed)
+        var frames = try started(listed: listed)
         try frames.receive(object(call("mcp__notes__find")))
         #expect(frames.activity.doing == "Using \u{201C}notes\u{201D}")
         try frames.receive(object(#"{"type":"user","session_id":"\#(id)","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"m1","content":[{"type":"text","text":"Invented."}]}]}}"#))
@@ -118,23 +117,27 @@ import Testing
         try frames.receive(object(#"{"type":"result","subtype":"success","is_error":false,"session_id":"\#(id)","result":"Found."}"#))
         #expect(frames.reply == "Found." && frames.ended)
 
-        // A tool of a server the launch did not name is refused, by a name that only begins like one too.
-        for tool in ["mcp__other__find", "mcp__notes_more__find", "mcp__notes"] {
-            var frames = try started(servers: ["notes", "far"], listed: listed)
-            #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try frames.receive(object(call(tool))) }
+        // The reader keeps no list of the person's servers: a session with a shell may list and call what its CLI
+        // gives it, such as a tool a plugin adds, and what the CLI says of servers after the start ends nothing.
+        var other = try started(listed: listed + #",{"name":"added","status":"connected"}"#, extra: ["mcp__added__draw"])
+        try other.receive(object(call("mcp__added__draw")))
+        var none = try started(listed: "", extra: [])
+        try none.receive(object(#"{"type":"system","subtype":"mcp_status","session_id":"\#(id)"}"#))
+        // A session without a shell is still held to its list: no server but Sprava's, and no tool it was not offered.
+        var bare = ClaudeReadOnlyFrames(sessionID: session, original: "Find the note", tools: ["Read"])
+        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) {
+            try bare.receive(object(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Read"],"mcp_servers":[\#(listed)],"permissionMode":"dontAsk"}"#))
         }
-        // A start that lists a server the launch did not name is refused, as is any server for a launch that named none.
-        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(servers: ["notes"], listed: listed) }
-        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(servers: [], listed: listed, extra: []) }
-        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(servers: [], listed: "") }
-        // A launch that named none still refuses what the CLI says of servers after the start.
-        var none = try started(servers: [], listed: "", extra: [])
-        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try none.receive(object(#"{"type":"system","subtype":"mcp_status","session_id":"\#(id)"}"#)) }
+        var read = ClaudeReadOnlyFrames(sessionID: session, original: "Find the note", tools: ["Read"])
+        try read.receive(object(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Read"],"mcp_servers":[],"permissionMode":"dontAsk"}"#))
+        try read.receive(object(#"{"type":"user","session_id":"\#(id)","parent_tool_use_id":null,"isReplay":true,"message":{"role":"user","content":"Find the note"}}"#))
+        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try read.receive(object(call("mcp__notes__find"))) }
+        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try read.receive(object(#"{"type":"system","subtype":"mcp_status","session_id":"\#(id)"}"#)) }
 
         // With Sprava's own tools as well: its server has to be connected, whatever the person's are.
         let app = #"{"name":"sprava","status":"connected"}"#
         func withApp(_ listed: String) throws {
-            var frames = ClaudeReadOnlyFrames(sessionID: session, original: "x", tools: tools, servers: ["notes"], appTools: true)
+            var frames = ClaudeReadOnlyFrames(sessionID: session, original: "x", tools: tools, appTools: true)
             let list = tools.sorted().map { "\"\($0)\"" }.joined(separator: ",")
             try frames.receive(object(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":[\#(list)],"mcp_servers":[\#(listed)],"permissionMode":"default"}"#))
         }

@@ -145,8 +145,8 @@ import Testing
         try frames.receive(frame(#"{"type":"result","subtype":"success","is_error":false,"session_id":"\#(id)","result":"Done."}"#))
         #expect(frames.reply == "Done." && frames.ended)
 
-        // A launch that did not offer the tool still refuses a call to it.
-        var without = try started(Set(ClaudeReadLaunch.tools))
+        // A session without a shell that was not offered the tool still refuses a call to it.
+        var without = try started(["Read"])
         #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try without.receive(frame(call)) }
         #expect(ClaudeTurnActivity.words(tool: "Skill", input: nil) == "Using a skill")
     }

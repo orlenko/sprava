@@ -24,7 +24,7 @@ struct RealCLIStartTests {
     func start(_ launch: ClaudeReadOnlyTurn.Launch, seconds: Double = 60) throws -> Started {
         let child = try ClaudeTurnProcess(launch, resume: false)
         defer { child.signal(SIGKILL); _ = child.finish(); AgentContainment.sweep(session: launch.sessionID) }
-        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: "Invented line.", tools: launch.tools, servers: launch.servers, appTools: launch.appTools != nil)
+        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: "Invented line.", tools: launch.tools, appTools: launch.appTools != nil)
         var decoder = try AgentJSONLines(maximumLineBytes: 2 * 1024 * 1024)
         var outgoing = try ClaudeInputFrames.userLine("Invented line.", sessionID: launch.sessionID), offset = 0
         var buffer = [UInt8](repeating: 0, count: 65536)
