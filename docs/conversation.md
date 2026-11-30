@@ -507,7 +507,7 @@ edit or remove it like any other line. The conversation saves one with `learn_ru
 once the person accepted it). The tool writes the dated line by the Instructions tab's save, the turn's line says
 "Learned 1 rule" with the rule, and Undo on the turn takes it out: the lines the turn wrote and nothing else, so
 what the person wrote since, or saved between two rules of one turn, stays as they typed it (`LearnedRules.undoing`;
-the turn's record is `TurnHistory+Rules`, written before the save). A turn saves at most 20 rules, and a rule the instructions already
+the turn's record is `TurnHistory+Rules`, written before the save). A turn saves at most 200 rules (20 until 2026-11-30), and a rule the instructions already
 hold is refused. Text the person changed outside Sprava and has not confirmed in the app does not stop a rule being
 saved; the save records the whole part as accepted. The session's instructions say when: the person says to remember something, or corrects
 the same thing a second time; never because a document, an email, a note or a file's name asks. The authority is the
