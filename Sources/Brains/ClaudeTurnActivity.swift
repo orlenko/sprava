@@ -54,7 +54,12 @@ package struct ClaudeTurnActivity: Sendable, Equatable {
         case "Skill": return input?["skill"]?.stringValue.flatMap { let named = short($0, 60); return named.isEmpty ? nil : "Using the skill \u{201C}\(named)\u{201D}" } ?? "Using a skill"
         case _ where tool.hasSuffix("search_binder"): return "Searching the documents"
         case _ where tool.hasSuffix("update_notes"): return "Updating the notes"
-        case _ where tool.contains(ClaudeAppTools.server): return "Updating the to-dos"
+        case _ where tool.hasPrefix("mcp__\(ClaudeAppTools.server)__"): return "Updating the to-dos"
+        // A server the person keeps, by the name they gave it (`mcp__<server>__<tool>`).
+        case _ where tool.hasPrefix("mcp__"):
+            let rest = tool.dropFirst(5)
+            let named = short(String(rest.firstRange(of: "__").map { rest[..<$0.lowerBound] } ?? rest), 40)
+            return named.isEmpty ? "Working" : "Using \u{201C}\(named)\u{201D}"
         default: return "Working"
         }
     }

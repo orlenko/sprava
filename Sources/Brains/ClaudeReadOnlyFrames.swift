@@ -9,6 +9,10 @@ struct ClaudeReadOnlyFrames {
     let sessionID: UUID
     let original: String
     var tools: Set<String> = []
+    /// The person's own MCP servers the launch named to the CLI (decisions.md D57). The session may use their tools,
+    /// which the CLI names `mcp__<server>__<tool>`, and the start may list each in any state: one that did not
+    /// connect takes nothing from the session.
+    var servers: Set<String> = []
     /// Whether the launch offered Sprava's own tools, so the agent may send their requests on this pipe.
     var appTools = false
     /// Requests from the agent for Sprava's tools, oldest first, to be answered on the same pipe.
@@ -32,6 +36,11 @@ struct ClaudeReadOnlyFrames {
     private var hasShell: Bool { tools.contains("Bash") }
     /// The CLI lists its subagent tool as Task and names its calls Agent (CLI 2.1.332); an older one used one name for both.
     static func offered(_ name: String) -> String { name == "Agent" ? "Task" : name }
+    /// Whether a tool is one of a server the person keeps.
+    private func personTool(_ name: String) -> Bool {
+        guard name.hasPrefix("mcp__"), let end = name.dropFirst(5).firstRange(of: "__") else { return false }
+        return servers.contains(String(name.dropFirst(5)[..<end.lowerBound]))
+    }
     /// Whether a frame is a subagent's: one the session started with Task, working inside the same process.
     private static func fromSubagent(_ value: JSONObject) -> Bool { value["parent_tool_use_id"] != nil && value["parent_tool_use_id"] != .null }
     var ended: Bool { receivedResult && (interruptID == nil || interruptAcknowledged) }
@@ -149,11 +158,12 @@ struct ClaudeReadOnlyFrames {
     var turnOpen: Bool { acknowledged && !receivedResult && interruptID == nil }
 
     private var serversAsExpected: (JSONValue?) -> Bool {
-        let expected = appTools
+        let expected = appTools, person = servers
         return { value in
-            guard let servers = value?.arrayValue else { return false }
-            guard expected else { return servers.isEmpty }
-            return servers.count == 1 && servers[0]["name"] == .str(ClaudeAppTools.server) && servers[0]["status"] == .str("connected")
+            guard let listed = value?.arrayValue else { return false }
+            let own = listed.filter { $0["name"] == .str(ClaudeAppTools.server) }
+            guard own.count == (expected ? 1 : 0), own.allSatisfy({ $0["status"] == .str("connected") }) else { return false }
+            return listed.allSatisfy { $0["name"] == .str(ClaudeAppTools.server) || ($0["name"]?.stringValue).map(person.contains) == true }
         }
     }
 
@@ -165,7 +175,7 @@ struct ClaudeReadOnlyFrames {
             // A session with a shell that lists fewer tools than it was offered still starts: a CLI that dropped or
             // renamed one has taken nothing the shell cannot do, and refusing would end every turn in every binder.
             // More than was offered fails as before, and so does a start without the shell.
-            let listed = Set((value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? ["(none)"]).map(Self.offered))
+            let listed = Set((value["tools"]?.arrayValue?.compactMap(\.stringValue) ?? ["(none)"]).filter { !personTool($0) }.map(Self.offered))
             guard !initialized, value["session_id"] == .str(sessionID.uuidString.lowercased()),
                   listed == tools || (hasShell && listed.contains("Bash") && listed.isSubset(of: tools)), serversAsExpected(value["mcp_servers"]),
                   value["permissionMode"] == .str("dontAsk") || (!tools.isEmpty && value["permissionMode"] == .str("default")) else {
@@ -175,8 +185,10 @@ struct ClaudeReadOnlyFrames {
         } else {
             // CLI 2.1.304 emits ui_invalidate/status and further system telemetry. None establishes
             // readiness or turn success. Unexpected capability activity/scope changes still fail closed.
-            guard !(tools.isEmpty ? ["hook_", "tool_", "mcp_", "permission_"] : ["hook_", "mcp_"]).contains(where: subtype.hasPrefix),
-                  ["tools", "mcp_servers", "permissionMode"].allSatisfy({ value[$0] == nil }) else {
+            // With servers of the person's in the session, the CLI may say more about them after the start: one that
+            // connects late, or its tools. None of that changes what the session was given.
+            guard !(tools.isEmpty ? ["hook_", "tool_", "mcp_", "permission_"] : servers.isEmpty ? ["hook_", "mcp_"] : ["hook_"]).contains(where: subtype.hasPrefix),
+                  (servers.isEmpty ? ["tools", "mcp_servers", "permissionMode"] : ["permissionMode"]).allSatisfy({ value[$0] == nil }) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
             if initialized, subtype == "api_retry", value["error"] == .str("authentication_failed"),
@@ -187,7 +199,7 @@ struct ClaudeReadOnlyFrames {
     private func safeBlocks(_ value: JSONValue?, anyTool: Bool = false) -> Bool {
         guard let blocks = value?.arrayValue else { return false }
         return blocks.allSatisfy { block in
-            if block["type"] == .str("tool_use") { return block["name"]?.stringValue.map { anyTool || tools.contains(Self.offered($0)) } == true }
+            if block["type"] == .str("tool_use") { return block["name"]?.stringValue.map { anyTool || tools.contains(Self.offered($0)) || personTool($0) } == true }
             return ["text", "thinking", "redacted_thinking"].contains(block["type"]?.stringValue ?? "")
         }
     }

@@ -37,14 +37,16 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         let onSpawn: @Sendable (pid_t) throws -> Void
         /// The tools this launch offers; empty for a tool-free one, whose frames may then name no tool at all.
         let tools: Set<String>
+        /// The person's own MCP servers this launch names to the CLI, whose tools the session may then use.
+        let servers: Set<String>
         /// Handed to the child on `ClaudeTurnProcess.secretDescriptor`, never through its environment.
         let secret: String?
         /// Sprava's own tools, which it answers on this launch's pipe.
         let appTools: ClaudeAppTools?
         package init(executable: URL, arguments: [String], environment: [String: String], directory: URL, sessionID: UUID,
-                     tools: Set<String> = [], secret: String? = nil, appTools: ClaudeAppTools? = nil, onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) {
+                     tools: Set<String> = [], servers: Set<String> = [], secret: String? = nil, appTools: ClaudeAppTools? = nil, onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) {
             self.executable = executable; self.arguments = arguments; self.environment = environment
-            self.directory = directory; self.sessionID = sessionID; self.tools = tools; self.secret = secret; self.appTools = appTools
+            self.directory = directory; self.sessionID = sessionID; self.tools = tools; self.servers = servers; self.secret = secret; self.appTools = appTools
             self.onSpawn = onSpawn
         }
         package var description: String { "<Claude read-only launch>" }
@@ -121,7 +123,7 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         // callback reaps this child without submitting the line; it must never become an untracked turn.
         do { try launch.onSpawn(child.pid) } catch { throw Failure.startFailed }
         var decoder = try AgentJSONLines(maximumLineBytes: 2 * 1024 * 1024)
-        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: text, tools: launch.tools, appTools: launch.appTools != nil)
+        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: text, tools: launch.tools, servers: launch.servers, appTools: launch.appTools != nil)
         var supervisor = TurnSupervisorPolicy(limits: limits)
         let clock = ContinuousClock(), started = ContinuousClock.now
         var outgoing = frame, offset = 0, outputBytes = 0

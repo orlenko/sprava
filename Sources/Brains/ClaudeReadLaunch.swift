@@ -50,21 +50,33 @@ package enum ClaudeReadLaunch {
     /// The system log is closed too: what a command writes there would be binder text outside the binder.
     static let systemServices = ["com.apple.system.opendirectoryd.libinfo", "com.apple.system.notification_center"]
     package enum Refused: Error, Equatable { case unsupportedInstallation, managedPolicy, unsafeHome, invalidInput }
-    /// The models a launch may name, by the CLI's own aliases for the latest of each. A binder's conversation is Opus
     /// What the person keeps for their own Claude Code sessions (plan section 8 row 10, decisions.md D57): the folders
-    /// of skills, agents and commands in `~/.claude`. A session started in a binder's folder from a terminal has
-    /// them, so an open session does too. They reach the CLI as one plugin of links in the session's home
-    /// (`personPlugin`), named `my`, so a skill `letters` is `my:letters` there. The session's own configuration
-    /// folder stays Sprava's: the person's settings, hooks, plugins and MCP servers are not loaded by this.
-    package struct Setup: Sendable, Equatable {
+    /// of skills, agents and commands in `~/.claude`, the plugins they installed and turned on, and their MCP
+    /// servers. A session started in a binder's folder from a terminal has them, so an open session does too.
+    /// The folders reach the CLI as one plugin of links in the session's home (`personPlugin`), named `my`, so a
+    /// skill `letters` is `my:letters` there; each installed plugin is loaded from its own folder; the servers go
+    /// into a configuration file written for the session (`personServers`). The session's own configuration
+    /// folder stays Sprava's: the person's settings and hooks are not loaded, a plugin's hooks included.
+    package struct Setup: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
         static let parts = ["skills", "agents", "commands"]
         package let skills: URL?, agents: URL?, commands: URL?
-        package init(skills: URL? = nil, agents: URL? = nil, commands: URL? = nil) {
-            self.skills = skills; self.agents = agents; self.commands = commands
+        /// The folders of the plugins the person installed and turned on.
+        package let plugins: [URL]
+        /// The person's MCP servers by name, each as their configuration writes it. A server's settings can hold a
+        /// key, so this is never described, logged or put on a command line.
+        package let servers: JSONObject
+        package init(skills: URL? = nil, agents: URL? = nil, commands: URL? = nil, plugins: [URL] = [], servers: JSONObject = JSONObject()) {
+            self.skills = skills; self.agents = agents; self.commands = commands; self.plugins = plugins; self.servers = servers
         }
         func folder(_ part: String) -> URL? { part == "skills" ? skills : part == "agents" ? agents : commands }
-        /// What `claude`, the person's Claude Code folder, holds of these; nil when it holds none. A part is a folder,
-        /// or a link to one, as a person who keeps theirs in another place has it.
+        var linked: Bool { skills != nil || agents != nil || commands != nil }
+        package var isEmpty: Bool { !linked && plugins.isEmpty && servers.entries.isEmpty }
+        /// Counts, never a server's name or settings: a description can end up in an error or a log.
+        package var description: String { "Setup(folders: \(Self.parts.filter { folder($0) != nil }.count), plugins: \(plugins.count), servers: \(servers.entries.count))" }
+        package var debugDescription: String { description }
+        package var customMirror: Mirror { Mirror(self, children: ["plugins": plugins.count, "servers": servers.entries.count]) }
+        /// What `claude`, the person's Claude Code folder, holds of the three folders; nil when it holds none. A part
+        /// is a folder, or a link to one, as a person who keeps theirs in another place has it.
         package static func found(in claude: URL) -> Setup? {
             func folder(_ name: String) -> URL? {
                 let url = claude.appendingPathComponent(name, isDirectory: true)
@@ -74,7 +86,61 @@ package enum ClaudeReadLaunch {
                 return url
             }
             let setup = Setup(skills: folder("skills"), agents: folder("agents"), commands: folder("commands"))
-            return setup == Setup() ? nil : setup
+            return setup.isEmpty ? nil : setup
+        }
+    }
+
+    /// The names a person's MCP server may have: what `claude mcp add` accepts. The CLI names a server's tools
+    /// `mcp__<name>__<tool>`, so a name with another character would not be the one its tools carry.
+    static func serverName(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 64 && name != ClaudeAppTools.server
+            && name.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 95 || $0 == 45 }
+            && !name.contains("__")
+    }
+    static let maximumServers = 32
+
+    /// The person's MCP servers as the session's CLI is given them, and their names. A server the CLI starts as a
+    /// program inherits the CLI's environment, which is the session's and not the person's: its home is the
+    /// session's folder and its traffic is sent to Sprava's proxy. So each such server is started by a shell line
+    /// that takes the proxy names out and then becomes the server's program, whatever its name, and is given the
+    /// environment the session's commands get (the person's home, path and exported variables), under whatever its
+    /// own settings name. `${NAME}` and `${NAME:-default}` in a server's settings are filled in from that
+    /// environment here, since the CLI would fill them from its own.
+    static func personServers(_ servers: JSONObject, variables: [String: String]) -> (configuration: JSONValue, names: [String]) {
+        func filled(_ value: JSONValue) -> JSONValue {
+            switch value {
+            case .string(let text): return .string(filledIn(text, from: variables))
+            case .array(let items): return .array(items.map(filled))
+            case .object(let object): return .object(JSONObject(object.entries.map { ($0.key, filled($0.value)) }))
+            default: return value
+            }
+        }
+        var kept: [(String, JSONValue)] = [], names: [String] = []
+        for (name, value) in servers.entries where names.count < maximumServers && serverName(name) && !names.contains(name) {
+            guard case .object(let written) = filled(value) else { continue }
+            var entries = written.entries
+            if let command = written["command"]?.stringValue, !command.isEmpty {
+                let arguments = written["args"]?.arrayValue ?? []
+                var environment = variables
+                for (key, value) in written["env"]?.objectValue?.entries ?? [] { if let value = value.stringValue { environment[key] = value } }
+                entries.removeAll { ["command", "args", "env"].contains($0.key) }
+                entries.append(("command", .str("/bin/sh")))
+                entries.append(("args", .array([.str("-c"), .str("unset \(proxyNames.joined(separator: " ")); exec \"$@\""), .str("sprava-server"), .str(command)] + arguments)))
+                entries.append(("env", .obj(environment.keys.sorted().map { ($0, .str(environment[$0]!)) })))
+            }
+            kept.append((name, .object(JSONObject(entries)))); names.append(name)
+        }
+        return (.obj([("mcpServers", .obj(kept))]), names)
+    }
+    /// What the session's CLI is told of Sprava's proxy; a session's commands and the person's servers connect
+    /// directly, so these are taken out of what they inherit.
+    static let proxyNames = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NODE_USE_ENV_PROXY", "NO_PROXY", "no_proxy"]
+
+    /// `${NAME}` and `${NAME:-default}` filled in; a name that is not set and has no default stays as written.
+    static func filledIn(_ text: String, from variables: [String: String]) -> String {
+        guard text.contains("${") else { return text }
+        return text.replacing(/\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}/) { match in
+            variables[String(match.1)] ?? match.3.map(String.init) ?? String(match.0)
         }
     }
 
@@ -101,6 +167,7 @@ package enum ClaudeReadLaunch {
         return root.path
     }
 
+    /// The models a launch may name, by the CLI's own aliases for the latest of each. A binder's conversation is Opus
     /// unless the person chose another (plan section 8 row 10: the model is a setting, as it is in a terminal
     /// session); reading one intake document in the clerk's place is Sonnet (decisions.md D40). A type, not a
     /// string, so nothing else reaches the command line.
@@ -198,15 +265,26 @@ package enum ClaudeReadLaunch {
             "DISABLE_TELEMETRY": "1"
         ]
         // With the person's setup the session is offered the tool that runs a skill, and is started without the
-        // CLI's safe mode, which would leave every skill, agent and command out. What that mode also turned off stays
-        // off by its own switch below: settings files, hooks, MCP servers other than Sprava's, and CLAUDE.md files.
-        let plugin = try reach?.setup.map { try personPlugin($0, home: home, directory: directory) }
-        let offered = tools + (plugin == nil ? [] : ["Skill"])
+        // CLI's safe mode, which would leave every skill, agent, command and plugin out. What that mode also turned
+        // off stays off by its own switch below: settings files, hooks (a plugin's too), CLAUDE.md files, and every MCP
+        // server but Sprava's and the person's own, which are named to the CLI one by one.
+        let setup = reach?.setup
+        let links = try setup.map { try personPlugin($0, home: home, directory: directory) }
+        let plugins = setup.map { setup in
+            (setup.linked ? [links!] : []) + setup.plugins.filter { url in
+                url.isFileURL && !url.path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            }.map(\.path)
+        } ?? []
+        // Written for every session with a folder, so a server the person has since removed, and whatever key its
+        // settings held, does not stay in the session's home.
+        let person = personServers(setup?.servers ?? JSONObject(), variables: reach.map { CommandVariables.given($0.variables, open: $0.open) } ?? [:])
+        if reach != nil { try directory.write(Data(JSONWriter.compact(person.configuration).utf8), to: "person-servers.json") }
+        let offered = tools + (setup == nil ? [] : ["Skill"])
         let toolList = offered.joined(separator: ",")
         let appNames = appTools?.names ?? []
         let toolArguments = reach == nil
             ? (appNames.isEmpty ? ["--tools", "", "--disallowedTools", "*"] : ["--tools", "", "--allowedTools", appNames.joined(separator: ",")])
-            : ["--tools", toolList, "--allowedTools", (allowedTools + (plugin == nil ? [] : ["Skill"]) + appNames).joined(separator: ",")]
+            : ["--tools", toolList, "--allowedTools", (allowedTools + (setup == nil ? [] : ["Skill"]) + appNames + person.names.map { "mcp__" + $0 }).joined(separator: ",")]
         let servers = appTools == nil ? "{\"mcpServers\":{}}" : JSONWriter.compact(.obj([("mcpServers", .obj([(ClaudeAppTools.server, .obj([("type", .str("sdk")), ("name", .str(ClaudeAppTools.server))]))]))]))
         if let reach {
             environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -222,6 +300,10 @@ package enum ClaudeReadLaunch {
             // Every spelling clients read, and Node's switch to read them; a program that ignores them cannot connect at all.
             for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] { environment[name] = proxy }
             environment["NODE_USE_ENV_PROXY"] = "1"
+            // The proxy passes only public hosts. An open session reaches a server on this Mac directly, as its
+            // commands do: with the names above alone the CLI could not reach an MCP server the person runs here
+            // (seen with CLI 2.1.332 and an invented server on loopback, 2026-11-29).
+            if reach.open { for name in ["NO_PROXY", "no_proxy"] { environment[name] = "127.0.0.1,localhost,::1" } }
             // A command runs as long as it would in the person's terminal session (decisions.md D52): thirty minutes
             // unless Claude asks for more, and up to two hours when it does. The person stops a turn that should end.
             environment["BASH_DEFAULT_TIMEOUT_MS"] = String(commandSeconds.usual * 1000)
@@ -241,7 +323,7 @@ package enum ClaudeReadLaunch {
             // a local server, another port or ssh would fail through it. Claude's own WebFetch keeps the proxy, so
             // the turn's line still says what it read.
             var script = CommandVariables.script(CommandVariables.given(reach.variables, open: reach.open))
-            if reach.open { script += "unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NODE_USE_ENV_PROXY\n" }
+            if reach.open { script += "unset \(proxyNames.joined(separator: " "))\n" }
             try directory.write(Data(script.utf8), to: "command-env.sh")
             if !script.isEmpty { environment["CLAUDE_ENV_FILE"] = home.appendingPathComponent("command-env.sh").path }
         }
@@ -250,15 +332,16 @@ package enum ClaudeReadLaunch {
         // only through the shell, which shows no pages. An open session reads and writes where the person can
         // (plan section 8 row 3), so the whole disk is a working folder; the sandbox profile still denies what it denies.
         let outside = reach?.open == true ? ["--add-dir", "/"] : []
-        let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path] + (plugin == nil ? ["--safe-mode"] : []) + [
+        let args = ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path] + (setup == nil ? ["--safe-mode"] : []) + [
                     "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--replay-user-messages"] + toolArguments + outside + (plugin.map { ["--plugin-dir", $0] } ?? []) + [
-                    "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers,
+                    "--verbose", "--replay-user-messages"] + toolArguments + outside + plugins.flatMap { ["--plugin-dir", $0] } + [
+                    "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers]
+                    + (person.names.isEmpty ? [] : [home.appendingPathComponent("person-servers.json").path]) + [
                     "--settings", "{\"disableAllHooks\":true}", "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
         return ClaudeReadOnlyTurn.Launch(executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,
-                                        tools: Set((reach == nil ? [] : offered) + appNames), secret: reach == nil ? nil : credential,
+                                        tools: Set((reach == nil ? [] : offered) + appNames), servers: Set(person.names), secret: reach == nil ? nil : credential,
                                         appTools: appTools, onSpawn: onSpawn)
     }
 
