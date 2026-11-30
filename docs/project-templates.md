@@ -32,7 +32,8 @@ permission to widen sharing, read another binder, execute a hook, or perform an 
 
 An optional `instructions.md` holds a starting text for the new binder's instructions (binder-instructions.md
 §5): the few operative rules on where documents go, how they are named and what becomes a to-do. It is at most
-16,000 characters and 64 KiB and holds none of Sprava's marker lines. An invented example:
+240,000 characters and 960 KiB, the bound of a binder's instructions, and holds none of Sprava's marker lines. An
+invented example:
 
 ```
 This binder holds an instrument workshop's records.

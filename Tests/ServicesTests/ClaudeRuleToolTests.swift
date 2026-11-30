@@ -59,6 +59,24 @@ import Testing
         #expect(try undo(turn))   // A second Undo finds nothing left to do.
     }
 
+    // A binder kept for months in a terminal has a manual far longer than the reader of new documents takes. Until
+    // 2026-11-30 a save refused it at 16,000 characters and learn_rule answered that the instructions were full (#692).
+    @Test func aLongManualIsSavedAndStillLearns() throws {
+        let s = try pSetup(), turn = try Turn(s)
+        let manual = String(repeating: "Invented rule about where the invented notices go.\n", count: 400)   // 20,400 characters
+        #expect(!BinderInstructions.fitsReader(manual))
+        try instructions(s, manual)
+        #expect(try BinderInstructions.read(s.folder).get().isAccepted)
+        let answer = learn(turn, rule)
+        #expect(!answer.refused, "\(answer.content)")
+        #expect(try text(s) == manual + "\n## Learned rules\n\n\(line)\n")
+        // The reader of new documents is given the first part, and is told it was cut.
+        let given = try #require(try BinderInstructions.read(s.folder).get().guidance)
+        #expect(given.cut && given.text.count == BinderInstructions.readerCharacters)
+        #expect(try undo(turn))
+        #expect(try text(s) == manual)
+    }
+
     @Test func undoKeepsWhatThePersonWroteAfterTheTurn() throws {
         let s = try pSetup(), turn = try Turn(s)
         try instructions(s, "Bills go in bills/.\n")

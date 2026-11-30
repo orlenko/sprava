@@ -48,8 +48,11 @@ page says to fix the marker lines in a text editor. The old addendum marker `<!-
 
 **Bounds.** `AGENTS.md` is read as UTF-8 through `SafeFile`, from the binder's folder down with no link on the
 way, at most 1 MiB. A file that is a link, not a regular file, larger, or not UTF-8 is left as it is: the page
-says why and offers no save. A saved person's part is at most 16,000 characters (Swift characters) and 64 KiB
-of UTF-8, about 4,000 tokens.
+says why and offers no save. A saved person's part is at most 240,000 characters (Swift characters) and 960 KiB
+of UTF-8, which keeps the whole file within the 1 MiB that is read. Until 2026-11-30 the bound was 16,000
+characters, so the manual of a binder kept for months in a terminal could be neither saved nor confirmed, and a
+rule could not be learned in it (#692; decisions.md D52). A reader of intake is still given at most 16,000
+characters and 64 KiB, about 4,000 tokens (section 4.3); a session in the binder reads the file itself, whole.
 
 **Accepted text.** The reader of new documents follows the person's part only when it is the text the person
 last saved or confirmed in the app. Its digest (SHA-256 of the UTF-8) is kept in `.sprava/instructions.json`,
@@ -166,8 +169,8 @@ the binder's Claude may not, and a model may misread it; the checks above hold w
   file name stays the original's. Nothing leaves the Mac.
 - **Without either**, code's suggestion stands: the folder most of the binder's documents are in, else
   `documents`.
-- **Longer than the bound.** A person's part written outside the app may be longer than 16,000 characters;
-  once accepted, the reader is given its first 16,000, and the card says only the first part was read.
+- **Longer than the reader's bound.** A person's part may be longer than 16,000 characters; the reader is given
+  its first 16,000, the card says only the first part was read, and the Instructions tab says so beside the text.
 
 The card names the folder as it does today and adds "Folder from your instructions" when the reader chose it.
 The reading records which choices came from the instructions (`folder_from: "instructions"`,
@@ -191,7 +194,7 @@ again, so an accept cut short and tried again writes the rule once. Accepting is
 
 - while the person's part on disk is not the text they last saved or confirmed, since the save would record all of
   it as accepted. The person opens Instructions and saves first;
-- when the part would pass its bound of 16,000 characters.
+- when the part would pass its bound of 240,000 characters.
 
 Known limits. Undo last save is one level: a second accept ends the first one's Undo, and an older rule is
 removed by editing the text. An accepted rule is followed wherever the instructions are, by the reader of new

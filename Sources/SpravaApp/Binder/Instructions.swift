@@ -50,6 +50,8 @@ final class InstructionsModel: ObservableObject, DraftOwner {
     var holdsMarkers: Bool { if case .success(let own) = BinderInstructions.parse(text), own.section.isEmpty { false } else { true } }
     var draftState: DraftState { DraftState(hasChanges: edited, saving: busy) }
     var fits: Bool { BinderInstructions.fits(text) }
+    /// The text is longer than a reader of new documents is given; Claude in the conversation reads the whole file.
+    var pastTheReader: Bool { fits && !BinderInstructions.fitsReader(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
     /// The text tells agents to run lifeproj, which turns repeats off in the binder (`Adoption.lifeprojCanReach`).
     var namesLifeproj: Bool { text.range(of: #"lifeproj\s+(publish|drain)"#, options: .regularExpression) != nil }
 
@@ -163,6 +165,9 @@ struct InstructionsSection: View {
         }
         if !model.fits {
             Text("Instructions are at most \(BinderInstructions.maxCharacters) characters. Shorten them to save.").foregroundStyle(.orange)
+        }
+        if model.pastTheReader {
+            Text("Claude reads all of this in the conversation. The reader that files new documents is given the first \(BinderInstructions.readerCharacters) characters, so keep the filing rules near the top.").foregroundStyle(.secondary)
         }
         if model.namesLifeproj {
             Text("This text tells agents to run lifeproj publish or drain, so repeating to-dos stay off in this binder.").foregroundStyle(.orange)
