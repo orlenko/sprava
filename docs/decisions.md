@@ -721,6 +721,12 @@ Each line names what replaced the entry; its old text is in git history.
   for a binder whose person asks for walls. Not chosen: passing each such program a switch that turns its own
   sandbox off (a list of programs, each with its own switch, which the next program is not on); starting the
   person's servers outside the session (a command of the session would still fail).
+  Corrected the same day: the account check before each turn (`ClaudeReadAccount`, the program's own
+  `auth status`) built its command from the first three arguments of the session's launch, which were the
+  wrapper's. For an open session they were the session's own, the command was refused by the CLI, and in build 1522
+  every turn in a binder failed before it started. The check is now started as its session is: through the wrapper
+  where there is one, as the program itself otherwise. No test ran that check against the installed program; one
+  does now, for all three launches (`RealCLIStartTests`), and it needs no sign-in.
 - **D57 decided (2026-11-29, from D52; plan section 8 row 10).** An open session loads what the person keeps for
   their own Claude Code sessions: the skills, agents and commands in `~/.claude`, and their standing instructions in
   `~/.claude/CLAUDE.md`. Why: a session started in the binder's folder from a terminal has all of them, and a

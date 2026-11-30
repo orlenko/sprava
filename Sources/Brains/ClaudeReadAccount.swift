@@ -11,14 +11,23 @@ package enum ClaudeReadAccount {
             try check(prepared.launch)
         }.value
     }
-    static func check(_ source: ClaudeReadOnlyTurn.Launch) throws {
-        // Keep the exact sandbox/profile/native executable; auth status is a local metadata command,
-        // not a model turn. Its email/organisation fields are neither returned nor logged.
-        guard source.arguments.count >= 3 else { throw Refused.unavailable }
-        let launch = ClaudeReadOnlyTurn.Launch(executable: source.executable,
-            arguments: Array(source.arguments.prefix(3)) + ["--safe-mode", "--restricted", "--setting-sources", "",
+    /// The local command that names the account, started as `source` starts its session: the same program, the same
+    /// environment and token, and the same sandbox profile when the session has one. A session kept inside its
+    /// binder and one without tools are started through `sandbox-exec`, whose first three arguments are `-f`, the
+    /// profile and the program; an open session is the program itself (decisions.md D58), so nothing of its
+    /// arguments is kept. Nil when a wrapped launch is not of that shape.
+    static func status(_ source: ClaudeReadOnlyTurn.Launch) -> ClaudeReadOnlyTurn.Launch? {
+        let wrapped = source.executable.path == "/usr/bin/sandbox-exec"
+        guard !wrapped || (source.arguments.count >= 3 && source.arguments[0] == "-f") else { return nil }
+        return ClaudeReadOnlyTurn.Launch(executable: source.executable,
+            arguments: (wrapped ? Array(source.arguments.prefix(3)) : []) + ["--safe-mode", "--restricted", "--setting-sources", "",
                 "--settings", "{\"disableAllHooks\":true}", "auth", "status"],
             environment: source.environment, directory: source.directory, sessionID: source.sessionID, secret: source.secret)
+    }
+    static func check(_ source: ClaudeReadOnlyTurn.Launch) throws {
+        // Auth status is a local metadata command, not a model turn. Its email/organisation fields are neither
+        // returned nor logged.
+        guard let launch = status(source) else { throw Refused.unavailable }
         let child = try ClaudeTurnProcess(launch, resume: false, sessionArgument: false)
         defer { _ = child.finish() }
         if child.input >= 0 { close(child.input); child.input = -1 }
