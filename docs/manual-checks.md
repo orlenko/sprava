@@ -168,6 +168,21 @@ model and needs no sign-in:
 
 Without the variable the test is skipped, so the hooks never run it. It passed with 2.1.332 on 2026-11-29.
 
+A second suite goes on through real turns, which do ask a model, on an invented binder. One turn runs a command,
+edits a file, writes outside the binder, calls an MCP server and a skill of the person's (invented ones), one of
+Sprava's own tools, a subagent and a site through Sprava's proxy; the next turn resumes that session; another leaves
+a command running after its reply; another is stopped while a command runs. It needs a Claude Code configuration
+folder that is signed in, and spends a little of that account:
+
+    SPRAVA_REAL_CLAUDE=~/.local/bin/claude SPRAVA_REAL_CLAUDE_SIGNED_IN=~/.claude ./scripts/test.sh --filter RealCLITurnTests
+
+`SPRAVA_REAL_CLAUDE_MODEL=opus` runs it with another model than haiku. When a turn fails, `SPRAVA_REAL_CLAUDE_FRAMES=1`
+reads the first turn frame by frame and fails with the kinds of the frames, the last being where Sprava's reader
+stopped. Three things differ from the app, all for the sign-in: the session uses the named configuration folder, the
+person's home and their user name, where the app gives it a folder and a home of its own and hands it Sprava's token
+on a pipe. So this does not check the sign-in Sprava keeps, nor the person's real plugins and servers. It passed with
+2.1.332, haiku and opus, on 2026-11-30.
+
 ## Unfinished work
 
 Use invented text in an Inbox note, a binder note, a To-do draft, an item edit, a review-card edit, a filing answer,
