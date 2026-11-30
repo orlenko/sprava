@@ -1,3 +1,4 @@
+import BinderFormat
 import Foundation
 import SpravaKit
 
@@ -112,7 +113,8 @@ public enum Undo {
 
         case "move_document":
             // Moved back, from and path swapped, only while the record is still where the move put it; otherwise the
-            // person decides (binder-v0 §6.10). The move back checks the file's digest as the move did.
+            // person decides (binder-v0 §6.10). The digest here is the move's; `undoChange` replaces it with the
+            // file's as it is when the undo is built, so the move back checks the file it is about to move.
             guard let id = args["id"], case .string(let from)? = args["from"], case .string(let path)? = args["path"],
                   let sha = args["sha256"] else { throw Unsupported(message: "the move is incomplete") }
             let current = catalog["documents"]?.arrayValue?.first { $0["id"] == id }
@@ -412,8 +414,16 @@ extension TekaStore {
             let after = try Replay.run(Array(log[...index]))
             let compensation = try Undo.compensation(log[index], catalog: catalog, opLog: log, stateBefore: before, stateAfter: after,
                                                      year: calendar.component(.year, from: now), now: now)
-            let (op, args) = (compensation.op, compensation.args)
+            var (op, args) = (compensation.op, compensation.args)
             kept = compensation.kept
+            // A move back is an op built now, so it carries the digest of the file as it is now (binder-v0 §6.3,
+            // §6.10): a document edited where the move put it goes back with its record, the edit with it. Nothing
+            // is lost by that, and without it a turn that moved a document and then edited it could not be undone
+            // (#723). A file that is gone, or no plain file, keeps the old digest and the write refuses it.
+            if op == "move_document", let from = args["from"]?.stringValue, DocumentPaths.plainFile(from, in: folder),
+               let current = DocumentPaths.sha256(of: folder.appendingPathComponent(from)) {
+                args.set("sha256", .string(current))
+            }
             var bodies: [OpBody] = [.init(op: op, args: args, actor: actor, extra: [("compensates", .string(opID)), ("note", .str("undo"))]
                                           + (compensation.expect.map { [("expect", JSONValue.object($0))] } ?? []))]
             // An item hidden when it was closed comes back hidden: never shown on the dashboard or published (binder-v0

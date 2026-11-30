@@ -800,6 +800,11 @@ Each line names what replaced the entry; its old text is in git history.
   turn began, so an edit the person saved between two rules of one turn stays, and no line of theirs is retyped.
   The turn's record (`TurnHistory+Rules`) is written before the change. Rule cards written before this stay cards and are accepted
   as before.
+  Added 2026-11-30: the person's part may be as long as the file Sprava reads allows, 240,000 characters and
+  960 KiB in place of 16,000 and 64 KiB. The old bound was the size a reader of intake is given, applied to the save:
+  a manual kept for months in a terminal could be neither saved nor confirmed on the Instructions tab, and
+  `learn_rule` answered that the instructions were full (#692). A terminal agent has no such bound. Only the reader
+  of intake still gets the first 16,000 characters; its card and the Instructions tab say so.
 - **D54 decided (2026-11-28, the author: "I drop it at the front desk (intake), the agent files").** A binder's agent
   files what the person leaves in `intake/`: it decides where each file belongs and what it is called, by the
   binder's instructions, moves it there and catalogues it, for one file or a batch of hundreds, with no card and no

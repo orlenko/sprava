@@ -84,8 +84,8 @@ import Testing
     @Test func guidanceIsTrimmedAndCut() {
         #expect(BinderInstructions(exists: true, section: "", text: " \n\n ").guidance == nil)
         #expect(BinderInstructions(exists: true, section: "", text: "\nOne rule.\n").guidance?.text == "One rule.")
-        let long = BinderInstructions(exists: true, section: "", text: String(repeating: "a", count: BinderInstructions.maxCharacters + 5))
-        #expect(long.guidance?.text.count == BinderInstructions.maxCharacters)
+        let long = BinderInstructions(exists: true, section: "", text: String(repeating: "a", count: BinderInstructions.readerCharacters + 5))
+        #expect(long.guidance?.text.count == BinderInstructions.readerCharacters)
         #expect(long.guidance?.cut == true)
     }
 
@@ -114,12 +114,25 @@ import Testing
     @Test func theBoundCountsBytesToo() {
         #expect(BinderInstructions.fits(String(repeating: "a", count: BinderInstructions.maxCharacters)))
         #expect(!BinderInstructions.fits(String(repeating: "a", count: BinderInstructions.maxCharacters + 1)))
-        // 5,000 characters of 18 bytes each (a family emoji joined from three) are over 64 KiB.
+        // 5,000 characters of 18 bytes each (a family emoji joined from three) are over the reader's 64 KiB.
         let wide = String(repeating: "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}", count: 5_000)
         #expect(wide.count == 5_000)
-        #expect(!BinderInstructions.fits(wide))
+        #expect(BinderInstructions.fits(wide) && !BinderInstructions.fitsReader(wide))
         let cut = BinderInstructions(exists: true, section: "", text: wide).guidance
-        #expect(cut?.cut == true && (cut?.text.utf8.count ?? .max) <= BinderInstructions.maxBytes)
+        #expect(cut?.cut == true && (cut?.text.utf8.count ?? .max) <= BinderInstructions.readerBytes)
+        // 60,000 of them are under the count of characters and over the bytes a save keeps to.
+        #expect(!BinderInstructions.fits(String(repeating: "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}", count: 60_000)))
+    }
+
+    /// A manual kept for months in a terminal is longer than the reader of intake takes. It is still the binder's
+    /// instructions: it fits a save, and with Sprava's section it stays a file Sprava reads (decisions.md D52).
+    @Test func aLongManualFitsASaveAndTheFileSpravaReads() {
+        let manual = String(repeating: "Invented rule about where the invented bills go.\n", count: 2_000)   // 98,000 characters
+        #expect(BinderInstructions.fits(manual) && !BinderInstructions.fitsReader(manual))
+        #expect(BinderInstructions(exists: true, section: "", text: manual).guidance?.text.count == BinderInstructions.readerCharacters)
+        // The longest part a save takes, of the widest characters, leaves 64 KiB of the file for Sprava's section.
+        #expect(BinderInstructions.maxCharacters * 4 <= BinderInstructions.maxBytes)
+        #expect(BinderInstructions.maxBytes + BinderInstructions.readerBytes <= BinderInstructions.fileLimit)
     }
 
     @Test func oldManualsAreOfferedWhenSetAside() throws {

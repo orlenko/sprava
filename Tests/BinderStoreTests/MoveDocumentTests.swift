@@ -102,6 +102,24 @@ import Testing
         let line = try #require(try store.readOpLog().ops.last)
         #expect(line["compensates"] == moved[0]["id"] && line["expect"] == .obj([("set", .obj([("path", .str("letters/letter.pdf"))]))]))
 
+        // Edited where the move put it: the move back takes the file as it is now, and its line says so (#723).
+        let edited = try store.apply([move("documents/letter.pdf", "letters/letter.pdf", sha)], now: now)
+        try Data("an invented letter, corrected".utf8).write(to: folder.appendingPathComponent("letters/letter.pdf"))
+        let changed = try #require(DocumentPaths.sha256(of: folder.appendingPathComponent("letters/letter.pdf")))
+        try store.undo(opID: edited[0]["id"]!.stringValue!, now: now)
+        #expect(try Data(contentsOf: folder.appendingPathComponent("documents/letter.pdf")) == Data("an invented letter, corrected".utf8))
+        #expect(!exists(folder, "letters/letter.pdf") && record(folder)?["path"] == .str("documents/letter.pdf"))
+        #expect(try store.readOpLog().ops.last?["args"]?["sha256"] == .string(changed))
+        #expect(record(folder)?["sha256"] == .string(sha))   // The record's digest is the filing's, as after any move.
+        try Data("an invented letter".utf8).write(to: folder.appendingPathComponent("documents/letter.pdf"))
+        // Gone from where the move put it: nothing to move back, and nothing changes.
+        let lost = try store.apply([move("documents/letter.pdf", "letters/letter.pdf", sha)], now: now)
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("letters/letter.pdf"), to: folder.appendingPathComponent("elsewhere.pdf"))
+        #expect(throws: (any Error).self) { try store.undo(opID: lost[0]["id"]!.stringValue!, now: now) }
+        #expect(record(folder)?["path"] == .str("letters/letter.pdf") && !exists(folder, "documents/letter.pdf"))
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("elsewhere.pdf"), to: folder.appendingPathComponent("letters/letter.pdf"))
+        try store.undo(opID: lost[0]["id"]!.stringValue!, now: now)
+
         // Moved again since: the first move's undo is the person's decision.
         let again = try store.apply([move("documents/letter.pdf", "letters/letter.pdf", sha)], now: now)
         _ = try store.apply([move("letters/letter.pdf", "archive/letter.pdf", sha)], now: now)

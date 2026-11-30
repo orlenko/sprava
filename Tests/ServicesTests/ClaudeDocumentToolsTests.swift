@@ -196,6 +196,25 @@ import Testing
         #expect(Teka.read(s.folder).catalog?["documents"] == before)
     }
 
+    // A turn refiles a document and then corrects the file where it put it. Its Undo takes the file back with its
+    // record, and then puts the earlier bytes back; before, the move back was refused for the file's new digest and
+    // the turn could not be undone at all (#723).
+    @Test func aDocumentMovedAndThenEditedInOneTurnIsUndoneWhole() throws {
+        let s = try filed(), turn = try Turn(s)
+        try turn.history.record(s.folder)
+        let before = Teka.read(s.folder).catalog?["documents"]
+        #expect(!turn.call("move_document", [("document", Self.doc), ("path", .str("letters/2026/invented-letter.pdf"))]).refused)
+        try Data("an invented letter, corrected".utf8).write(to: s.folder.appendingPathComponent("letters/2026/invented-letter.pdf"))
+        let entry = try #require(try turn.history.record(s.folder, turn: turn.record.turnID))
+        #expect(entry.summary == "Changed 1 file: documents/letter.pdf")   // The edit, written where the move's Undo puts the file.
+
+        #expect(try undo(turn).isEmpty)
+        #expect(exists(s, "documents/letter.pdf") && !exists(s, "letters/2026/invented-letter.pdf"))
+        #expect(try turn.history.undo(turn: turn.record.turnID, in: s.folder) == .undone)
+        #expect(try Data(contentsOf: s.folder.appendingPathComponent("documents/letter.pdf")) == Data("an invented letter".utf8))
+        #expect(Teka.read(s.folder).catalog?["documents"] == before)
+    }
+
     // A file the turn made, filed and then moved: the move's Undo takes it back to where it was made, and the file Undo finds it there.
     @Test func aFileTheTurnMadeFiledAndMovedIsUndoneWhole() throws {
         let s = try filed(), turn = try Turn(s)

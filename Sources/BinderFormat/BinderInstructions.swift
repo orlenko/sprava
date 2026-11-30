@@ -10,10 +10,16 @@ public struct BinderInstructions: Sendable, Equatable {
     public static let end = "<!-- sprava:end -->"
     /// The most of `AGENTS.md` that is read; a larger file is left as it is.
     public static let fileLimit = 1 << 20
-    /// The longest person's part the app saves, and the most of it a reader of intake is given (about 4,000 tokens).
-    public static let maxCharacters = 16_000
-    /// The same bound in UTF-8, since a character can be many bytes.
-    public static let maxBytes = 64 * 1024
+    /// The longest person's part the app saves: what leaves the whole file within `fileLimit`, so Sprava can read back
+    /// what it wrote. A manual written over months in a terminal is saved, confirmed and added to like a short one; a
+    /// session in the binder reads `AGENTS.md` itself, all of it (decisions.md D52).
+    public static let maxCharacters = 240_000
+    /// The same bound in UTF-8, since a character can be many bytes; 240,000 characters of four bytes are under it.
+    public static let maxBytes = 960 * 1024
+    /// The most of the person's part a reader of intake is given (about 4,000 tokens), and the same in UTF-8. A longer
+    /// part is cut for that reader alone, and its card says so.
+    public static let readerCharacters = 16_000
+    public static let readerBytes = 64 * 1024
     /// Sprava's record of the text the person last saved or confirmed in the app, and of the last save's Undo.
     public static let recordPath = ".sprava/instructions.json"
     /// The whole file the last save replaced, kept for its Undo.
@@ -70,14 +76,17 @@ public struct BinderInstructions: Sendable, Equatable {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The person's part as a reader of intake is given it: trimmed, nil when empty, cut to the bound. Whether it is
-    /// accepted is the caller's to check (`isAccepted`).
+    /// Whether a reader of intake is given all of a text, or only its first part.
+    public static func fitsReader(_ text: String) -> Bool { text.count <= readerCharacters && text.utf8.count <= readerBytes }
+
+    /// The person's part as a reader of intake is given it: trimmed, nil when empty, cut to the reader's bound. Whether
+    /// it is accepted is the caller's to check (`isAccepted`).
     public var guidance: (text: String, cut: Bool)? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        guard !Self.fits(trimmed) else { return (trimmed, false) }
-        var cut = String(trimmed.prefix(Self.maxCharacters))
-        while cut.utf8.count > Self.maxBytes { cut.removeLast() }
+        guard !Self.fitsReader(trimmed) else { return (trimmed, false) }
+        var cut = String(trimmed.prefix(Self.readerCharacters))
+        while cut.utf8.count > Self.readerBytes { cut.removeLast() }
         return (cut, true)
     }
 
