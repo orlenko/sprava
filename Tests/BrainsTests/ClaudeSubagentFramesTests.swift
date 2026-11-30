@@ -56,29 +56,38 @@ import Testing
         #expect(listedAsAgent.contextWindow == 1_000_000)
     }
 
-    /// A subagent's kind brings its own tools. In a session with a shell they can do nothing the shell cannot, so a
-    /// name the launch did not list does not end a long turn; the session's own calls are still held to the list.
-    @Test func aSubagentsOwnToolDoesNotFailTheTurnButTheSessionsUnlistedToolDoes() throws {
+    /// A subagent's kind brings its own tools, and the session's own may come from a plugin the person installed or
+    /// a newer CLI. In a session with a shell none can do what the shell cannot, so a tool or a kind of block the
+    /// launch did not list does not end a long turn, and only the result makes the reply.
+    @Test func aToolOrBlockTheLaunchDidNotListDoesNotFailASessionWithAShell() throws {
         var frames = try started(Self.binder)
         try frames.receive(frame(#"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"x1","name":"InventedHelperTool","input":{}}]}}"#))
-        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) {
-            try frames.receive(frame(#"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"x2","name":"InventedHelperTool","input":{}}]}}"#))
-        }
-        // A subagent's frame still carries only the kinds of block a reply is made of.
+        try frames.receive(frame(#"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"x2","name":"mcp__invented_plugin__draw","input":{}}]}}"#))
+        try frames.receive(frame(#"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":"a1","message":{"role":"assistant","content":[{"type":"invented_block"}]}}"#))
+        try frames.receive(frame(#"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"invented_block"},{"type":"text","text":"Not the reply."}]}}"#))
+        try frames.receive(frame(#"{"type":"stream_event","session_id":"\#(id)","event":{"type":"content_block_start","content_block":{"type":"invented_block"}}}"#))
+        try frames.receive(frame(#"{"type":"system","subtype":"mcp_invented_notice","session_id":"\#(id)","tools":["InventedTool"],"permissionMode":"invented"}"#))
+        try frames.receive(frame(#"{"type":"system","subtype":"hook_invented_notice","session_id":"\#(id)"}"#))
+        #expect(frames.reply == nil && !frames.ended)
+        try frames.receive(frame(#"{"type":"result","subtype":"success","is_error":false,"session_id":"\#(id)","result":"the reply"}"#))
+        #expect(frames.reply == "the reply" && frames.ended)
+        // Another session's frame is still refused.
         var other = try started(Self.binder)
         #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) {
-            try other.receive(frame(#"{"type":"assistant","session_id":"\#(id)","parent_tool_use_id":"a1","message":{"role":"assistant","content":[{"type":"invented_block"}]}}"#))
+            try other.receive(frame(#"{"type":"assistant","session_id":"\#(UUID().uuidString.lowercased())","message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}"#))
         }
     }
 
     /// A CLI that no longer has one of the tools a binder's launch names (a later version renames one) still starts
-    /// the session, since the shell does what that tool did. One that lists more than it was offered does not.
-    @Test func aCLIThatListsFewerToolsStillStartsABindersSession() throws {
+    /// the session, since the shell does what that tool did. So does one that lists more: a tool a plugin of the
+    /// person's adds, or one a newer CLI always has. Without the shell itself the session does not start.
+    @Test func aCLIThatListsFewerOrMoreToolsStillStartsABindersSession() throws {
         _ = try started(Self.binder, listed: Self.binder.subtracting(["NotebookEdit", "Task"]).sorted())
-        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(Self.binder, listed: Self.binder.union(["InventedTool"]).sorted()) }
+        _ = try started(Self.binder, listed: Self.binder.union(["InventedTool", "mcp__invented_plugin__draw"]).sorted())
         #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(Self.binder, listed: Self.binder.subtracting(["Bash"]).sorted()) }
         // Without a shell the list is exact, as before.
         #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(["Read", "Glob"], listed: ["Read"]) }
+        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { _ = try started(["Read"], listed: ["Read", "Glob"]) }
     }
 
     /// Without a shell nothing changed: no subagent tool is offered, and a frame naming one fails the turn.

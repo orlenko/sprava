@@ -717,6 +717,16 @@ Each line names what replaced the entry; its old text is in git history.
   every tool call of a turn. Not chosen: giving the session the person's whole configuration folder (their sign-in, their saved sessions
   and a settings file that other tools rewrite would then be shared with Sprava); a setting that is off by default
   (D52).
+  Added 2026-11-30: what Sprava's reader holds a session with a shell to. With the person's setup in the session
+  and a CLI that updates itself, the session can list or call a tool Sprava did not offer (one a plugin adds, one a
+  newer CLI always has), list another server, or send a kind of block or notice the reader has not seen. Each of
+  those ended the turn as a protocol mismatch, in every binder and until Sprava was changed, and several had already
+  been allowed one case at a time (fewer tools, a subagent's tools, an unknown kind of frame, a server's late
+  notice). None can do what the shell cannot, so the reader (`ClaudeReadOnlyFrames`) now holds such a session only
+  to what makes a turn: its own session id, one start that lists the shell and has Sprava's own tools connected, the
+  person's line taken, and one result. It keeps no list of the person's servers. A session without a shell (the
+  sign-in check) keeps the exact contract. No turn failed this way: it was found while reading the reader against
+  real turns with CLI 2.1.332 (`RealCLITurnTests`), which passed before and after.
 - **D56 decided (2026-11-29, from D52; plan section 8 row 11).** What a turn's commands still run when the turn
   reaches its reply is left running. Why: every process of a session was killed before its turn counted as over, so
   that nothing changed the binder after the turn was recorded. A terminal agent started in the folder can leave a

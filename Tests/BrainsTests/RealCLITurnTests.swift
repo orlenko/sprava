@@ -94,7 +94,7 @@ struct RealCLITurnTests {
             given["USER"] = String(cString: user.pw_name)
             let session = id
             launch = ClaudeReadOnlyTurn.Launch(executable: planned.executable, arguments: planned.arguments, environment: given, directory: planned.directory,
-                                               sessionID: session, tools: planned.tools, servers: planned.servers, secret: nil, appTools: tools,
+                                               sessionID: session, tools: planned.tools, secret: nil, appTools: tools,
                                                onSpawn: { proxy.authorize($0, session: session, gate: gate) })
             turn = ClaudeReadOnlyTurn(launch: launch, limits: try .init(inactivity: .seconds(240), overall: .seconds(600), terminationGrace: .seconds(2)))
         }
@@ -115,7 +115,7 @@ struct RealCLITurnTests {
         let child = try ClaudeTurnProcess(launch, resume: false)
         defer { child.signal(SIGKILL); _ = child.finish(); AgentContainment.sweep(session: launch.sessionID) }
         try launch.onSpawn(child.pid)
-        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: line, tools: launch.tools, servers: launch.servers, appTools: launch.appTools != nil)
+        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: line, tools: launch.tools, appTools: launch.appTools != nil)
         var decoder = try AgentJSONLines(maximumLineBytes: 2 * 1024 * 1024)
         var outgoing = try ClaudeInputFrames.userLine(line, sessionID: launch.sessionID), offset = 0
         var buffer = [UInt8](repeating: 0, count: 65536)

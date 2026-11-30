@@ -658,11 +658,26 @@ import Testing
         #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try free.receive(frame(#"{"type":"invented_future_frame"}"#)) }
     }
 
-    @Test func noAgentMayRunWithoutTheCLIsChecks() throws {
+    /// A session with a shell starts whatever the CLI calls its mode, and with a server the launch did not name: the
+    /// person's own sessions run with every permission, and the mode takes nothing from what the shell does
+    /// (decisions.md D52). One without a shell is held to the modes the launch can lead to and to the servers named.
+    @Test func aSessionWithAShellStartsWhateverItsModeAndWithoutOneItDoesNot() throws {
         let id = session.uuidString.lowercased()
         var withShell = ClaudeReadOnlyFrames(sessionID: session, original: "Tidy", tools: ["Bash"])
+        try withShell.receive(frame(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Bash"],"mcp_servers":[{"name":"invented","status":"connected"}],"permissionMode":"bypassPermissions"}"#))
+        #expect(withShell.initialized)
+        var without = ClaudeReadOnlyFrames(sessionID: session, original: "Tidy", tools: ["Read"])
         #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) {
-            try withShell.receive(frame(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Bash"],"mcp_servers":[],"permissionMode":"bypassPermissions"}"#))
+            try without.receive(frame(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Read"],"mcp_servers":[],"permissionMode":"bypassPermissions"}"#))
+        }
+        var served = ClaudeReadOnlyFrames(sessionID: session, original: "Tidy", tools: ["Read"])
+        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) {
+            try served.receive(frame(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Read"],"mcp_servers":[{"name":"invented","status":"connected"}],"permissionMode":"dontAsk"}"#))
+        }
+        // Sprava's own tools still have to be there and connected when the launch offered them.
+        var tools = ClaudeReadOnlyFrames(sessionID: session, original: "Tidy", tools: ["Bash"], appTools: true)
+        #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) {
+            try tools.receive(frame(#"{"type":"system","subtype":"init","session_id":"\#(id)","tools":["Bash"],"mcp_servers":[{"name":"sprava","status":"failed"}],"permissionMode":"default"}"#))
         }
     }
 

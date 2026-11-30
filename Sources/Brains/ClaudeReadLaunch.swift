@@ -341,7 +341,7 @@ package enum ClaudeReadLaunch {
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
         return ClaudeReadOnlyTurn.Launch(executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,
-                                        tools: Set((reach == nil ? [] : offered) + appNames), servers: Set(person.names), secret: reach == nil ? nil : credential,
+                                        tools: Set((reach == nil ? [] : offered) + appNames), secret: reach == nil ? nil : credential,
                                         appTools: appTools, onSpawn: onSpawn)
     }
 
