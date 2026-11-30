@@ -682,17 +682,22 @@ public actor ClaudeConversationRuntime {
         if failureReasons.count >= 64 { failureReasons.removeAll(); failureAccounts.removeAll() }
         failureReasons[request] = reason
         failureAccounts[request] = account
-        // "other" alone says nothing to look at later: the kind of error names no file or text of the person's.
-        let kind = reason == "other" ? " kind=\(Self.errorKind(error))" : ""
+        // "other" and "setup" alone say nothing to look at later: the kind of error names no file or text of the person's.
+        let kind = ["other", "setup"].contains(reason) ? " kind=\(Self.errorKind(error))" : ""
         AtomicFile.appendLine("\(ISOTime.string(Date())) claude turn outcome=failed reason=\(reason)\(kind)",
                               to: support.appendingPathComponent("runtime/jobs.log"))
     }
 
-    /// The error's type, and for Sprava's own refusals which one, whose names carry no data.
+    /// The error's type, and for Sprava's own refusals on a turn's way which one; these carry no data. Any other
+    /// error is named by its type with the types and module it sits in, and nothing of its value: a dozen types are
+    /// called `Refused`, and that word alone in the log of build 1522 did not say which had refused every turn.
     static func errorKind(_ error: Error) -> String {
         if let refused = error as? Refused { return "Refused.\(refused)" }
         if let refused = error as? ClaudeReadLaunch.Refused { return "ClaudeReadLaunch.\(refused)" }
-        return String(describing: type(of: error))
+        if let refused = error as? ClaudeReadAccount.Refused { return "ClaudeReadAccount.\(refused)" }
+        if let refused = error as? ClaudeReadConnections.Refused { return "ClaudeReadConnections.\(refused)" }
+        if let refused = error as? ClaudeConversationState.Refused { return "ClaudeConversationState.\(refused)" }
+        return String(reflecting: type(of: error))
     }
 
     static func failureCode(_ error: Error) -> String {
@@ -711,7 +716,8 @@ public actor ClaudeConversationRuntime {
             case .replacementRequired: return "replacement_required"
             }
         }
-        if error is ClaudeSetupFailure { return "setup" }
+        // The account check before a turn did not pass: the person is sent to the Assistant page.
+        if error is ClaudeSetupFailure || error is ClaudeReadAccount.Refused { return "setup" }
         if error as? Refused == .noQuota { return "no_quota" }
         if error as? Refused == .tokenMissing { return "token_missing" }
         if error as? Refused == .unavailable { return "binder_unavailable" }
