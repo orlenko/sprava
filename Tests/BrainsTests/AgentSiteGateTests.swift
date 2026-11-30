@@ -9,8 +9,11 @@ import Testing
         private let lock = NSLock(); private var value: Bool?
         var result: Bool? { lock.withLock { value } }
         func set(_ allowed: Bool) { lock.withLock { precondition(value == nil, "told twice"); value = allowed } }
+        /// Returns as soon as the connection is told. The gate's timeout fires from a timer on the shared dispatch
+        /// pool, and with the whole suite running at once that timer has arrived more than two seconds late (seen
+        /// twice on 2026-11-29), so the wait is long: only a connection never told at all takes that long.
         func wait() -> Bool? {
-            for _ in 0..<200 { if let result { return result }; usleep(10_000) }
+            for _ in 0..<3000 { if let result { return result }; usleep(10_000) }
             return result
         }
     }
