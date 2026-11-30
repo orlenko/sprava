@@ -100,6 +100,29 @@ if (SPRAVA_PRIVATE_TOKENS="$root/bad-tokens"; export SPRAVA_PRIVATE_TOKENS; comm
 else ok "malformed pattern: the commit is rejected"; fi
 git -C "$repo" reset -q --hard
 
+# 1b. Git can read one change two ways. Shown with no context it leaves a long shared ending out of the comparison,
+#     and in a file of many repeated lines the two readings can add a different number of lines (git 2.56, issue
+#     #793). The count the parsed diff is checked against is taken from the same reading, so such a change is
+#     scanned and committed like any other. The file is spelled from ten invented lines, one character each.
+spell() {
+    printf '%s\n' "$1" | fold -w 1 | awk '
+        BEGIN { split("    }||        }|        let value = 1|        check(value)|    func one() {|    func two() {|        return|}", line, "|") }
+        /[0-9]/ { print line[$0 + 1]; next }
+        { print "        old line " $0 }'
+}
+ending=7104878565440111103436611722182343054552851333874740084850264807883001631386112166251021112188678
+new_repo counts
+spell "65c4bcba$ending" > "$repo/shape.txt"
+git -C "$repo" add shape.txt && commit "Shape"
+{ echo "        check(value)"; echo "added invented_sentinel_7"; spell "444$ending"; } > "$repo/shape.txt"
+git -C "$repo" add shape.txt
+if commit "Reshaped, with a token"; then bad "two readings: a commit with a private token was accepted"
+elif grep -q 'shape.txt:2$' "$root/err" && ! grep -q invented_sentinel "$root/err"; then ok "two readings: the token on shape.txt:2 is found, its text withheld"
+else bad "two readings: rejected, but not by file and line alone: $(head -1 "$root/err")"; fi
+spell "4444$ending" > "$repo/shape.txt"
+git -C "$repo" add shape.txt
+if commit "Reshaped"; then ok "two readings: a clean change passes"; else bad "two readings: a clean change was rejected: $(head -1 "$root/err")"; fi
+
 # Binary content and files marked -diff are scanned too, by file name.
 printf 'header\000\001\002 invented_sentinel_7 \377\n' > "$repo/blob.bin"
 git -C "$repo" add blob.bin
