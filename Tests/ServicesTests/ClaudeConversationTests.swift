@@ -287,8 +287,16 @@ import Testing
     @Test func anUnexplainedFailureNamesItsKindAndNoData() {
         #expect(ClaudeConversationRuntime.errorKind(ClaudeConversationRuntime.Refused.notConnected) == "Refused.notConnected")
         #expect(ClaudeConversationRuntime.errorKind(ClaudeReadLaunch.Refused.unsafeHome) == "ClaudeReadLaunch.unsafeHome")
+        #expect(ClaudeConversationRuntime.errorKind(ClaudeReadAccount.Refused.firstPartySubscriptionRequired) == "ClaudeReadAccount.firstPartySubscriptionRequired")
+        #expect(ClaudeConversationRuntime.errorKind(ClaudeReadConnections.Refused.changed) == "ClaudeReadConnections.changed")
+        #expect(ClaudeConversationRuntime.errorKind(ClaudeConversationState.Refused.workerStillPresent) == "ClaudeConversationState.workerStillPresent")
+        // Another type is named with the types around it, since many share a last name, and without its value.
+        #expect(ClaudeConversationRuntime.errorKind(TurnHistory.Refused.unreadable("/invented/private/name")) == "BinderStore.TurnHistory.Refused")
         struct InventedError: Error { let path = "/invented/private/name" }
-        #expect(ClaudeConversationRuntime.errorKind(InventedError()) == "InventedError")
+        let invented = ClaudeConversationRuntime.errorKind(InventedError())
+        #expect(invented.contains("InventedError") && !invented.contains("/invented"))
+        // A failed account check sends the person to the Assistant page, and the log still says what failed.
+        #expect(ClaudeConversationRuntime.failureCode(ClaudeReadAccount.Refused.firstPartySubscriptionRequired) == "setup")
     }
 
     @Test func aFolderACommandClosedIsReopenedSoItsTurnIsStillRecorded() async throws {
