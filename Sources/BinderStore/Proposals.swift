@@ -475,6 +475,17 @@ public enum ProposalStore {
         }
     }
 
+    /// One card's file digest, as `list` gives it: nil when there is no such card, when its file is unreadable or not
+    /// a regular file, or when it holds another id. Only that file is read. A caller asking about one card must not
+    /// read and parse every card in the binder: asked once per waiting file, on the command queue, that held the
+    /// queue for minutes in a binder with many cards.
+    public static func digest(of id: String, in folder: URL) -> String? {
+        guard isValidID(id), let dir = try? checkedDir(folder, create: false),
+              case .ok(let data) = SafeFile.read(dir.appendingPathComponent("\(id).json")),
+              case .object(let o)? = try? JSONParser.parse(data).value, o["id"]?.stringValue == id else { return nil }
+        return digest(data)
+    }
+
     public static func load(_ id: String, in folder: URL, expectedDigest: String?) throws -> Proposal {
         guard isValidID(id) else { throw BadID() }
         // Never through a link and never blocking on a FIFO: only a regular file in the binder is a card (§3.6).
