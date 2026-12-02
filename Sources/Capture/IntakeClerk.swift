@@ -15,7 +15,7 @@ extension IntakeWatcher {
             // A binder that cannot be looked at now (its volume away, a card unreadable) says nothing about the card:
             // the reading waits, never counted kept.
             guard Teka.read(folder).isAdopted, CaptureInbox.cardsReadable(in: ProposalStore.dir(folder)) else { continue }
-            guard ProposalStore.list(in: folder).contains(where: { $0.0.id == e.card && $0.0.state == "proposed" }) else {
+            guard (try? ProposalStore.load(e.card, in: folder, expectedDigest: nil))?.state == "proposed" else {
                 e.state = "kept"
                 try? store.save(e)
                 continue

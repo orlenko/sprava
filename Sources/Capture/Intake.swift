@@ -314,8 +314,11 @@ public struct IntakeWatcher: Sendable {
                     } else {
                         // One waiting for a decision, once its document has been filed some other way, goes too. Its own
                         // recorded digests say so with no file read; a card Sprava did not record is left to the person.
-                        if let id = e.card, let waited = waiting.first(where: { $0.id == id }), commands.isTrusted(id, in: row.folder),
-                           Self.isFiled(card: waited, filed: filed, filedKeys: filedKeys, messageKey: messageKey) {
+                        // What is filed is compared first, from memory: the trust check reads the card's file, and only
+                        // a card about to be withdrawn needs it.
+                        if let id = e.card, let waited = waiting.first(where: { $0.id == id }),
+                           Self.isFiled(card: waited, filed: filed, filedKeys: filedKeys, messageKey: messageKey),
+                           commands.isTrusted(id, in: row.folder) {
                             let reason = Self.isFiled(card: waited, filed: filed) ? "an exact copy is already filed"
                                 : "the same email (same headers and body) is already filed"
                             guard withdraw(id, in: row.folder, deviceID: commands.deviceID, now: now, reason: reason) else {
@@ -558,14 +561,16 @@ public struct IntakeWatcher: Sendable {
     /// the person approved keeps both.
     @discardableResult
     func withdraw(_ id: String, in folder: URL, deviceID: String, now: Date, reason: String = "the file in intake/ changed or is gone") -> Bool {
-        if let (proposal, _) = ProposalStore.list(in: folder).first(where: { $0.0.id == id }), proposal.state == "proposed" {
+        // The one card, by its own file: a pass that withdraws many cards must not read every card for each of them.
+        func stored() -> Proposal? { try? ProposalStore.load(id, in: folder, expectedDigest: nil) }
+        if let proposal = stored(), proposal.state == "proposed" {
             guard (try? BinderWrite.reject(proposal, in: folder, reason: reason, deviceID: deviceID, now: now)) != nil else {
                 return false
             }
         }
         // A card the person approved filed the document: its reading, and a careful reading it asked for, still stand
         // (the brain's queue takes applied cards). Only a card withdrawn or rejected retires them.
-        if ProposalStore.list(in: folder).first(where: { $0.0.id == id })?.0.state == "applied" { return true }
+        if stored()?.state == "applied" { return true }
         let readings = IntakeReadings(support: support)
         if var e = readings.forCard(id), e.state != "gone" {
             e.state = "gone"
