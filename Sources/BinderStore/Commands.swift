@@ -103,15 +103,16 @@ public struct Commands: Sendable {
 
     /// Whether the binder holds this card exactly as Sprava last wrote it.
     public func isTrusted(_ id: String, in folder: URL) -> Bool {
-        guard let recorded = try? recordedDigests(id, in: folder) else { return false }
-        return ProposalStore.list(in: folder).contains { $0.0.id == id && recorded.contains($0.1) }
+        guard let recorded = try? recordedDigests(id, in: folder), !recorded.isEmpty,
+              let current = ProposalStore.digest(of: id, in: folder) else { return false }
+        return recorded.contains(current)
     }
 
     /// A stored card as Sprava last wrote it (architecture 4.6). Throws `ProposalStore.Tampered` when no digest was
     /// recorded for it or its bytes differ from the recorded ones: what another program wrote is never built on.
     public func loadTrusted(_ id: String, in folder: URL) throws -> Proposal {
         let recorded = try recordedDigests(id, in: folder)
-        let current = ProposalStore.list(in: folder).first { $0.0.id == id }?.1
+        let current = ProposalStore.digest(of: id, in: folder)
         guard let expected = recorded.first(where: { $0 == current }) ?? recorded.first else { throw ProposalStore.Tampered(id: id) }
         return try ProposalStore.load(id, in: folder, expectedDigest: expected)
     }
