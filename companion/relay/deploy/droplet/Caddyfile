@@ -1,0 +1,25 @@
+# Two sites on one server: the relay's API and, if you serve it yourself, the web app (docs/companion.md
+# sections 8, 9 and 13). Replace both host names with your own; Caddy gets their certificates by itself once
+# their DNS records point at this server. Each name serves only what is here.
+
+# The relay. It answers only under /v0/ and serves no pages.
+relay.example.org {
+	reverse_proxy 127.0.0.1:8080
+}
+
+# The web app: the static files of `npm run build` in companion/web (its dist/ folder), copied to the folder
+# below. This name must serve nothing else, because every page on one origin can use the keys the app keeps in
+# the browser. It is the relay's SPRAVA_WEB_ORIGIN.
+companion.example.org {
+	root * /srv/sprava-companion
+	file_server
+	header {
+		# The app's service worker keeps the pages for offline use; the server is asked each time whether
+		# they changed, so a new build is picked up.
+		Cache-Control "no-cache"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+}
