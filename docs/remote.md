@@ -1,6 +1,6 @@
 # Remote access: the binders from another device
 
-Status: decided 2026-12-03 (decisions.md D60); nothing is built yet. Examples are invented.
+Status: decided 2026-12-03 (decisions.md D60); the first step (section 4) is built. Examples are invented.
 
 ## 1. What it is for
 
@@ -25,7 +25,8 @@ phone or laptop ── the private network (Tailscale) ──> `tailscale serve`
 - The runtime listens on the Mac's loopback address only, and only when the person turned remote access on in
   Settings. It never listens on another address, and Sprava opens nothing to the public internet.
 - The person's Tailscale publishes that port inside their tailnet with `tailscale serve`, which also provides
-  HTTPS and the name. Sprava shows the command to run; it does not drive Tailscale. Tailscale Funnel, which
+  HTTPS and the name. Sprava shows the command to run; it does not drive Tailscale. When the person asks, Settings
+  fills in the Mac's name and the login from `tailscale status`, which changes nothing. Tailscale Funnel, which
   publishes to the internet, is not used: a request that arrives without a tailnet identity is refused (section 3).
 - The listener is in the runtime, next to the door the app uses, because every request needs the routing that door
   has: the mail connection, then the conversation, then the single writer (`XPCService.handle`). The server's code
