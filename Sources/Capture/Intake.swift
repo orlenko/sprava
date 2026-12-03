@@ -366,10 +366,8 @@ public struct IntakeWatcher: Sendable {
                         if let id = e.card, let waited = waiting.first(where: { $0.id == id }),
                            Self.isFiled(card: waited, filed: filed, filedKeys: filedKeys, messageKey: messageKey),
                            commands.isTrusted(id, in: row.folder) {
-                            let reason = Self.isFiled(card: waited, filed: filed) ? "an exact copy is already filed"
-                                : "the same email (same headers and body) is already filed"
                             worked += 1
-                            guard withdraw(id, in: row.folder, deviceID: commands.deviceID, now: now, reason: reason) else {
+                            guard withdraw(id, in: row.folder, deviceID: commands.deviceID, now: now) else {
                                 next[file.name] = entry
                                 continue
                             }
@@ -616,17 +614,25 @@ public struct IntakeWatcher: Sendable {
         return followed
     }
 
-    /// Withdraws the card of an intake file that changed or went. True once it no longer waits; false when it could
-    /// not be withdrawn now (the binder cannot be written), so the cursor keeps following it and tries again. Its
-    /// reading, the clerk's included, goes with it, and a careful reading it asked for is no longer waited for; a card
-    /// the person approved keeps both.
+    /// Withdraws the card of an intake file that changed or went, or whose document is filed already. True once it no
+    /// longer waits; false when it could not be withdrawn now (the binder cannot be written), so the cursor keeps
+    /// following it and tries again. A card Sprava recorded is removed, never kept as rejected (the owner,
+    /// 2026-12-03): Sprava made it and takes it back by itself, and a binder whose working files are rewritten in bulk
+    /// kept hundreds of such cards from each rewrite, for good. A card Sprava cannot vouch for is not its own to
+    /// remove: that one is rejected and stays. The reading, the clerk's included, goes with the card, and a careful
+    /// reading it asked for is no longer waited for; a card the person approved or rejected stays, and an approved
+    /// one keeps both.
     @discardableResult
-    func withdraw(_ id: String, in folder: URL, deviceID: String, now: Date, reason: String = "the file in intake/ changed or is gone") -> Bool {
+    func withdraw(_ id: String, in folder: URL, deviceID: String, now: Date) -> Bool {
         // The one card, by its own file: a pass that withdraws many cards must not read every card for each of them.
         func stored() -> Proposal? { try? ProposalStore.load(id, in: folder, expectedDigest: nil) }
         if let proposal = stored(), proposal.state == "proposed" {
-            guard (try? BinderWrite.reject(proposal, in: folder, reason: reason, deviceID: deviceID, now: now)) != nil else {
-                return false
+            let commands = Commands(support: support, deviceID: deviceID)
+            if commands.isTrusted(id, in: folder) {
+                guard (try? BinderWrite.discard(id, in: folder, commands: commands)) != nil else { return false }
+            } else {
+                let reason = "the file in intake/ changed or is gone"
+                guard (try? BinderWrite.reject(proposal, in: folder, reason: reason, deviceID: deviceID, now: now)) != nil else { return false }
             }
         }
         // A card the person approved filed the document: its reading, and a careful reading it asked for, still stand

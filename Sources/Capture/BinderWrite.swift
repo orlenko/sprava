@@ -3,8 +3,8 @@ import BinderStore
 import Foundation
 import SpravaKit
 
-/// The one way the capture layer writes into a binder: saving a card, rejecting (withdrawing) one, rewriting one
-/// Sprava wrote, or taking back one it saved but could not trust. Every write first reads the binder again, right
+/// The one way the capture layer writes into a binder: saving a card, rejecting (withdrawing) one, removing one that
+/// Sprava made and takes back, rewriting one Sprava wrote, or taking back one it saved but could not trust. Every write first reads the binder again, right
 /// then: it must be adopted, its writes must not be blocked, and this Mac must own it (mvp.md feature 1). A binder
 /// that became another Mac's, or blocked, since the work was planned is never written; the write throws, and the
 /// work that needed it stays owed.
@@ -32,6 +32,14 @@ enum BinderWrite {
     static func reject(_ card: Proposal, in folder: URL, reason: String?, deviceID: String, now: Date) throws {
         try check(folder, deviceID: deviceID)
         try TekaStore(folder: folder).reject(card, reason: reason, now: now)
+    }
+
+    /// Removes a card that still waits, and the digest Sprava recorded for it; a card already applied or decided is
+    /// left as it is. A digest that cannot be forgotten now is no failure: it belongs to no card.
+    static func discard(_ id: String, in folder: URL, commands: Commands) throws {
+        try check(folder, deviceID: commands.deviceID)
+        try TekaStore(folder: folder).discard(id)
+        if (try? ProposalStore.load(id, in: folder, expectedDigest: nil)) == nil { try? commands.forgetProposals([id], in: folder) }
     }
 
     @discardableResult
