@@ -4,7 +4,8 @@
 #
 #   docker compose up -d --build
 #
-# The relay listens only on the server's own loopback address; the Caddyfile beside this file publishes it.
+# The relay listens only on the server's own loopback address; the Caddyfile beside this file publishes it, or
+# `nginx.conf` on a server that already runs nginx.
 services:
   relay:
     build:
@@ -14,7 +15,9 @@ services:
     # Exactly one instance: rate limits and the creation lock live in its memory (spec section 7). Never scale it.
     env_file: relay.env
     ports:
-      - "127.0.0.1:8080:8080"
+      # The server's port. When another service already has 8080, put SPRAVA_RELAY_PORT=<a free port> in a file
+      # named `.env` beside this one (ignored by git here), and name the same port in the web server's site.
+      - "127.0.0.1:${SPRAVA_RELAY_PORT:-8080}:8080"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/v0/health"]

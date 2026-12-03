@@ -106,10 +106,11 @@ them in the control panel, with the secrets as encrypted variables), and create 
 `/v0/health`. The relay talks to Spaces path-style and does not rely on conditional writes, which Spaces
 ignores (spec section 6).
 
-**A server of your own behind Caddy**, as another: [`deploy/droplet/`](deploy/droplet/) holds a Compose file
-that builds and runs the one container on the server's loopback address, an example of its settings
-(`relay.env.example`; your own `relay.env` beside it is ignored by git), and a Caddyfile with two sites: the
-relay's API, and the web app's static files for a person who serves the app themselves. On the server:
+**A server of your own behind Caddy or nginx**, as another: [`deploy/droplet/`](deploy/droplet/) holds a Compose
+file that builds and runs the one container on the server's loopback address, an example of its settings
+(`relay.env.example`; your own `relay.env` beside it is ignored by git), and the same two sites written twice, as
+a Caddyfile and as `nginx.conf`: the relay's API, and the web app's static files for a person who serves the app
+themselves. On the server:
 
 ```sh
 git clone https://github.com/<the repository>.git sprava && cd sprava
@@ -120,9 +121,23 @@ docker compose up -d --build
 curl -s http://127.0.0.1:8080/v0/health
 ```
 
+When another service on the server already has port 8080, put `SPRAVA_RELAY_PORT=<a free port>` in a file named
+`.env` beside the Compose file before `docker compose up`, and use that port in the health check and in the web
+server's site.
+
 Then put the two sites of the Caddyfile, with your own host names, into the server's Caddy configuration and
-reload it. To serve the web app from the same server, build it from the same commit, on any machine with Node 26
-or later, and copy its output to the folder the Caddyfile names:
+reload it. On a server that runs nginx, use `nginx.conf` instead. Caddy gets its certificates by itself; with
+nginx, enable the first `server` block alone (port 80), get one certificate for both names, then enable the rest:
+
+```sh
+mkdir -p /var/www/letsencrypt
+certbot certonly --webroot -w /var/www/letsencrypt --cert-name sprava-companion \
+    --deploy-hook 'systemctl reload nginx' -d relay.example.org -d companion.example.org
+```
+
+To serve the web app from the same server, build it from the same commit, in a clone of the repository (the
+build reads the commit from git), on any machine with Node 26 or later, and copy its output to the folder the
+site names:
 
 ```sh
 cd companion/web && npm ci && npm run build      # SPRAVA_RELEASE=<tag> before it, when building a release
@@ -132,8 +147,9 @@ rsync -a --delete dist/ <the server>:/srv/sprava-companion/
 A server that holds both the relay and the web app gives up one protection of the design: the relay's host then
 also serves the code that holds the keys (docs/companion.md principle 2). Anyone who takes over that server can
 change that code and read what a phone decrypts. Publishing the web app through GitHub Pages under the same
-host name keeps the two apart. The recipe has been read against Compose's and Caddy's documentation; it has not
-been run on a server yet.
+host name keeps the two apart. The Compose file and the nginx sites have run on one server (Ubuntu, nginx 1.28,
+Compose v5, an S3-compatible bucket) up to the relay's health answer and the web app's pages; claiming and pairing
+against it, and the Caddyfile, have not been run yet.
 
 ## Crashes and late writes
 
