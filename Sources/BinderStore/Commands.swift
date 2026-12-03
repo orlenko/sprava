@@ -95,6 +95,18 @@ public struct Commands: Sendable {
         }
     }
 
+    /// Forgets the digests recorded for cards Sprava removed, so its record does not keep an entry for every card
+    /// there ever was. A card with none recorded is no error, and nothing is written when nothing changes.
+    public func forgetProposals(_ ids: [String], in folder: URL) throws {
+        guard !ids.isEmpty else { return }
+        try withDigestsLock {
+            var digests = try loadDigests()
+            let before = digests.count
+            for id in ids { for f in [folder, folder.standardizedFileURL] { digests[key(f, id)] = nil } }
+            if digests.count != before { try saveDigests(digests) }
+        }
+    }
+
     /// The digests recorded for a card, under its folder as given and standardized; empty when none was recorded.
     func recordedDigests(_ id: String, in folder: URL) throws -> [String] {
         let digests = try loadDigests()
