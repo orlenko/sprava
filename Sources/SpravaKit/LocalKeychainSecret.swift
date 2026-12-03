@@ -59,6 +59,20 @@ package struct LocalKeychainSecret: Sendable {
         return status == errSecMissingEntitlement ? write(protected: false) : status
     }
 
+    /// Adds an item and never changes one that is there: `errSecDuplicateItem` then. Never asks.
+    package func insert(_ data: Data, account: String) -> OSStatus {
+        guard !service.isEmpty, !account.isEmpty else { return errSecParam }
+        func insert(protected: Bool) -> OSStatus {
+            var item = query(account: account, protected: protected, allowInteraction: false)
+            item[kSecValueData as String] = data
+            item[kSecAttrLabel as String] = label
+            if protected { item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+            return operations.add(item)
+        }
+        let status = insert(protected: true)
+        return status == errSecMissingEntitlement ? insert(protected: false) : status
+    }
+
     private func query(account: String, protected: Bool, allowInteraction: Bool) -> [String: Any] {
         let context = LAContext(); context.interactionNotAllowed = !allowInteraction
         return [kSecClass as String: kSecClassGenericPassword,

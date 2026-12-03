@@ -111,25 +111,52 @@ private func relay(_ origin: String = "https://relay.example") throws -> Compani
 }
 
 @Test func keychainUsesLocalProtectedImmutableItemsAndDoesNotTreatReadFailureAsAbsence() throws {
-    let keychain = CompanionKeychain(calls: .init(read: { query in
-        let q = query as! [String: Any]
-        #expect(q[kSecAttrSynchronizable as String] as? Bool == false)
-        #expect(q[kSecUseDataProtectionKeychain as String] as? Bool == true)
-        #expect((q[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true)
-        return (errSecInteractionNotAllowed, nil)
-    }, add: { query in
-        let q = query as! [String: Any]
-        #expect(q[kSecAttrSynchronizable as String] as? Bool == false)
-        #expect(q[kSecUseDataProtectionKeychain as String] as? Bool == true)
-        #expect((q[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true)
-        #expect(q[kSecAttrAccessible as String] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
-        return errSecDuplicateItem
-    }))
-    #expect(throws: CompanionCredentialError.unavailable) { try keychain.read(account: "invented") }
-    #expect(try keychain.insert(account: "invented", bytes: Data([1])) == false)
-    let missing = CompanionKeychain(calls: .init(read: { _ in (errSecItemNotFound, nil) }, add: { _ in errSecNotAvailable }))
-    #expect(try missing.read(account: "invented") == nil)
-    #expect(throws: CompanionCredentialError.unavailable) { try missing.insert(account: "invented", bytes: Data([1])) }
-    let wrong = CompanionKeychain(calls: .init(read: { _ in (errSecSuccess, nil) }, add: { _ in errSecSuccess }))
-    #expect(throws: CompanionCredentialError.unavailable) { try wrong.read(account: "invented") }
+    let first = Data("invented-first".utf8), second = Data("invented-second".utf8)
+    // A provisioned app: the data-protection Keychain only. An item is written once.
+    let provisioned = InventedKeychain()
+    #expect(try provisioned.store.read(account: "invented") == nil)
+    #expect(try provisioned.store.insert(account: "invented", bytes: first))
+    #expect(try provisioned.store.insert(account: "invented", bytes: second) == false)
+    #expect(try provisioned.store.read(account: "invented") == first)
+    #expect(provisioned.calls.allSatisfy { $0.protected } && provisioned.login.isEmpty)
+
+    // A locked or failing Keychain is no absence, and no reason to look elsewhere.
+    for refusal in [errSecInteractionNotAllowed, errSecNotAvailable, errSecAuthFailed] {
+        let locked = InventedKeychain(); locked.protectedStatus = refusal
+        #expect(throws: CompanionCredentialError.unavailable) { try locked.store.read(account: "invented") }
+        #expect(throws: CompanionCredentialError.unavailable) { try locked.store.insert(account: "invented", bytes: first) }
+        #expect(throws: CompanionCredentialError.unavailable) { try locked.store.remove(account: "invented") }
+        #expect(locked.calls.allSatisfy { $0.protected })
+    }
+    let wrong = InventedKeychain()
+    #expect(try wrong.store.insert(account: "invented", bytes: first))
+    wrong.readGivesNothing = true
+    #expect(throws: CompanionCredentialError.unavailable) { try wrong.store.read(account: "invented") }
+    #expect(throws: CompanionCredentialError.invalid) { try wrong.store.insert(account: "large", bytes: Data(count: 4097)) }
+}
+
+/// The background part is signed without the entitlement the data-protection Keychain asks for. Its store refused the
+/// first key, so connecting a relay failed before anything was sent. The keys go where Sprava's other secrets go then.
+@Test func aMacWithoutTheEntitlementKeepsThePhoneListsKeysInItsLoginKeychain() throws {
+    let first = Data("invented-first".utf8), second = Data("invented-second".utf8)
+    let keychain = InventedKeychain(); keychain.protectedStatus = errSecMissingEntitlement
+    #expect(try keychain.store.read(account: "invented") == nil)
+    #expect(try keychain.store.insert(account: "invented", bytes: first))
+    #expect(keychain.login["invented"] == first && keychain.protected.isEmpty)
+    // Still written once, and found again by a store made anew, as after a restart.
+    #expect(try keychain.store.insert(account: "invented", bytes: second) == false)
+    #expect(try keychain.store.read(account: "invented") == first)
+    #expect(try keychain.store.read(account: "another") == nil)
+    try keychain.store.remove(account: "invented")
+    #expect(keychain.login.isEmpty)
+    #expect(try keychain.store.read(account: "invented") == nil)
+    try keychain.store.remove(account: "invented")
+
+    // A login Keychain that is locked refuses; it is never taken for an empty one.
+    #expect(try keychain.store.insert(account: "invented", bytes: first))
+    keychain.loginStatus = errSecInteractionNotAllowed
+    #expect(throws: CompanionCredentialError.unavailable) { try keychain.store.read(account: "invented") }
+    #expect(throws: CompanionCredentialError.unavailable) { try keychain.store.insert(account: "other", bytes: first) }
+    #expect(throws: CompanionCredentialError.unavailable) { try keychain.store.remove(account: "invented") }
+    #expect(keychain.login["invented"] == first)
 }

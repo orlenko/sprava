@@ -50,6 +50,7 @@ import Testing
                     guard status == errSecSuccess else { return status }
                     let key = query[kSecAttrAccount as String] as! String
                     if self.duplicateOnAdd { self.values[key] = Data("other invented writer".utf8); return errSecDuplicateItem }
+                    if self.values[key] != nil { return errSecDuplicateItem }
                     self.values[key] = query[kSecValueData as String] as? Data
                     return errSecSuccess
                 }
@@ -123,6 +124,26 @@ import Testing
         let chosen = Data("invented-chosen-password".utf8)
         #expect(keychain.storage().write(chosen, account: "account") == errSecSuccess)
         #expect(keychain.storage().read(account: "account").1 == chosen)
+    }
+
+    @Test func anInsertWritesOnceAndFallsBackAsAWriteDoes() {
+        let first = Data("invented-first".utf8)
+        // Without the entitlement the item goes to the login Keychain, once, and is found there.
+        let keychain = Keychain(); keychain.protectedStatus = errSecMissingEntitlement; keychain.readFindsNothing = true
+        #expect(keychain.storage().insert(first, account: "account") == errSecSuccess)
+        #expect(keychain.storage().insert(Data("invented-second".utf8), account: "account") == errSecDuplicateItem)
+        #expect(keychain.storage().read(account: "account").1 == first)
+        #expect(keychain.calls.contains { !$0.protected } && keychain.calls.allSatisfy { !$0.interactive })
+        // A provisioned app stays in the data-protection Keychain.
+        let provisioned = Keychain()
+        #expect(provisioned.storage().insert(first, account: "account") == errSecSuccess)
+        #expect(provisioned.storage().insert(first, account: "account") == errSecDuplicateItem)
+        #expect(provisioned.calls.allSatisfy { $0.protected })
+        // A locked Keychain is a refusal, never a reason to write elsewhere.
+        let locked = Keychain(); locked.protectedStatus = errSecInteractionNotAllowed
+        #expect(locked.storage().insert(first, account: "account") == errSecInteractionNotAllowed)
+        #expect(locked.calls.allSatisfy { $0.protected })
+        #expect(locked.storage().insert(first, account: "") == errSecParam)
     }
 
     @Test func anEmptyAccountNeverBecomesAWildcard() {
