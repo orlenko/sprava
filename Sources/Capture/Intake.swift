@@ -64,6 +64,11 @@ public struct IntakeWatcher: Sendable {
         public var cursorUnreadable = false
         /// Intake folders that exist but could not be listed: their cards and their cursor were kept as they are.
         public var unreadableFolders = 0
+        /// The pass stopped at its time limit with files still to card or cards still to withdraw: they are as the
+        /// cursor had them, for the next step.
+        public var unfinished = false
+        /// The cursor is not what it was before the pass: a step that stopped unfinished still got somewhere.
+        public var changed = false
 
         package init() {}
     }
@@ -164,7 +169,21 @@ public struct IntakeWatcher: Sendable {
         /// By file: the key of each message in intake (`messageFiles`) that has one.
         public var messageKeys: [String: String] = [:]
         public var readings: [String: IntakeReading] = [:]
+        /// By file: what code finds in its reading (dates, amounts, references), for its card. Finding the dates in a
+        /// long text takes a noticeable part of a second, so it is done here, off the command queue.
+        public var facts: [String: Facts] = [:]
         public init() {}
+
+        /// The facts of one reading, with the day its relative dates were resolved from.
+        public struct Facts: Sendable {
+            public var anchor: CalendarDate
+            public var json: JSONValue
+        }
+    }
+
+    /// The day a reading's dates are resolved from: the day its header gives, else today.
+    static func anchor(_ reading: IntakeReading, now: Date) -> CalendarDate {
+        IntakeReading.day(ofHeader: reading.date) ?? CalendarDate.today(now: now)
     }
 
     /// Reads the files the next scan would card: they held still since the last scan and have no card yet, or
@@ -172,7 +191,7 @@ public struct IntakeWatcher: Sendable {
     /// call; the rest wait for the next one. The runtime passes the located
     /// helper; a missing one holds each file with a card that says so.
     public func prepare(binders: [ShelfRow], deviceID: String, reader: ExtractHelper.Reader, read: Bool = true,
-                        budget: TimeInterval = 240) -> Prepared {
+                        budget: TimeInterval = 240, now: Date = Date()) -> Prepared {
         // A cursor that cannot be read names no file as held still: nothing is read (scan reports it).
         guard let state = try? load() else { return Prepared() }
         let started = Date()
@@ -205,8 +224,13 @@ public struct IntakeWatcher: Sendable {
                 let attachments = c.attachments.map { row.folder.appendingPathComponent("intake/" + $0) }
                 for url in [file] + attachments { out.digests[url.path] = Self.digest(of: url) }
                 if read {
-                    out.readings[file.path] = IntakeReading.read(file, in: row.folder, attachments: Self.readable(attachments, of: c.name),
-                                                                 channel: c.channel, reader: reader)
+                    let reading = IntakeReading.read(file, in: row.folder, attachments: Self.readable(attachments, of: c.name),
+                                                     channel: c.channel, reader: reader)
+                    out.readings[file.path] = reading
+                    if reading.held == nil, !reading.text.isEmpty {
+                        let anchor = Self.anchor(reading, now: now)
+                        out.facts[file.path] = Prepared.Facts(anchor: anchor, json: IntakeFacts.of(reading, anchor: anchor).json)
+                    }
                 }
             }
         }
@@ -223,16 +247,31 @@ public struct IntakeWatcher: Sendable {
 
     /// One pass over the binders this Mac manages. With `requireReading`, a file is carded only once `prepare`
     /// has read it, so every card shows what the file says.
+    ///
+    /// With a `budget`, the pass is one step: once it has made or withdrawn a card and that many seconds have gone,
+    /// every file not yet looked at stays as the cursor has it, and the result says `unfinished`. The caller runs
+    /// the next step after letting the command queue go, so some hundreds of files changing together never hold the
+    /// queue, and with it the app's requests and every other job that writes, for minutes.
     public func scan(binders: [ShelfRow], commands: Commands, now: Date = Date(), prepared: Prepared = Prepared(),
-                     requireReading: Bool = false) -> ScanResult {
+                     requireReading: Bool = false, budget: TimeInterval? = nil) -> ScanResult {
         var result = ScanResult()
         guard let state = try? load() else {
             result.cursorUnreadable = true
             return result
         }
+        let started = Date()
+        // Cards made and withdrawals tried in this step: the limit applies only after the first, so every step
+        // gets somewhere however long the binder's cards take to read.
+        var worked = 0
+        func spent() -> Bool {
+            guard let budget, worked > 0 else { return false }
+            return Date().timeIntervalSince(started) > budget
+        }
         // Binders not scanned this time keep their state, so a binder briefly missing is never carded again.
         var kept = state
         for row in binders where row.teka.isAdopted && !row.teka.writesBlocked && Owner.device(of: row.folder) == commands.deviceID {
+            // A binder not reached in this step keeps its state, as one not scanned does.
+            if spent() { result.unfinished = true; continue }
             let key = row.folder.standardizedFileURL.path
             var seen = state[key] ?? [:]
             var next: [String: Seen] = [:]
@@ -254,6 +293,12 @@ public struct IntakeWatcher: Sendable {
             let messageKey = { (name: String) in prepared.messageKeys[row.folder.appendingPathComponent("intake/" + name).path] }
             for file in files {
                 var entry = seen.removeValue(forKey: file.name)
+                // Out of time: a file the cursor knows stays exactly as it has it. One it does not know costs nothing.
+                if let e = entry, spent() {
+                    result.unfinished = true
+                    next[file.name] = e
+                    continue
+                }
                 if let e = entry, e.size == file.size, e.mtime == file.mtime {
                     if e.card == nil {
                         // A copy of a document already filed, by its bytes or as the same email, needs no decision from
@@ -291,6 +336,7 @@ public struct IntakeWatcher: Sendable {
                         // exactly the files there now: the message and every attachment, each by its digest (one that
                         // changed, or was added or removed, makes it stale). One it cannot vouch for could never be
                         // approved, so it is withdrawn and the file carded again.
+                        worked += 1
                         if let existing = matching.first(where: {
                             commands.isTrusted($0.id, in: row.folder) && Self.filesSame($0, file: file, sha: sha, digests: prepared.digests, in: row.folder)
                         }) {
@@ -302,7 +348,8 @@ public struct IntakeWatcher: Sendable {
                             // A stale card that cannot be withdrawn now is never left beside a new one: the file waits.
                             let cleared = matching.map { withdraw($0.id, in: row.folder, deviceID: commands.deviceID, now: now) }
                             guard !cleared.contains(false) else { next[file.name] = entry; continue }
-                            entry?.card = card(file, sha: sha, reading: reading, digests: prepared.digests, in: row, commands: commands, now: now)
+                            entry?.card = card(file, sha: sha, reading: reading, facts: prepared.facts[path], digests: prepared.digests,
+                                               in: row, commands: commands, now: now)
                             if let made = entry?.card, let sha {
                                 result.carded += 1
                                 if reading?.held != nil { result.held += 1 }
@@ -321,6 +368,7 @@ public struct IntakeWatcher: Sendable {
                            commands.isTrusted(id, in: row.folder) {
                             let reason = Self.isFiled(card: waited, filed: filed) ? "an exact copy is already filed"
                                 : "the same email (same headers and body) is already filed"
+                            worked += 1
                             guard withdraw(id, in: row.folder, deviceID: commands.deviceID, now: now, reason: reason) else {
                                 next[file.name] = entry
                                 continue
@@ -342,6 +390,7 @@ public struct IntakeWatcher: Sendable {
                     // the old bytes is withdrawn; its digest would be refused on approval anyway.
                     if let old = entry?.card {
                         // Until its old card is withdrawn, the entry keeps following it (and tries again next scan).
+                        worked += 1
                         guard withdraw(old, in: row.folder, deviceID: commands.deviceID, now: now) else { next[file.name] = entry; continue }
                         result.replaced += 1
                     }
@@ -352,11 +401,22 @@ public struct IntakeWatcher: Sendable {
             }
             // Files gone from intake/ (filed, or removed by the person): cards still waiting for them are withdrawn.
             // One whose card cannot be withdrawn now stays in the cursor, so the next scan tries again.
-            for (name, gone) in seen {
-                if let card = gone.card, !withdraw(card, in: row.folder, deviceID: commands.deviceID, now: now) { next[name] = gone }
+            // In name order, so each step takes them up where the last one stopped.
+            for (name, gone) in seen.sorted(by: { $0.key < $1.key }) {
+                guard let card = gone.card else { continue }
+                // Out of time: the cursor keeps following the card, and the next step withdraws it.
+                if spent() {
+                    result.unfinished = true
+                    next[name] = gone
+                    continue
+                }
+                worked += 1
+                if !withdraw(card, in: row.folder, deviceID: commands.deviceID, now: now) { next[name] = gone }
             }
             kept[key] = next
         }
+        // A binder with nothing in its intake is the same with an empty entry as with none.
+        result.changed = kept.filter { !$0.value.isEmpty } != state.filter { !$0.value.isEmpty }
         if (try? save(kept)) == nil { result.cursorUnsaved = true }
         IntakeReadings(support: support).prune(now: now)
         return result
@@ -415,8 +475,8 @@ public struct IntakeWatcher: Sendable {
     /// document or item otherwise on its card; the op log records that.
     static func isPrivate(channel: String) -> Bool { true }
 
-    func card(_ file: Candidate, sha: String?, reading: IntakeReading?, digests: [String: String], in row: ShelfRow,
-              commands: Commands, now: Date) -> String? {
+    func card(_ file: Candidate, sha: String?, reading: IntakeReading?, facts: Prepared.Facts? = nil, digests: [String: String],
+              in row: ShelfRow, commands: Commands, now: Date) -> String? {
         guard let sha else { return nil }
         let folder = Self.suggestedFolder(row.teka.catalog)
         let isMail = file.name.hasPrefix("mail/")
@@ -471,8 +531,9 @@ public struct IntakeWatcher: Sendable {
             if r.mismatch { intake.set("mismatch", .bool(true)) }
             if r.held == nil, !r.text.isEmpty {
                 intake.set("preview", .string(Self.preview(r.text)))
-                let anchor = IntakeReading.day(ofHeader: r.date) ?? CalendarDate.today(now: now)
-                intake.set("facts", IntakeFacts.of(r, anchor: anchor).json)
+                // As `prepare` found them, when it resolved their dates from the same day; else found here.
+                let anchor = Self.anchor(r, now: now)
+                intake.set("facts", facts.flatMap { $0.anchor == anchor ? $0.json : nil } ?? IntakeFacts.of(r, anchor: anchor).json)
             }
         }
         var provenance = JSONObject([(key: "intake", value: .object(intake)), (key: "filed_by", value: .str("code, no model"))])
