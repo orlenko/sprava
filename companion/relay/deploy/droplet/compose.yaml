@@ -1,0 +1,24 @@
+# The relay on a server of your own, as one container behind a web server that terminates HTTPS
+# (docs/companion.md section 13). Copy this folder outside the repository, or keep your values in `relay.env`
+# beside it, which git ignores here. From this folder:
+#
+#   docker compose up -d --build
+#
+# The relay listens only on the server's own loopback address; the Caddyfile beside this file publishes it.
+services:
+  relay:
+    build:
+      # The build context is companion/, so the shared wire reader travels with the relay.
+      context: ../../..
+      dockerfile: relay/Dockerfile
+    # Exactly one instance: rate limits and the creation lock live in its memory (spec section 7). Never scale it.
+    env_file: relay.env
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/v0/health"]
+      interval: 30s
+      timeout: 5s
+      # A new process serves only /v0/health for its first 50 seconds or so (spec section 13).
+      start_period: 90s
