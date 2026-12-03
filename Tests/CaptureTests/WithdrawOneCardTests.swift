@@ -11,7 +11,8 @@ import Testing
 
 /// Withdrawing one intake card reads that card and its reading, never every card and every reading. A pass that
 /// withdrew some hundreds of cards, each by parsing all the cards and all the readings, held the command queue for
-/// minutes: the app could not reach the runtime and the watchdog restarted it. Invented data only.
+/// minutes: the app could not reach the runtime and the watchdog restarted it. The card Sprava made is removed:
+/// kept as rejected, the cards of files rewritten in bulk stayed in the binder for good. Invented data only.
 @Suite(.serialized) struct WithdrawOneCardTests {
     let now = Date(timeIntervalSince1970: 1_791_360_000)
 
@@ -63,15 +64,57 @@ import Testing
         #expect(readings.forCard(first.id)?.state == "pending")
         #expect(readings.forCard(second.id)?.state == "pending")
 
+        let recorded = try s.commands.loadDigests().count
         #expect(s.watcher.withdraw(first.id, in: s.folder, deviceID: "dev", now: now))
-        #expect(try ProposalStore.load(first.id, in: s.folder, expectedDigest: nil).state == "rejected")
+        // The card Sprava made is removed, with the digest recorded for it: nothing of it stays in the binder.
+        #expect(!ProposalStore.list(in: s.folder).contains { $0.0.id == first.id })
+        #expect(!FileManager.default.fileExists(atPath: ProposalStore.dir(s.folder).appendingPathComponent("\(first.id).json").path))
+        #expect(try s.commands.loadDigests().count == recorded - 1)
         #expect(readings.forCard(first.id)?.state == "gone")
         // The other card and its reading are as they were.
         #expect(open(s).map(\.id) == [second.id])
+        #expect(s.commands.isTrusted(second.id, in: s.folder))
         #expect(readings.forCard(second.id)?.state == "pending")
         // Withdrawn again, it is still withdrawn; a card that was never there is no obstacle.
         #expect(s.watcher.withdraw(first.id, in: s.folder, deviceID: "dev", now: now))
         #expect(s.watcher.withdraw(UUID().uuidString.lowercased(), in: s.folder, deviceID: "dev", now: now))
+    }
+
+    @Test func filesRewrittenAgainAndAgainLeaveOneCardEach() throws {
+        let s = try setup()
+        let before = ProposalStore.list(in: s.folder).count
+        for round in 1...3 {
+            for name in ["one.txt", "two.txt"] {
+                try Data("INVENTED NOTICE \(name), draft \(round). The invented levy of $\(round)50.00 is due November \(round), 2026.".utf8)
+                    .write(to: s.folder.appendingPathComponent("intake/" + name))
+            }
+            card(s)
+            card(s)
+            #expect(open(s).count == 2)
+            #expect(ProposalStore.list(in: s.folder).count == before + 2)
+        }
+        // Gone from intake: their cards go with them.
+        for name in ["one.txt", "two.txt"] { try FileManager.default.removeItem(at: s.folder.appendingPathComponent("intake/" + name)) }
+        card(s)
+        #expect(ProposalStore.list(in: s.folder).count == before)
+        #expect(IntakeReadings(support: s.support).all().allSatisfy { $0.state == "gone" })
+    }
+
+    @Test func aCardSpravaDidNotRecordIsRejectedAndACardThePersonRejectedStays() throws {
+        let s = try setup()
+        let (first, second) = try twoCards(s)
+        // The person rejected one; Sprava's record of the other is lost.
+        try TekaStore(folder: s.folder).reject(first, reason: "invented reason", now: now)
+        try s.commands.forgetProposals([second.id], in: s.folder)
+
+        #expect(s.watcher.withdraw(first.id, in: s.folder, deviceID: "dev", now: now))
+        #expect(s.watcher.withdraw(second.id, in: s.folder, deviceID: "dev", now: now))
+        let kept = try ProposalStore.load(first.id, in: s.folder, expectedDigest: nil)
+        #expect(kept.state == "rejected" && kept.raw["rejected_reason"] == .str("invented reason"))
+        let unvouched = try ProposalStore.load(second.id, in: s.folder, expectedDigest: nil)
+        #expect(unvouched.state == "rejected" && unvouched.raw["rejected_reason"] == .str("the file in intake/ changed or is gone"))
+        let readings = IntakeReadings(support: s.support)
+        #expect(readings.forCard(first.id)?.state == "gone" && readings.forCard(second.id)?.state == "gone")
     }
 
     @Test func aCardThePersonApprovedIsFoundByItsOwnFileAndKeepsItsReading() throws {

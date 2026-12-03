@@ -190,7 +190,7 @@ extension IntakeCommandTests {
         try card(s)
         #expect(open(s).isEmpty)
         #expect(try copies(s) == ["intake/saved roof.eml"])
-        let other = ProposalStore.list(in: s.folder).map(\.0).first { $0.id != message.id && cards.map(\.id).contains($0.id) }
-        #expect(other?.state == "rejected")
+        // The other card is removed, never kept as rejected.
+        #expect(ProposalStore.list(in: s.folder).map(\.0.id).filter { cards.map(\.id).contains($0) } == [message.id])
     }
 }

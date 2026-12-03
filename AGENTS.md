@@ -102,7 +102,7 @@ Sprava's part. Sprava has no tier A.
     `Sources/BinderStore/{OpApplier,TransactionGuard,Undo,TekaStore+*,TurnHistory*,Adoption,AdoptionStamp,DashboardKeeper,DocumentPaths+Writing,CompanionOperationTransaction,ProposalStore+BoundedReading}.swift`,
     `Sources/Capture/{BinderWrite,CaptureInbox+Carry,CaptureInbox+Handoff,CaptureInbox+Retraction,CaptureInbox+Unfiled}.swift`;
   - network and data leaving the Mac: `Sources/Capture/IMAP/**`, `Sources/Services/Jobs/DraftPlacing.swift`,
-    `Sources/Services/XPCPeer.swift`, `Sources/sprava-mcp/**`, `Sources/Brains/{MCPSocket,MCPServer*,MCPTools}.swift`,
+    `Sources/Services/XPCPeer.swift`, `Sources/Services/Remote/**`, `Sources/sprava-mcp/**`, `Sources/Brains/{MCPSocket,MCPServer*,MCPTools}.swift`,
     `Sources/Companion/{CompanionKeychain,OwnerVault,PairingKeys,OwnerRelay,RelayStream,SealedObject,Wire,OwnerPublication,IndexPublication,OutcomesPublication,ViewProjection,OwnerPairingDelivery,BinderSharing,SelfRevocation}.swift`,
     `companion/relay/src/**`, `companion/web/src/{relay-client,pairing-*}.ts`;
   - agent sandbox: `Sources/Brains/{AgentContainment,AgentEgressProxy,AgentSessionAdmission,ClaudeReadLaunch,LLMHelper}.swift`,

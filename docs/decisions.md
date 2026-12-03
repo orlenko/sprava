@@ -688,6 +688,28 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D60 decided (2026-12-03, the author: "a web interface to the binders so that the Sprava application can run on
+  my home MacBook, but I would be able to access it from anywhere using some sort of a bridge over tailscale").**
+  The runtime serves a web page on the Mac's loopback address, which the person's own Tailscale publishes inside
+  their tailnet; from a phone or another computer the person sees their binders and talks to a binder's Claude
+  (`docs/remote.md`). The author's case: "on the road with only my phone and I want to tell the binder, Claude, to
+  prepare a brief for tonight's meeting". Why: what feeds a binder arrives at the home Mac by itself, and the
+  person is often not there. This is a new way for Sprava's own code to send a binder's content off the Mac, and
+  the author chose it: to devices they signed in, inside their private network, never to the public internet. Off
+  until the person turns it on; a device is let in by the tailnet identity and a key the app shows once, with no
+  password. Not chosen: growing the companion to carry the conversation (it goes through a relay on a schedule,
+  so a turn would be slow, and its phone may not approve); the Mac app on the other computer over a network
+  protocol (it needs this server first, and only helps another Mac); screen sharing alone (poor from a phone).
+- **D59 decided (2026-12-03, the author: "deleted, that's fine").** A card Sprava made for a file in `intake/` and
+  takes back by itself is removed from the binder, with the digest recorded for it. That is the card of a file that
+  changed or left `intake/`, or whose document turned out to be filed already. Why: such a card was kept as rejected,
+  and decided cards stay for good. A binder's agent that keeps working files in `intake/` and rewrites them in bulk
+  left one more rejected card per file each time; a list of cards reads at most 4,096 of them, so a few rewrites of
+  some hundreds of files would have closed the binder's review queue. Unchanged: a card the person rejects stays as
+  rejected, an applied card stays, and a card Sprava did not record (another program wrote or changed it) is
+  rejected as before, never removed. The cost, accepted: nothing in the binder says such a card was ever there.
+  Not chosen: keeping them and telling the agent to keep working files elsewhere, which asks a binder's agent to
+  work around Sprava (D52).
 - **D58 decided (2026-11-30, from D52; plan section 8 row 20).** An open session runs with no sandbox around it.
   Why: on macOS a process that is inside a sandbox cannot give itself another one, however much the first allows.
   Found 2026-11-30 with a real turn (CLI 2.1.332) that called a browser-automation server of the person's: the
