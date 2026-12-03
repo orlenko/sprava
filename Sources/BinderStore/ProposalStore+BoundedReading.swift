@@ -27,9 +27,9 @@ extension ProposalStore {
             guard name.hasSuffix(".json"), isValidID(String(name.dropLast(5))) else { continue }
             guard case .ok(let data) = SafeFile.read(file, limit: maxBytes - bytes) else { throw failure }
             bytes += data.count
-            guard case .object(let raw) = try JSONParser.parse(data).value,
-                  raw["id"]?.stringValue == String(name.dropLast(5)) else { throw failure }
-            cards.append((Proposal(raw: raw), digest(data)))
+            let (value, digest) = try parse(data)
+            guard case .object(let raw) = value, raw["id"]?.stringValue == String(name.dropLast(5)) else { throw failure }
+            cards.append((Proposal(raw: raw), digest))
         }
         guard !failed else { throw failure }
         return cards.sorted { $0.0.id < $1.0.id }
