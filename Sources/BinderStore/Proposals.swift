@@ -426,6 +426,35 @@ public enum ProposalStore {
         "sha256:" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// What a card's bytes parse to, by their digest. Decided cards stay in a binder for good and every list reads
+    /// them all, so a binder in steady use had hundreds of cards parsed again on each of the app's requests and on
+    /// every intake pass, on the command queue: most of a second each time. The bytes are still read and hashed
+    /// every time, so what is returned is always what the file holds now; only the parsing is not repeated.
+    private static let parsedLock = NSLock()
+    nonisolated(unsafe) private static var parsed: [String: JSONValue] = [:]
+    nonisolated(unsafe) private static var parsedBytes = 0
+    /// The bytes of cards whose parsed form is kept: past this, all are forgotten and parsed again as they are read.
+    static let parsedLimit = 24 << 20
+
+    /// The value these bytes hold and their digest. Throws what the parser throws; bytes that do not parse are
+    /// never kept.
+    package static func parse(_ data: Data) throws -> (value: JSONValue, digest: String) {
+        let d = digest(data)
+        if let known = parsedLock.withLock({ parsed[d] }) { return (known, d) }
+        let value = try JSONParser.parse(data).value
+        parsedLock.withLock {
+            if parsedBytes + data.count > parsedLimit {
+                parsed.removeAll()
+                parsedBytes = 0
+            }
+            if parsed.updateValue(value, forKey: d) == nil { parsedBytes += data.count }
+        }
+        return (value, d)
+    }
+
+    /// Tests only: whether the parsed form of the bytes with this digest is kept.
+    package static func keepsParsed(_ digest: String) -> Bool { parsedLock.withLock { parsed[digest] != nil } }
+
     /// The digest of the bytes this process last wrote for each card, by folder and id. A card is trusted from
     /// these, never from a read of its file afterwards, which another program could have replaced in between
     /// (architecture 4.6).
@@ -469,9 +498,9 @@ public enum ProposalStore {
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
         return names.filter { $0.hasSuffix(".json") && isValidID(String($0.dropLast(5))) }.sorted().compactMap { name in
             guard case .ok(let data) = SafeFile.read(dir.appendingPathComponent(name)),
-                  case .object(let o)? = try? JSONParser.parse(data).value,
+                  let (value, digest) = try? parse(data), case .object(let o) = value,
                   o["id"]?.stringValue == String(name.dropLast(5)) else { return nil }
-            return (Proposal(raw: o), digest(data))
+            return (Proposal(raw: o), digest)
         }
     }
 
@@ -482,8 +511,8 @@ public enum ProposalStore {
     public static func digest(of id: String, in folder: URL) -> String? {
         guard isValidID(id), let dir = try? checkedDir(folder, create: false),
               case .ok(let data) = SafeFile.read(dir.appendingPathComponent("\(id).json")),
-              case .object(let o)? = try? JSONParser.parse(data).value, o["id"]?.stringValue == id else { return nil }
-        return digest(data)
+              let (value, digest) = try? parse(data), case .object(let o) = value, o["id"]?.stringValue == id else { return nil }
+        return digest
     }
 
     public static func load(_ id: String, in folder: URL, expectedDigest: String?) throws -> Proposal {
@@ -496,7 +525,7 @@ public enum ProposalStore {
         case .refused, .unreadable: throw Unreadable(id: id)
         }
         if let expectedDigest, digest(data) != expectedDigest { throw Tampered(id: id) }
-        guard case .object(let o) = try JSONParser.parse(data).value, o["id"]?.stringValue == id else { throw Tampered(id: id) }
+        guard case .object(let o) = try parse(data).value, o["id"]?.stringValue == id else { throw Tampered(id: id) }
         return Proposal(raw: o)
     }
 }
