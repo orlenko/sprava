@@ -121,15 +121,13 @@ private struct DeviceFixture: Sendable {
     let f = DeviceFixture(); defer { f.remove() }
     let profile = try f.profile()
     #expect(throws: CompanionCredentialError.invalid) { try profile.reservePairing() }
-    let keychain = CompanionKeychain(calls: .init(read: { _ in (errSecItemNotFound, nil) }, add: { _ in errSecSuccess }, remove: { query in
-        let q = query as! [String: Any]
-        #expect(q[kSecAttrSynchronizable as String] as? Bool == false)
-        #expect(q[kSecUseDataProtectionKeychain as String] as? Bool == true)
-        #expect((q[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true)
-        #expect(q[kSecAttrAccount as String] as? String == "invented")
-        return errSecItemNotFound
-    }))
-    try keychain.remove(account: "invented")
-    let locked = CompanionKeychain(calls: .init(read: { _ in (errSecItemNotFound, nil) }, add: { _ in errSecSuccess }, remove: { _ in errSecInteractionNotAllowed }))
-    #expect(throws: CompanionCredentialError.unavailable) { try locked.remove(account: "invented") }
+    let keychain = InventedKeychain()
+    #expect(try keychain.store.insert(account: "invented", bytes: Data([1])))
+    #expect(try keychain.store.insert(account: "kept", bytes: Data([2])))
+    try keychain.store.remove(account: "invented")
+    try keychain.store.remove(account: "invented")
+    #expect(keychain.protected == ["kept": Data([2])])
+    #expect(keychain.calls.allSatisfy { $0.protected && ["invented", "kept"].contains($0.account) })
+    let locked = InventedKeychain(); locked.protectedStatus = errSecInteractionNotAllowed
+    #expect(throws: CompanionCredentialError.unavailable) { try locked.store.remove(account: "invented") }
 }
