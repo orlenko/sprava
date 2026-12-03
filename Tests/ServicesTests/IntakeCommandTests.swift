@@ -210,9 +210,8 @@ import Testing
         try card(s)
         #expect(open(s).isEmpty)
         #expect(try copies(s).count == 1)
-        // Its record says why, in the card's own reason.
-        let other = ProposalStore.list(in: s.folder).map(\.0).first { $0.id == cards[1].id }
-        #expect(other?.state == "rejected")
+        // The other card is removed, never kept as rejected: the binder's page says the file is a copy.
+        #expect(!ProposalStore.list(in: s.folder).contains { $0.0.id == cards[1].id })
     }
 
     /// For a message, its original holds everything else, so a different text beside it changes nothing.
