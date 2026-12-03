@@ -435,6 +435,9 @@ public enum ProposalStore {
     nonisolated(unsafe) private static var parsedBytes = 0
     /// The bytes of cards whose parsed form is kept: past this, all are forgotten and parsed again as they are read.
     static let parsedLimit = 24 << 20
+    /// The largest card whose parsed form is kept. A larger one is parsed each time it is read: kept, one card
+    /// could hold more than the limit by itself, and would cost every smaller card its place.
+    static let parsedCardLimit = parsedLimit / 8
 
     /// The value these bytes hold and their digest. Throws what the parser throws; bytes that do not parse are
     /// never kept.
@@ -442,6 +445,7 @@ public enum ProposalStore {
         let d = digest(data)
         if let known = parsedLock.withLock({ parsed[d] }) { return (known, d) }
         let value = try JSONParser.parse(data).value
+        guard data.count <= parsedCardLimit else { return (value, d) }
         parsedLock.withLock {
             if parsedBytes + data.count > parsedLimit {
                 parsed.removeAll()

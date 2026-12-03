@@ -84,4 +84,23 @@ import Testing
         #expect(try ProposalStore.parse(again).digest == digests[0])
         #expect(ProposalStore.keepsParsed(digests[0]))
     }
+
+    @Test func aCardTooLargeToKeepIsParsedEachTimeAndCostsTheOthersNothing() throws {
+        let small = Data(JSONWriter.compact(.obj([("id", .str("invented-small")), ("text", .str("invented words"))])).utf8)
+        let kept = try ProposalStore.parse(small).digest
+        #expect(ProposalStore.keepsParsed(kept))
+
+        // One card larger than everything that is kept at once, and one just past what a single card may be.
+        for size in [ProposalStore.parsedLimit + 1, ProposalStore.parsedCardLimit + 1] {
+            let text = String(repeating: "x", count: size)
+            let data = Data(JSONWriter.compact(.obj([("id", .str("invented-large")), ("text", .string(text))])).utf8)
+            for _ in 0..<2 {
+                let (value, digest) = try ProposalStore.parse(data)
+                #expect(value["id"] == .str("invented-large") && value["text"]?.stringValue?.utf8.count == size)
+                #expect(digest == ProposalStore.digest(data))
+                #expect(!ProposalStore.keepsParsed(digest))
+            }
+            #expect(ProposalStore.keepsParsed(kept))
+        }
+    }
 }
