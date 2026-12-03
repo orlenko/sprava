@@ -79,7 +79,10 @@ import Testing
         #expect(doc["sha256"] == op["args"]?["document"]?["sha256"])
         #expect(Teka.read(s.folder).catalog?["processing_log"]?.arrayValue?.last?["action"] == .str("filed"))
         _ = try Replay.run(try TekaStore(folder: s.folder).readOpLog().ops)
-        // The file is gone from intake/, so the watcher forgets it.
+        // The file is gone from intake/, so the watcher forgets it: nothing to count, and the cursor is one entry shorter.
+        var forgotten = IntakeWatcher.ScanResult()
+        forgotten.changed = true
+        #expect(s.watcher.scan(binders: rows(s), commands: s.commands, now: now) == forgotten)
         #expect(s.watcher.scan(binders: rows(s), commands: s.commands, now: now) == .init())
     }
 
