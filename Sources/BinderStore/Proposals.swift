@@ -494,6 +494,19 @@ public enum ProposalStore {
         return d
     }
 
+    /// Removes a card's file, and what this process remembers having written for it. One that is not there is no
+    /// error. The name itself is removed: a link in a card's place goes, and what it points at is not touched.
+    static func remove(_ id: String, in folder: URL) throws {
+        guard isValidID(id) else { throw BadID() }
+        let target: URL
+        do { target = try checkedDir(folder, create: false) } catch CocoaError.fileReadNoSuchFile { return }
+        guard unlink(target.appendingPathComponent("\(id).json").path) == 0 || errno == ENOENT else {
+            throw AtomicFile.Failure(step: "remove a card", code: errno)
+        }
+        try AtomicFile.flushFolder(target, step: "flush .sprava/proposals")
+        forgetWritten(id, in: folder)
+    }
+
     /// Every proposal in the binder, with its file digest. Unreadable files are skipped, and so are links, FIFOs and
     /// anything else that is not a regular file, and a file whose name is not `<id>.json` for the id inside it; a
     /// linked folder lists nothing.
@@ -662,16 +675,33 @@ extension TekaStore {
     /// applied or decided meanwhile, or whose batch is in the log already, is left as it is (binder-v0 §6.5).
     public func reject(_ proposal: Proposal, reason: String? = nil, now: Date = Date()) throws {
         try withLock {
-            if let stored = try? ProposalStore.load(proposal.id, in: folder, expectedDigest: nil), stored.state != "proposed" { return }
-            if let log = try? readOpLog().ops {
-                let aborted = Set(log.filter { $0["op"] == .str("abort") }.flatMap { $0["args"]?["ops"]?.arrayValue ?? [] }.compactMap(\.stringValue))
-                if log.contains(where: { $0["proposal"]?.stringValue == proposal.id && !aborted.contains($0["id"]?.stringValue ?? "") }) { return }
-            }
+            guard !isDecided(proposal.id) else { return }
             var raw = proposal.raw
             raw.set("state", .str("rejected"))
             raw.set("rejected_at", .string(ISOTime.string(now, timeZone: TimeZone(identifier: "UTC")!)))
             if let reason { raw.set("rejected_reason", .string(reason)) }
             try ProposalStore.save(Proposal(raw: raw), in: folder)
         }
+    }
+
+    /// Removes a card that still waits, under the same lock and judged as `reject` judges it: a card another
+    /// request applied or decided meanwhile, or whose batch is in the log already, is left as it is. Nothing of the
+    /// card is kept. It is for a card Sprava made and takes back by itself, such as the card of an intake file that
+    /// changed or went: kept as rejected, every such card stayed in the binder for good, and a folder of working
+    /// files rewritten a few times filled the binder with them. A card the person rejects is rejected, never this.
+    public func discard(_ id: String) throws {
+        try withLock {
+            guard !isDecided(id) else { return }
+            try ProposalStore.remove(id, in: folder)
+        }
+    }
+
+    /// Whether the card was applied or decided: by its stored state, or by a batch of its own in the log that was
+    /// not aborted. Called under the binder lock.
+    private func isDecided(_ id: String) -> Bool {
+        if let stored = try? ProposalStore.load(id, in: folder, expectedDigest: nil), stored.state != "proposed" { return true }
+        guard let log = try? readOpLog().ops else { return false }
+        let aborted = Set(log.filter { $0["op"] == .str("abort") }.flatMap { $0["args"]?["ops"]?.arrayValue ?? [] }.compactMap(\.stringValue))
+        return log.contains { $0["proposal"]?.stringValue == id && !aborted.contains($0["id"]?.stringValue ?? "") }
     }
 }
