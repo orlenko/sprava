@@ -70,15 +70,44 @@ public struct IntakeReadings: Sendable {
         try AtomicFile.write(Data(JSONWriter.pretty(.object(e.json)).utf8), to: url(e.id))
     }
 
+    /// What a reading's file held when it was last parsed, by the file's path, with the file it was: its inode, size
+    /// and change times. A reading holds a document's text, and every question about one card went through every
+    /// reading: parsed again each time, on the command queue, that held the queue for seconds per card once a few
+    /// hundred readings were kept. `AtomicFile.write` puts a new file in place on every save, so a file that is the
+    /// same file holds the same reading.
+    private struct Kept { var file: [UInt64]; var entry: Entry? }
+    private static let keptLock = NSLock()
+    nonisolated(unsafe) private static var kept: [String: Kept] = [:]
+
+    private static func identity(_ path: String) -> [UInt64]? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return [UInt64(st.st_ino), UInt64(bitPattern: Int64(st.st_size)), UInt64(bitPattern: Int64(st.st_mtimespec.tv_sec)),
+                UInt64(bitPattern: Int64(st.st_mtimespec.tv_nsec)), UInt64(bitPattern: Int64(st.st_ctimespec.tv_sec)),
+                UInt64(bitPattern: Int64(st.st_ctimespec.tv_nsec))]
+    }
+
     public func load(_ id: String) -> Entry? {
-        guard id.wholeMatch(of: /[A-Za-z0-9-]{1,80}/) != nil, let data = try? Data(contentsOf: url(id)),
-              let v = try? JSONParser.parse(data).value else { return nil }
-        return Entry(json: v)
+        guard id.wholeMatch(of: /[A-Za-z0-9-]{1,80}/) != nil else { return nil }
+        let path = url(id).path
+        // The file is identified before it is read: one replaced in between is parsed again at the next question.
+        guard let file = Self.identity(path) else {
+            _ = Self.keptLock.withLock { Self.kept.removeValue(forKey: path) }
+            return nil
+        }
+        if let known = Self.keptLock.withLock({ Self.kept[path] }), known.file == file { return known.entry }
+        let entry = (try? Data(contentsOf: url(id))).flatMap { try? JSONParser.parse($0).value }.flatMap(Entry.init(json:))
+        Self.keptLock.withLock { Self.kept[path] = Kept(file: file, entry: entry) }
+        return entry
     }
 
     public func all() -> [Entry] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        return names.filter { $0.hasSuffix(".json") }.sorted().compactMap { load(String($0.dropLast(5))) }
+        let ids = names.filter { $0.hasSuffix(".json") }.sorted().map { String($0.dropLast(5)) }
+        // A reading whose file is gone is not kept in memory either.
+        let here = dir.path + "/", present = Set(ids.map { url($0).path })
+        Self.keptLock.withLock { Self.kept = Self.kept.filter { !$0.key.hasPrefix(here) || present.contains($0.key) } }
+        return ids.compactMap(load)
     }
 
     public func forCard(_ card: String) -> Entry? { all().first { $0.card == card } }
