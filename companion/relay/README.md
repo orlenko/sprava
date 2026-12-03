@@ -106,6 +106,35 @@ them in the control panel, with the secrets as encrypted variables), and create 
 `/v0/health`. The relay talks to Spaces path-style and does not rely on conditional writes, which Spaces
 ignores (spec section 6).
 
+**A server of your own behind Caddy**, as another: [`deploy/droplet/`](deploy/droplet/) holds a Compose file
+that builds and runs the one container on the server's loopback address, an example of its settings
+(`relay.env.example`; your own `relay.env` beside it is ignored by git), and a Caddyfile with two sites: the
+relay's API, and the web app's static files for a person who serves the app themselves. On the server:
+
+```sh
+git clone https://github.com/<the repository>.git sprava && cd sprava
+git checkout <a release tag, or a commit of main while there is no release>
+cd companion/relay/deploy/droplet
+cp relay.env.example relay.env        # fill in; steps 1 and 2 above
+docker compose up -d --build
+curl -s http://127.0.0.1:8080/v0/health
+```
+
+Then put the two sites of the Caddyfile, with your own host names, into the server's Caddy configuration and
+reload it. To serve the web app from the same server, build it from the same commit, on any machine with Node 26
+or later, and copy its output to the folder the Caddyfile names:
+
+```sh
+cd companion/web && npm ci && npm run build      # SPRAVA_RELEASE=<tag> before it, when building a release
+rsync -a --delete dist/ <the server>:/srv/sprava-companion/
+```
+
+A server that holds both the relay and the web app gives up one protection of the design: the relay's host then
+also serves the code that holds the keys (docs/companion.md principle 2). Anyone who takes over that server can
+change that code and read what a phone decrypts. Publishing the web app through GitHub Pages under the same
+host name keeps the two apart. The recipe has been read against Compose's and Caddy's documentation; it has not
+been run on a server yet.
+
 ## Crashes and late writes
 
 A process can stop at any moment, and with an S3-compatible store a write it sent may land later, even after a

@@ -208,7 +208,7 @@ Everything a person needs to run Sprava's companion for themselves is a relay an
 1. An S3-compatible bucket (for example DigitalOcean Spaces, Amazon S3, Cloudflare R2 or MinIO), private, and
    an access key limited to it.
 2. A host for one container under HTTPS, run as a single instance (DigitalOcean App Platform, Fly, a small
-   server behind Caddy).
+   server behind Caddy; `companion/relay/deploy/` has a template for the first and a recipe for the last).
 3. The environment variables of `docs/spec/companion-v0.md` §13: an instance id generated with
    `openssl rand -hex 16`, a setup code generated with `openssl rand -base64 32`, and `SPRAVA_WEB_ORIGIN`, the
    web app's origin. Starting over means a new instance id and a new setup code; the old data is left behind
