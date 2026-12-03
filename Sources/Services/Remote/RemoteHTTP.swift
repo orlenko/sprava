@@ -122,6 +122,10 @@ public enum RemoteHTTP {
         503: "Service Unavailable", 505: "HTTP Version Not Supported",
     ]
 
+    /// What a page of the door may load and reach: its own files and its own address, and nothing else.
+    static let contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        + "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
     /// The bytes of an answer. Nothing in it may be kept by a browser or a proxy, shown in a frame, read as another
     /// type than the one stated, or named to another site as where a link came from.
     public static func encode(_ response: RemoteResponse) -> Data {
@@ -130,7 +134,7 @@ public enum RemoteHTTP {
         if let type = response.contentType { head += "Content-Type: \(type)\r\n" }
         if let cookie = response.setCookie { head += "Set-Cookie: \(cookie)\r\n" }
         head += "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
-        head += "X-Frame-Options: DENY\r\nConnection: close\r\n\r\n"
+        head += "X-Frame-Options: DENY\r\nContent-Security-Policy: \(contentPolicy)\r\nConnection: close\r\n\r\n"
         return Data(head.utf8) + response.body
     }
 }
