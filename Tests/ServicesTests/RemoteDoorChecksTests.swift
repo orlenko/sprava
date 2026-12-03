@@ -66,12 +66,19 @@ import Testing
 
     @Test func aHeadThatNeverEndsIsRefusedAtItsLimit() {
         let start = "GET /x HTTP/1.1\r\nHost: a.example\r\nX-Filler: "
-        let under = Data((start + String(repeating: "a", count: RemoteHTTP.maximumHead - start.utf8.count)).utf8)
-        #expect(under.count == RemoteHTTP.maximumHead && RemoteHTTP.parse(under) == .incomplete)
-        #expect(RemoteHTTP.parse(under + Data("a".utf8)) == .refused(431))
-        // The end of the head is looked for within the limit only.
-        #expect(RemoteHTTP.parse(under + Data("aaaaaaaa\r\n\r\n".utf8)) == .refused(431))
-        guard case .request = RemoteHTTP.parse(under.dropLast(4) + Data("\r\n\r\n".utf8)) else { Issue.record("not read"); return }
+        let full = Data((start + String(repeating: "a", count: RemoteHTTP.maximumHead - start.utf8.count)).utf8)
+        #expect(full.count == RemoteHTTP.maximumHead)
+        #expect(RemoteHTTP.parse(full.dropLast()) == .incomplete)
+        #expect(RemoteHTTP.parse(full) == .refused(431))
+        // A head of exactly the limit, its closing blank line included, is read; one byte more is refused, and the
+        // same whether the bytes came at once or the closing line came later.
+        let fits = full.dropLast(4) + Data("\r\n\r\n".utf8)
+        guard case .request = RemoteHTTP.parse(fits) else { Issue.record("not read"); return }
+        for cut in 1...4 { #expect(RemoteHTTP.parse(fits.dropLast(cut)) == .incomplete) }
+        let over = full.dropLast(3) + Data("\r\n\r\n".utf8)
+        #expect(over.count == RemoteHTTP.maximumHead + 1 && RemoteHTTP.parse(over) == .refused(431))
+        #expect(RemoteHTTP.parse(over.dropLast(1)) == .refused(431))
+        #expect(RemoteHTTP.parse(full + Data("aaaaaaaa\r\n\r\n".utf8)) == .refused(431))
     }
 
     @Test func anAnswerClosesAndMayNotBeKept() {

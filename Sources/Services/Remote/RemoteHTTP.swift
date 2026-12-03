@@ -58,8 +58,9 @@ public enum RemoteHTTP {
     public static func parse(_ bytes: Data) -> Parsed {
         let bytes = Data(bytes)   // from index zero
         let end = Data("\r\n\r\n".utf8)
-        guard let headEnd = bytes.prefix(maximumHead + end.count).range(of: end) else {
-            return bytes.count > maximumHead ? .refused(431) : .incomplete
+        // The head, its closing blank line included, fits the limit or is refused: however the bytes arrived.
+        guard let headEnd = bytes.prefix(maximumHead).range(of: end) else {
+            return bytes.count >= maximumHead ? .refused(431) : .incomplete
         }
         let head = bytes[..<headEnd.lowerBound]
         // Printable ASCII and the line breaks only: no header is read through another encoding.
