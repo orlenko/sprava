@@ -91,7 +91,7 @@ import Testing
         #expect(listed[0].day == CalendarDate(year: 2026, month: 10, day: 7) && listed[0].file == folder.appendingPathComponent("briefs/2026-10-07_meeting.md"))
         #expect(RemoteDocuments.text(of: listed[0]) == meeting && Set(listed.map(\.id)).count == 3)
         // A brief whose path was changed to leave the binder is not read.
-        let moved = RemoteDocuments.Brief(folder: folder, binder: "x", title: "x", path: "../outside.md", kind: nil, summary: "", bytes: 0, day: nil, current: false)
+        let moved = RemoteDocuments.Brief(folder: folder, binder: "x", ref: "0000000000000000", title: "x", path: "../outside.md", kind: nil, summary: "", bytes: 0, day: nil, current: false)
         #expect(RemoteDocuments.text(of: moved) == nil)
 
         // A brief written today is current whatever its date.

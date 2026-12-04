@@ -20,14 +20,58 @@ final class BriefsModel: ObservableObject {
     @Published var selected: Brief.ID? { didSet { if selected != nil { picked = true }; if selected != oldValue { read() } } }
     /// Whether a brief was ever picked, by the page or by the person: the page picks one only once.
     private var picked = false
-    /// The text of the selected brief; nil while it is read, and when `missing`.
-    @Published private(set) var text: String?
+    /// The text of the selected brief as the reader shows it; nil while it is read, and when `missing`.
+    @Published private(set) var text: Shown?
     /// The selected brief's file has gone, or is no longer text, since the list was made.
     @Published private(set) var missing = false
 
     private var listing = 0, reading = 0
     private let list: @Sendable ([(folder: URL, teka: Teka)]) -> [Brief]
     private let body: @Sendable (Brief) -> String?
+
+    /// A brief's text as the reader shows it. A brief is a file a binder was sent or its assistant wrote, of up to
+    /// a megabyte, and the reader draws it on the main thread: so only its start is formed as Markdown (a view for
+    /// each heading, paragraph and list item), a further stretch is shown as plain text, and past that the page
+    /// says where the rest is. Nothing here limits the file; Open shows all of it.
+    struct Shown: Equatable, Sendable {
+        /// The most lines formed as Markdown and the most shown plain, and the most text of each in UTF-8 bytes.
+        /// Measured with the app's offscreen snapshot: 48,000 short lines of plain text took three seconds to lay
+        /// out, and these bounds take about half a second at their worst.
+        static let formedLines = 1_500, formedBytes = 64 * 1024, plainLines = 2_000, plainBytes = 192 * 1024
+        let formed: String, plain: String
+        /// Whether the file goes on past what is shown.
+        let cut: Bool
+
+        init(_ text: String, markdown: Bool) {
+            var formed = Substring(), rest = text[...]
+            if markdown {
+                // Whole lines, until the count of lines that say something or the size is reached.
+                var lines = 0, end = text.startIndex
+                while end < text.endIndex, lines < Self.formedLines {
+                    let next = text[end...].firstIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.endIndex
+                    if text[text.startIndex..<next].utf8.count > Self.formedBytes { break }
+                    if text[end..<next].contains(where: { !$0.isWhitespace }) { lines += 1 }
+                    end = next
+                }
+                formed = text[..<end]; rest = text[end...]
+            }
+            // The plain stretch ends at a character's edge, on a line's end when one is near, and holds so many lines.
+            var plain = rest
+            if rest.utf8.count > Self.plainBytes {
+                var end = rest.utf8.index(rest.utf8.startIndex, offsetBy: Self.plainBytes)
+                while end > rest.startIndex, Substring.Index(end, within: rest) == nil { end = rest.utf8.index(before: end) }
+                plain = rest[..<end]
+                if let line = plain.lastIndex(where: \.isNewline), plain[line...].utf8.count < 4_096 { plain = plain[...line] }
+            }
+            var lines = 0
+            if let last = plain.indices.first(where: { index in
+                if plain[index].isNewline { lines += 1 }
+                return lines == Self.plainLines
+            }) { plain = plain[...last] }
+            self.formed = String(formed); self.plain = String(plain)
+            cut = plain.endIndex < rest.endIndex
+        }
+    }
 
     init(list: @escaping @Sendable ([(folder: URL, teka: Teka)]) -> [Brief] = { RemoteDocuments.briefs(of: $0) },
          body: @escaping @Sendable (Brief) -> String? = { RemoteDocuments.text(of: $0) }) {
@@ -60,7 +104,8 @@ final class BriefsModel: ObservableObject {
         if !keeping { text = nil; missing = false }
         guard let brief = selectedBrief else { text = nil; missing = false; return }
         Task {
-            let found = await Task.detached(priority: .userInitiated) { body(brief) }.value
+            let markdown = !["txt", "text"].contains(brief.file.pathExtension.lowercased())
+            let found = await Task.detached(priority: .userInitiated) { body(brief).map { Shown($0, markdown: markdown) } }.value
             guard mine == self.reading else { return }
             self.text = found
             self.missing = found == nil
@@ -192,11 +237,12 @@ struct BriefsView: View {
                     }
                     Divider()
                     if let text = model.text {
-                        // Plain text is shown as it was written; Markdown as the conversation shows a reply.
-                        if ["txt", "text"].contains(brief.file.pathExtension.lowercased()) {
-                            Text(verbatim: text).font(.system(size: 14)).textSelection(.enabled)
-                        } else {
-                            ReplyText(text: text, folder: brief.folder)
+                        // Markdown as the conversation shows a reply; plain text, and what follows the part that
+                        // is formed, as it was written.
+                        if !text.formed.isEmpty { ReplyText(text: text.formed, folder: brief.folder) }
+                        if !text.plain.isEmpty { Text(verbatim: text.plain).font(.system(size: 14)).textSelection(.enabled) }
+                        if text.cut {
+                            Text("The rest of this brief is not shown here. Open shows all of it.").foregroundStyle(.secondary)
                         }
                     } else if model.missing {
                         Text("This brief cannot be shown: its file was moved or removed, or it is no longer text.").foregroundStyle(.secondary)

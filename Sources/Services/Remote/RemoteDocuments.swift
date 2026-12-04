@@ -150,13 +150,14 @@ public enum RemoteDocuments {
 
     /// One brief as the app's own Briefs page lists it: the same briefs, by the same rule, as a remote page's.
     public struct Brief: Sendable, Equatable, Identifiable {
-        public let folder: URL, binder: String, title: String, path: String, kind: String?
+        public let folder: URL, binder: String, ref: String, title: String, path: String, kind: String?
         public let summary: String, bytes: Int, day: CalendarDate?, current: Bool
-        public init(folder: URL, binder: String, title: String, path: String, kind: String?, summary: String, bytes: Int, day: CalendarDate?, current: Bool) {
-            self.folder = folder; self.binder = binder; self.title = title; self.path = path; self.kind = kind
+        public init(folder: URL, binder: String, ref: String, title: String, path: String, kind: String?, summary: String, bytes: Int, day: CalendarDate?, current: Bool) {
+            self.folder = folder; self.binder = binder; self.ref = ref; self.title = title; self.path = path; self.kind = kind
             self.summary = summary; self.bytes = bytes; self.day = day; self.current = current
         }
-        public var id: String { folder.path + "\n" + path }
+        /// By the record, not the file: two records of a binder may name one file.
+        public var id: String { folder.path + "\n" + ref }
         public var file: URL { folder.appendingPathComponent(path) }
     }
 
@@ -172,7 +173,7 @@ public enum RemoteDocuments {
         }
         return found.prefix(briefLimit).compactMap { entry in
             guard let listed = Listed(entry.record, in: entry.folder, today: today, timeZone: timeZone) else { return nil }
-            return Brief(folder: entry.folder, binder: entry.name, title: entry.record.title, path: entry.record.path, kind: entry.record.kind,
+            return Brief(folder: entry.folder, binder: entry.name, ref: entry.record.ref, title: entry.record.title, path: entry.record.path, kind: entry.record.kind,
                          summary: listed.summary, bytes: listed.bytes, day: listed.day, current: listed.current)
         }
     }

@@ -15,7 +15,7 @@ import Testing
 
     func brief(_ title: String, binder: String = "estate-example", kind: String? = "brief", summary: String = "", day: CalendarDate? = nil,
                current: Bool = false, path: String? = nil) -> Brief {
-        Brief(folder: URL(fileURLWithPath: "/invented/\(binder)"), binder: binder, title: title, path: path ?? "briefs/\(title).md", kind: kind,
+        Brief(folder: URL(fileURLWithPath: "/invented/\(binder)"), binder: binder, ref: "ref-" + title, title: title, path: path ?? "briefs/\(title).md", kind: kind,
               summary: summary, bytes: 2_048, day: day, current: current)
     }
 
@@ -73,12 +73,12 @@ import Testing
         // The page opens on the newest brief.
         #expect(model.selected == one.id)
         try await waitUntil { model.text != nil }
-        #expect(model.text == "# Tonight\n\nFive things to say." && model.selectedBrief == one)
+        #expect(model.text?.formed == "# Tonight\n\nFive things to say." && model.text?.plain == "" && model.text?.cut == false && model.selectedBrief == one)
 
         // The file changes: the next list brings the text up to date, and the brief stays picked.
         try Data("# Tonight\n\nSix things to say.".utf8).write(to: one.file)
         await model.load([house])
-        try await waitUntil { model.text?.contains("Six") == true }
+        try await waitUntil { model.text?.formed.contains("Six") == true }
         #expect(model.selected == one.id)
 
         // The file goes: the page says so until the list is read again, which no longer lists it.
@@ -93,6 +93,39 @@ import Testing
         try Data("Back again.".utf8).write(to: one.file)
         await model.load([house])
         #expect(model.briefs.count == 1 && model.selected == nil)
+    }
+
+    /// A brief is a file a binder was sent, of up to a megabyte, and the reader draws it on the main thread: the
+    /// review of this page found that a quarter of a megabyte of short list lines made some 65,000 views. Only the
+    /// start is formed, a further stretch is plain text, and the page says when the file goes on.
+    @Test func theReaderFormsOnlyTheStartOfALongBrief() {
+        typealias Shown = BriefsModel.Shown
+        let small = Shown("# Title\n\n- one\n- two\n", markdown: true)
+        #expect(small.formed == "# Title\n\n- one\n- two\n" && small.plain.isEmpty && !small.cut)
+        let note = Shown("Plain words.\n", markdown: false)
+        #expect(note.formed.isEmpty && note.plain == "Plain words.\n" && !note.cut)
+
+        // A megabyte of list lines: the lines formed are counted, and what the Markdown reader makes of them.
+        let list = String(repeating: "- a\n", count: 262_144)
+        let started = ContinuousClock.now
+        let long = Shown(list, markdown: true)
+        let blocks = ReplyMarkdown.blocks(long.formed)
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(blocks.count == Shown.formedLines && long.formed.utf8.count == Shown.formedLines * 4)
+        #expect(long.plain.utf8.count == Shown.plainLines * 4 && long.plain.hasPrefix("- a\n") && long.plain.hasSuffix("\n") && long.cut)
+        #expect(list.hasPrefix(long.formed + long.plain))
+
+        // One line with no end, of letters of several bytes: the size bounds it, cut at a letter's edge.
+        let line = String(repeating: "é", count: 300_000)
+        let wide = Shown(line, markdown: true)
+        #expect(wide.formed.isEmpty && wide.plain.utf8.count <= Shown.plainBytes && wide.plain.utf8.count > Shown.plainBytes - 4 && wide.cut)
+        #expect(line.hasPrefix(wide.plain))
+        // Blank lines are not counted as lines that say something, and do not fill the count.
+        let spaced = Shown(String(repeating: "a\n\n", count: 2_000), markdown: true)
+        #expect(ReplyMarkdown.blocks(spaced.formed).count == Shown.formedLines && !spaced.cut && spaced.plain.utf8.count == 1_501)
+        // Plain text is never formed.
+        let text = Shown(String(repeating: "word ", count: 100_000), markdown: false)
+        #expect(text.formed.isEmpty && text.plain.utf8.count <= Shown.plainBytes && text.cut)
     }
 
     @Test func anAnswerThatComesAfterANewerQuestionIsDropped() async throws {
