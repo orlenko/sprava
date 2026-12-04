@@ -63,8 +63,9 @@ let package = Package(
                                                         "SpravaTestSupport", "SpravaKit"]),
 
         // Runtime services arrive separately from commands and scheduling.
+        // Remote/Pages: the remote door's static pages (docs/remote.md), served by the runtime.
         .target(name: "Services", dependencies: ["Retrieval", "Companion", "Brains", "Backup", "Hub", "Capture", "Clerk", "Extract", "Shelf", "BinderStore",
-                                                 "BinderFormat", "SpravaKit"]),
+                                                 "BinderFormat", "SpravaKit"], resources: [.copy("Remote/Pages")]),
         .testTarget(name: "ServicesTests", dependencies: ["Services", "Retrieval", "Companion", "Backup", "Brains", "CaptureTestSupport", "Capture",
                                                           "ClerkTestSupport", "Clerk", "Extract", "Hub", "Shelf", "BinderStore",
                                                           "BinderFormat", "SpravaTestSupport", "SpravaKit"]),

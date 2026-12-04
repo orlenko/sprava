@@ -1,6 +1,6 @@
 # Remote access: the binders from another device
 
-Status: decided 2026-12-03 (decisions.md D60); nothing is built yet. Examples are invented.
+Status: decided 2026-12-03 (decisions.md D60); the first step (section 4) is built. Examples are invented.
 
 ## 1. What it is for
 
@@ -25,7 +25,8 @@ phone or laptop ── the private network (Tailscale) ──> `tailscale serve`
 - The runtime listens on the Mac's loopback address only, and only when the person turned remote access on in
   Settings. It never listens on another address, and Sprava opens nothing to the public internet.
 - The person's Tailscale publishes that port inside their tailnet with `tailscale serve`, which also provides
-  HTTPS and the name. Sprava shows the command to run; it does not drive Tailscale. Tailscale Funnel, which
+  HTTPS and the name. Sprava shows the command to run; it does not drive Tailscale. When the person asks, Settings
+  fills in the Mac's name and the login from `tailscale status`, which changes nothing. Tailscale Funnel, which
   publishes to the internet, is not used: a request that arrives without a tailnet identity is refused (section 3).
 - The listener is in the runtime, next to the door the app uses, because every request needs the routing that door
   has: the mail connection, then the conversation, then the single writer (`XPCService.handle`). The server's code
@@ -100,7 +101,7 @@ new reads: the app takes them from disk in its own process today.
 - **Only the commands the pages use are answered**; every other command is refused by name. Through `apply`, only
   the to-do ops the pages send: `add_item`, `edit_item`, `update_item`, `set_status`, `complete`, `drop`,
   `reopen`. What a binder discloses to the hub, its settings and its documents are not changed from a page in
-  this step.
+  this step, except by undoing a change that was made (`undo`, `chat_undo`), as Undo does in the app.
 - Commands that carry one of Sprava's stored secrets (the Claude sign-in, the mail password, the backup key) are
   never on that list, at any step.
 - A command's own error text is passed on as the app shows it; a refusal by the server itself is a fixed line.

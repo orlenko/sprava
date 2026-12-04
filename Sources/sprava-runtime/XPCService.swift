@@ -17,6 +17,8 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
     var queue: DispatchQueue { queues.commands }
     let log: @Sendable (String) -> Void
     var listener: NSXPCListener?
+    /// The remote door (docs/remote.md), set once before the listener starts; its settings are the app's to change.
+    var remote: RemoteRuntime?
 
     init(commands: Commands, watch: WatchBox?, companion: CompanionRuntimeRequests?, claude: ClaudeConversationRuntime? = nil, imap: BinderIMAPRuntime? = nil, log: @escaping @Sendable (String) -> Void) {
         self.commands = commands
@@ -57,32 +59,57 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
     }
 
     func handle(_ request: String, reply: @escaping (String) -> Void) {
+        nonisolated(unsafe) let reply = reply
+        let remote = self.remote, log = self.log
+        Task {
+            // The remote door's own settings, which only the app changes: answered by the door's owner, in no queue.
+            if let remote, let object = Self.remoteSetting(request), let command = object["command"]?.stringValue {
+                let started = ContinuousClock.now
+                let answer = remote.handle(object)
+                let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
+                log("job=app_request command=\(command) ok=\(answer["ok"] == .bool(true)) ms=\(ms)")
+                reply(JSONWriter.compact(.object(answer)))
+                return
+            }
+            reply(await route(request, logged: true))
+        }
+    }
+
+    /// A request for one of the remote door's settings commands, parsed; nil for every other request.
+    static func remoteSetting(_ request: String) -> JSONObject? {
+        guard request.utf8.count <= 64 * 1024, let parsed = try? JSONParser.parse(request), parsed.safety.isSafe,
+              case .object(let object) = parsed.value, let command = object["command"]?.stringValue,
+              RemoteRuntime.commands.contains(command) else { return nil }
+        return object
+    }
+
+    /// The routing every request for a binder takes, the app's and a remote page's alike: the mail connection, then
+    /// the conversation, then the single writer. A remote request writes no log line here: the door logs it, by a
+    /// name from its own list (docs/remote.md section 5).
+    func route(_ request: String, logged: Bool) async -> String {
         let commands = self.commands
         let log = self.log
-        nonisolated(unsafe) let reply = reply
         let queues = self.queues, companion = self.companion, claude = self.claude, imap = self.imap
-        Task {
-            if let refusal = commands.generalRetirementRefusal(request) { reply(refusal); return }
-            let write: @Sendable (String) async -> String = { body in
-                await withCheckedContinuation { continuation in
-                    queues.submit(body, handle: { commands.handle($0) }, companion: companion?.requests) { answer, command, ms in
+        if let refusal = commands.generalRetirementRefusal(request) { return refusal }
+        let write: @Sendable (String) async -> String = { body in
+            await withCheckedContinuation { continuation in
+                queues.submit(body, handle: { commands.handle($0) }, companion: companion?.requests) { answer, command, ms in
+                    if logged {
                         let ok = (try? JSONParser.parse(answer).value["ok"]) == .bool(true)
                         log("job=app_request command=\(command) ok=\(ok) ms=\(ms)")
-                        continuation.resume(returning: answer)
                     }
+                    continuation.resume(returning: answer)
                 }
             }
-            // Both owners fence lifecycle changes before the existing single writer acknowledges
-            // them. Model/MCP/CLI traffic never reaches this app-authenticated configuration door.
-            let conversation: @Sendable (String) async -> String = { body in
-                if let claude { return await claude.routeAppRequest(body, perform: write) }
-                return await write(body)
-            }
-            let answer: String
-            if let imap { answer = await imap.routeAppRequest(request, perform: conversation) }
-            else { answer = await conversation(request) }
-            reply(answer)
         }
+        // Both owners fence lifecycle changes before the existing single writer acknowledges
+        // them. Model/MCP/CLI traffic never reaches this app-authenticated configuration door.
+        let conversation: @Sendable (String) async -> String = { body in
+            if let claude { return await claude.routeAppRequest(body, perform: write) }
+            return await write(body)
+        }
+        if let imap { return await imap.routeAppRequest(request, perform: conversation) }
+        return await conversation(request)
     }
 
     /// A dropped file (conversation.md 5.1): copied on the command queue, so it is serialized with every binder change.
