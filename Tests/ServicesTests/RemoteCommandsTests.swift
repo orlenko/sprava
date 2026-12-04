@@ -46,6 +46,9 @@ import Testing
     @Test func theTwoReadsAreAnsweredHereAndNeverReachTheRuntime() async throws {
         let list = try await ask([("command", .str("binders"))])
         #expect(list["ok"] == .bool(true) && list["binders"]?.arrayValue?.first?["id"] == .str("b1"))
+        let board = try await ask([("command", .str("todos"))])
+        #expect(board["ok"] == .bool(true) && board["groups"]?.arrayValue?.first?["items"]?.arrayValue?.first?["binder"] == .str("b1"))
+        #expect(RemoteCommands.logName(JSONObject([(key: "command", value: .str("todos"))])) == "todos")
         let one = try await ask([("command", .str("binder")), ("binder", .str("b1"))])
         #expect(one["ok"] == .bool(true) && one["name"] == .str("estate-example") && one["buckets"]?.arrayValue?.isEmpty == false)
         #expect(try await ask([("command", .str("binder")), ("binder", .str("b9"))]) == RemoteCommandsTests.object(RemoteCommands.unknownBinder))

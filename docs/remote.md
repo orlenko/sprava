@@ -37,7 +37,7 @@ phone or laptop ── the private network (Tailscale) ──> `tailscale serve`
 - The server is small and its own: HTTP/1.1 over a loopback `NWListener`, one request per connection. Before
   anything is parsed as a request it holds to limits: 16 KiB of headers, 5 MiB of body (the conversation's own
   limit), 16 connections at once, 30 seconds to send a request. A request that fails a check of section 3 is
-  refused there and never reaches a queue. The two new reads of section 4 run off the single writer's queue, so a
+  refused there and never reaches a queue. The new reads of section 4 run off the single writer's queue, so a
   phone that reloads its list does not hold up the app or a job; the commands that write join that queue in turn,
   as the app's do.
 - State: whether remote access is on, the port, the name and the login are Sprava's settings, changed from the app;
@@ -88,7 +88,10 @@ Mac (D52), so the device's own lock is what protects it, as it protects the pers
 
 A page that works at phone width, with:
 
-- the list of binders;
+- what is open in every binder, in one list, which is the page that opens first: the groups of the app's To-dos
+  page (Overdue, Today, Next 7 days, Waiting, Later, No deadline), a search, "high only", the place the person is at
+  ("Where am I"), check off, drop, and a row that adds a to-do to a binder the person picks;
+- the list of binders, each with links to its to-dos, its conversation and its cards;
 - a binder's to-dos by bucket: check off, drop, add;
 - its conversation: read what was said, write, watch a turn run, stop it, undo it;
 - the cards that wait: read, approve, reject;
@@ -98,8 +101,9 @@ The conversation and the cards use the commands the app already sends: `chat_his
 `chat_stop`, `chat_undo`, `chat_site_answer` (a binder whose person turned on asking about sites) and
 `claude_binder` (why a binder cannot talk now); `proposals`, `approve`, `reject`, `accept_rule` and
 `send_suggestion` (the cards that `approve` does not take); `apply`, `undo` and `history` (what Undo names after a
-reload). A turn is polled, as the app polls it; no stream is added. The list of binders and one binder's state are
-new reads: the app takes them from disk in its own process today. `new_device` is answered by the door itself.
+reload). A turn is polled, as the app polls it; no stream is added. The list of binders, one binder's state and
+every binder's open to-dos (`todos`) are new reads: the app takes them from disk in its own process today.
+`new_device` is answered by the door itself.
 
 - **A binder is named by an id, never by a path.** The app's requests name a binder by its folder's absolute path,
   and most commands take any path. The list of binders gives each one the id Sprava already keeps for it; a
