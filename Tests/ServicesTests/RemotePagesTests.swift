@@ -67,13 +67,16 @@ import Testing
     /// A document's text comes from files a binder was sent, and the page forms it into headings, lists and tables.
     /// Three reviews in a row each found a text that froze the tab for seconds or minutes: a long line of dashes
     /// under a table's head, a run of full stops after an address, and a heading whose line held a line separator.
-    /// The renderer now reads a line by plain code, bounds its one pattern, and stops forming a text that takes too
-    /// long. This runs the page's own renderer on those texts and on others of the kind, against the clock.
+    /// A fourth found a table of a million cells, which is built fast and laid out very slowly. The renderer now
+    /// reads a line by plain code, bounds its one pattern, and forms a text only until it has taken its time or
+    /// made its number of elements. This runs the page's own renderer on those texts and on others of the kind,
+    /// against the clock, counts the elements made, and checks that the text is still shown to its last words.
     @Test func noTextKeepsTheRendererLong() throws {
         let context = try script()
         // What of a browser the renderer needs: elements that keep their children. Then the texts.
         context.evaluateScript(##"""
-            var Node = function (tag) { this.tagName = (tag || '').toUpperCase(); this.c = []; };
+            var made = 0;
+            var Node = function (tag) { made += 1; this.tagName = (tag || '').toUpperCase(); this.c = []; };
             Node.prototype.append = function () { for (const one of arguments) this.c.push(one); };
             Node.prototype.setAttribute = function () {};
             Node.prototype.addEventListener = function () {};
@@ -83,6 +86,9 @@ import Testing
             var separator = String.fromCharCode(0x2028);
             function lines(line, count) { return Array(count).fill(line).join('\n'); }
             function shape(text) { return prose(text).c.map((one) => one.tagName || 'text').join(' '); }
+            function flat(node) { return node.c.map((one) => typeof one === 'string' ? one : flat(one)).join(''); }
+            // What forming a text and its last words costs: the elements made, and whether the last words are shown.
+            function cost(text) { made = 0; const out = prose(text + '\nlast words'); return made + (flat(out).endsWith('last words') ? '' : ' cut'); }
             function letters(node) { return node.c.reduce((sum, one) => sum + (typeof one === 'string' ? one.length : letters(one)), 0); }
             var ordinary = '# T\n\nSee https://example.org/a. And *it*, **b**, `c`.\n\n- one\n- two\n\n1. a\n2) b\n\n---\n\n> q\n\n| a | b |\n|---|---|\n| 1 | 2 |\r\n### Last';
             var kinds = ['## Two words ', '-  item', '  * item', '12) item', '---', ' ***  ', '--', '-x', '#nospace', '####### seven', '1.x', 'plain']
@@ -103,6 +109,14 @@ import Testing
                 lines('**a'.repeat(3333), 104),
                 lines(' '.repeat(9999) + 'x', 104),
                 lines('-'.repeat(9998) + 'x', 104),
+                // A table of one row of a million cells, of half a million rows, and of a head of ten thousand.
+                '| a |\n|---|\n' + '|'.repeat(1000000),
+                '| a |\n|---|\n' + '|\n'.repeat(500000),
+                '|'.repeat(9999) + '\n|---|\n| a |',
+                '- a\n'.repeat(250000),
+                'a\n\n'.repeat(300000),
+                Array(50).fill('`a`'.repeat(6660)).join('\n\n'),
+                Array(50).fill(('['.repeat(300) + '](http://' + 'b'.repeat(2001) + ' ').repeat(9).slice(0, 19990)).join('\n\n'),
             ];
             """##)
         func text(_ script: String) throws -> String { try #require(context.evaluateScript(script)?.toString()) }
@@ -112,13 +126,22 @@ import Testing
         #expect(try text("prose('See https://example.org/a. Then.').c[0].c[1].c[0]") == "https://example.org/a")
         #expect(try text("JSON.stringify(kinds)") == ##"["heading2:Two words","bullet:item","bullet:item","numbered:item","rule:","rule:","","","","","",""]"##)
         #expect(try text("String(isTableRule('|---|:--:|') && isTableRule(' - ') && !isTableRule('| a |') && !isTableRule('| : |') && !isTableRule(undefined))") == "true")
+        // A no-break space after a bullet or a number is a space; a long line that opens a block of code opens it.
+        #expect(try text(#"shape('-\u00a0item\n1.\u00a0item')"#) == "UL OL")
+        #expect(try text("shape('```' + 'x'.repeat(20000) + '\\ncode\\n```\\nafter')") == "PRE P")
+        // A row of more cells than a table shows keeps the rest in its last cell.
+        #expect(try text("(() => { const row = prose('| a |\\n|---|\\n' + '|x'.repeat(60)).c[0].c[0].c[1]; return row.c.length + ' ' + flat(row.c[49]); })()") == "50 x|x|x|x|x|x|x|x|x|x|x")
 
         let count = Int(try text("String(hostile.length)")) ?? 0
-        #expect(count == 14)
+        #expect(count == 21)
+        let most = Int(try text("String(mostNodes)")) ?? 0
+        #expect(most == 20_000)
         for index in 0..<count {
             let started = ContinuousClock.now
-            #expect(try !text("shape(hostile[\(index)])").isEmpty, "text \(index)")
+            let made = try text("String(cost(hostile[\(index)]))")
             #expect(ContinuousClock.now - started < .seconds(2), "text \(index)")
+            // The elements stay near the limit (the last paragraph or row formed may pass it), and nothing is cut.
+            #expect((Int(made) ?? .max) <= most + 7_000, "text \(index): \(made)")
         }
         // A text cut short for time is still shown whole: its rest goes on as it is.
         #expect(try text("String(letters(prose(hostile[6])) >= 52 * 9999)") == "true")

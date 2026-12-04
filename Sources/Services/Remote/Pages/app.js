@@ -87,17 +87,23 @@ function h(tag, props, ...children) {
 // ---- Text as paragraphs, headings, lists, tables and code ----
 //
 // What it reads is a reply of Claude's or a document's text, and a document comes from files a binder was sent. So
-// nothing here may take long on any text: a line is read by plain code that goes over it once; the one pattern
-// (`inline`) is bounded by its own counts and is given no more than two lines' length at a time; no line over
-// `longestLine` is read for form at all; and once forming a text has taken `longestRender`, the rest of it is
-// shown as it is. Text only: nothing in it becomes markup.
+// nothing here may take long on any text, here or in the browser that lays the result out: a line is read by plain
+// code that goes over it once; the one pattern (`inline`) is bounded by its own counts and is given no more than
+// two lines' length at a time; no line over `longestLine` is read for form at all; and a text is formed only
+// until it has taken `longestRender` or made `mostNodes` elements, the rest of it being shown as it is. Every
+// loop that makes elements asks `formSpent`. Text only: nothing in it becomes markup.
 
 // The longest line read for headings, lists, links and the rest. A longer one is shown as it is.
 const longestLine = 10000;
 // How long forming a text may take, in milliseconds, before the rest of it is shown as it is.
 const longestRender = 300;
-// When the text being formed now has taken that long. Set by `prose`, read by `inline`.
-let formUntil = 0;
+// The most elements one text is formed into: a table of a million cells is built fast and laid out very slowly.
+const mostNodes = 20000;
+// The most cells in one row of a table; what is past them stays in the last one.
+const mostCells = 50;
+// For the text being formed now: when it has taken its time, and the elements it may still make.
+let formUntil = 0, formLeft = 0;
+function formSpent() { return formLeft <= 0 || Date.now() > formUntil; }
 
 // A bare address without the full stops and commas after it, which end the sentence, not the address. Read from
 // the end, letter by letter.
@@ -118,7 +124,7 @@ function isTableRule(line) {
 // What a line is, read from its start by plain code: a heading with its level, an item of a list, a rule, or null
 // for a line of a paragraph.
 function lineKind(line) {
-    const blank = (letter) => letter === ' ' || letter === '\t';
+    const blank = (letter) => letter !== undefined && /\s/.test(letter);
     let i = 0;
     while (i < 7 && line[i] === '#') i += 1;
     if (i >= 1 && i <= 6 && blank(line[i])) return { kind: 'heading', level: i, text: line.slice(i).trim() };
@@ -146,12 +152,13 @@ function prose(text) {
     // By every line end there is, so that no line holds one.
     const lines = String(text || '').split(/\r\n|[\n\r\u2028\u2029]/);
     formUntil = Date.now() + longestRender;
+    formLeft = mostNodes;
     let list = null, paragraph = [];
-    const flush = () => { if (paragraph.length) { out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
+    const flush = () => { if (paragraph.length) { formLeft -= 1; out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
     for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
-        if (Date.now() > formUntil) { flush(); out.append(h('p', { class: 'rest', text: lines.slice(i).join('\n') })); return out; }
-        if (line.length > longestLine) { flush(); list = null; out.append(h('p', { text: line })); continue; }
+        if (formSpent()) { flush(); out.append(h('p', { class: 'rest', text: lines.slice(i).join('\n') })); return out; }
+        if (line.trim() !== '') formLeft -= 1;
         if (line.startsWith('```')) {
             flush(); list = null;
             const code = [];
@@ -159,6 +166,7 @@ function prose(text) {
             out.append(h('pre', { text: code.join('\n') }));
             continue;
         }
+        if (line.length > longestLine) { flush(); list = null; out.append(h('p', { text: line })); continue; }
         const kind = lineKind(line);
         if (kind && kind.kind === 'heading') { flush(); list = null; out.append(h(kind.level < 3 ? 'h4' : 'h5', {}, inline(kind.text))); continue; }
         if (kind && kind.kind === 'rule') { flush(); list = null; out.append(h('hr', {})); continue; }
@@ -175,10 +183,17 @@ function prose(text) {
             flush(); list = null;
             const cells = (row) => {
                 const inner = row.trim();
-                return inner.slice(inner.startsWith('|') ? 1 : 0, inner.endsWith('|') && inner.length > 1 ? -1 : undefined).split('|').map((cell) => cell.trim());
+                const all = inner.slice(inner.startsWith('|') ? 1 : 0, inner.endsWith('|') && inner.length > 1 ? -1 : undefined).split('|');
+                if (all.length > mostCells) all.splice(mostCells - 1, all.length, all.slice(mostCells - 1).join('|'));
+                formLeft -= all.length + 1;
+                return all.map((cell) => cell.trim());
             };
             const table = h('table', {}, h('tr', {}, cells(line).map((cell) => h('th', {}, inline(cell)))));
-            for (i += 2; i < lines.length && lines[i].trim().startsWith('|'); i += 1) table.append(h('tr', {}, cells(lines[i]).map((cell) => h('td', {}, inline(cell)))));
+            // The table ends at a row too long to read or when the text has had its time or its elements: the rows
+            // left are then lines like any other, and are shown as they are.
+            for (i += 2; i < lines.length && lines[i].length <= longestLine && !formSpent() && lines[i].trim().startsWith('|'); i += 1) {
+                table.append(h('tr', {}, cells(lines[i]).map((cell) => h('td', {}, inline(cell)))));
+            }
             i -= 1;
             out.append(h('div', { class: 'scroll' }, table));
             continue;
@@ -198,9 +213,9 @@ function prose(text) {
 }
 
 function inline(text) {
-    // A paragraph, a quotation or a table's cell of any length comes here: past two lines' length, or past the
-    // time a text may take, it is shown as it is.
-    if (text.length > 2 * longestLine || Date.now() > formUntil) return [text];
+    // A paragraph, a quotation or a table's cell of any length comes here: past two lines' length, or when the
+    // text has had its time or its elements, it is shown as it is.
+    if (text.length > 2 * longestLine || formSpent()) return [text];
     const nodes = [];
     const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(^|[^\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
     let last = 0, match;
@@ -218,6 +233,7 @@ function inline(text) {
         last = pattern.lastIndex;
     }
     if (last < text.length) nodes.push(text.slice(last));
+    formLeft -= nodes.length;
     return nodes;
 }
 
