@@ -64,28 +64,67 @@ import Testing
         #expect(try choices("null, undefined") == "[]")
     }
 
-    /// A document's text comes from files a binder was sent. One line of many dashes and one other letter took the
-    /// page minutes to refuse as the rule under a table's heads, with the tab frozen meanwhile.
-    @Test func aLongLineOfDashesIsRefusedAsATablesRuleAtOnce() throws {
+    /// A document's text comes from files a binder was sent, and the page forms it into headings, lists and tables.
+    /// Three reviews in a row each found a text that froze the tab for seconds or minutes: a long line of dashes
+    /// under a table's head, a run of full stops after an address, and a heading whose line held a line separator.
+    /// The renderer now reads a line by plain code, bounds its one pattern, and stops forming a text that takes too
+    /// long. This runs the page's own renderer on those texts and on others of the kind, against the clock.
+    @Test func noTextKeepsTheRendererLong() throws {
         let context = try script()
-        func rule(_ line: String) throws -> Bool { try #require(context.evaluateScript("isTableRule(\(line))")).toBool() }
-        for line in [#""|---|---|""#, #""--- | :---:""#, #"" - ""#] { #expect(try rule(line), "\(line)") }
-        for line in [#""| a | b |""#, #""""#, #""| : |""#, "undefined", "7"] { #expect(try !rule(line), "\(line)") }
-        let started = ContinuousClock.now
-        #expect(try !rule(#"" ".repeat(200000) + "-".repeat(200000) + "x""#))
-        #expect(ContinuousClock.now - started < .seconds(2))
-        // The same for the full stops after a bare address, and no line longer than the renderer's limit is read
-        // by a pattern at all.
-        let trimmed = ContinuousClock.now
-        #expect(context.evaluateScript(#"bareAddress("https://example.org/a" + ".".repeat(400000) + "x").length"#)?.toInt32() == 400_022)
-        #expect(context.evaluateScript(#"bareAddress("https://example.org/a.,;:!?")"#)?.toString() == "https://example.org/a")
-        #expect(context.evaluateScript(#"bareAddress("...")"#)?.toString() == "")
-        #expect(ContinuousClock.now - trimmed < .seconds(2))
-        #expect(context.evaluateScript("longestLine")?.toInt32() == 10_000)
+        // What of a browser the renderer needs: elements that keep their children. Then the texts.
+        context.evaluateScript(##"""
+            var Node = function (tag) { this.tagName = (tag || '').toUpperCase(); this.c = []; };
+            Node.prototype.append = function () { for (const one of arguments) this.c.push(one); };
+            Node.prototype.setAttribute = function () {};
+            Node.prototype.addEventListener = function () {};
+            Object.defineProperty(Node.prototype, 'textContent', { set(value) { this.c = [value]; } });
+            Object.defineProperty(Node.prototype, 'className', { set(value) {} });
+            var document = { createElement: (tag) => new Node(tag), createTextNode: (text) => text };
+            var separator = String.fromCharCode(0x2028);
+            function lines(line, count) { return Array(count).fill(line).join('\n'); }
+            function shape(text) { return prose(text).c.map((one) => one.tagName || 'text').join(' '); }
+            function letters(node) { return node.c.reduce((sum, one) => sum + (typeof one === 'string' ? one.length : letters(one)), 0); }
+            var ordinary = '# T\n\nSee https://example.org/a. And *it*, **b**, `c`.\n\n- one\n- two\n\n1. a\n2) b\n\n---\n\n> q\n\n| a | b |\n|---|---|\n| 1 | 2 |\r\n### Last';
+            var kinds = ['## Two words ', '-  item', '  * item', '12) item', '---', ' ***  ', '--', '-x', '#nospace', '####### seven', '1.x', 'plain']
+                .map((line) => { const kind = lineKind(line); return kind ? kind.kind + (kind.level || '') + ':' + (kind.text || '') : ''; });
+            // The three texts the reviews found, then others of the kind: each within a megabyte, as a document is.
+            var hostile = [
+                '| a |\n' + ' '.repeat(200000) + '-'.repeat(200000) + 'x',
+                'https://example.org/' + '.'.repeat(900000) + 'x',
+                lines('#' + ' '.repeat(9990) + 'a' + separator + 'b', 104),
+                lines('-' + ' '.repeat(9990) + 'a' + separator + 'b', 104),
+                lines('1.' + ' '.repeat(9990) + 'a' + separator + 'b', 104),
+                lines('['.repeat(9999), 104),
+                lines('['.repeat(9999) + '\n', 52),
+                '| a |\n|---|\n' + lines('| ' + '['.repeat(9990) + ' |', 100),
+                lines('> ' + '['.repeat(9990), 100),
+                lines(' *a'.repeat(3333), 104),
+                lines('`a'.repeat(4999), 104),
+                lines('**a'.repeat(3333), 104),
+                lines(' '.repeat(9999) + 'x', 104),
+                lines('-'.repeat(9998) + 'x', 104),
+            ];
+            """##)
+        func text(_ script: String) throws -> String { try #require(context.evaluateScript(script)?.toString()) }
+
+        // Ordinary text is formed as before.
+        #expect(try text("shape(ordinary)") == "H4 P UL OL HR BLOCKQUOTE DIV H5")
+        #expect(try text("prose('See https://example.org/a. Then.').c[0].c[1].c[0]") == "https://example.org/a")
+        #expect(try text("JSON.stringify(kinds)") == ##"["heading2:Two words","bullet:item","bullet:item","numbered:item","rule:","rule:","","","","","",""]"##)
+        #expect(try text("String(isTableRule('|---|:--:|') && isTableRule(' - ') && !isTableRule('| a |') && !isTableRule('| : |') && !isTableRule(undefined))") == "true")
+
+        let count = Int(try text("String(hostile.length)")) ?? 0
+        #expect(count == 14)
+        for index in 0..<count {
+            let started = ContinuousClock.now
+            #expect(try !text("shape(hostile[\(index)])").isEmpty, "text \(index)")
+            #expect(ContinuousClock.now - started < .seconds(2), "text \(index)")
+        }
+        // A text cut short for time is still shown whole: its rest goes on as it is.
+        #expect(try text("String(letters(prose(hostile[6])) >= 52 * 9999)") == "true")
         // The script has no look-behind, which Safari before 16.4 refuses, the whole script with it.
         let script = String(decoding: try #require(RemotePages.load()["/app.js"]).body, as: UTF8.self)
-        #expect(!script.contains("(?<") && script.contains("if (line.length > longestLine)")
-                && script.contains("some((line) => line.length > longestLine)"))
+        #expect(!script.contains("(?<"))
     }
 
     /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.

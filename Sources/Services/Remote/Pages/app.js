@@ -66,24 +66,160 @@ function placeChoices(contexts, picked) {
     return typeof picked === 'string' && picked && !places.includes(picked) ? places.concat(picked) : places;
 }
 
-// Whether a line is the row of dashes under a table's heads: nothing but dashes, colons, bars and spaces, and at
-// least one dash. Checked in two steps that each read the line once: a document's text comes from files a binder
-// was sent, and one pattern for both took a line of many dashes and one other letter a very long time to refuse.
-function isTableRule(line) {
-    return typeof line === 'string' && line.includes('-') && /^[\s:|-]+$/.test(line);
+// ---- Building the page ----
+
+function h(tag, props, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+        if (value === undefined || value === null || value === false) continue;
+        if (key === 'class') node.className = value;
+        else if (key === 'text') node.textContent = value;
+        else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+        else node.setAttribute(key, value === true ? '' : value);
+    }
+    for (const child of children.flat()) {
+        if (child === undefined || child === null || child === false) continue;
+        node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
 }
 
+// ---- Text as paragraphs, headings, lists, tables and code ----
+//
+// What it reads is a reply of Claude's or a document's text, and a document comes from files a binder was sent. So
+// nothing here may take long on any text: a line is read by plain code that goes over it once; the one pattern
+// (`inline`) is bounded by its own counts and is given no more than two lines' length at a time; no line over
+// `longestLine` is read for form at all; and once forming a text has taken `longestRender`, the rest of it is
+// shown as it is. Text only: nothing in it becomes markup.
+
+// The longest line read for headings, lists, links and the rest. A longer one is shown as it is.
+const longestLine = 10000;
+// How long forming a text may take, in milliseconds, before the rest of it is shown as it is.
+const longestRender = 300;
+// When the text being formed now has taken that long. Set by `prose`, read by `inline`.
+let formUntil = 0;
+
 // A bare address without the full stops and commas after it, which end the sentence, not the address. Read from
-// the end, letter by letter: a pattern for it took a long run of full stops and one other letter very long.
+// the end, letter by letter.
 function bareAddress(text) {
     let end = text.length;
     while (end > 0 && '.,;:!?'.includes(text[end - 1])) end -= 1;
     return text.slice(0, end);
 }
 
-// The longest line the text renderer reads for headings, lists, links and the rest. A longer one is shown as it
-// is, so no pattern ever reads a line a file made as long as it liked.
-const longestLine = 10000;
+// Whether a line is the row of dashes under a table's heads: nothing but dashes, colons, bars and spaces, and at
+// least one dash.
+function isTableRule(line) {
+    if (typeof line !== 'string' || !line.includes('-')) return false;
+    for (let i = 0; i < line.length; i += 1) { if (!' \t:|-'.includes(line[i])) return false; }
+    return true;
+}
+
+// What a line is, read from its start by plain code: a heading with its level, an item of a list, a rule, or null
+// for a line of a paragraph.
+function lineKind(line) {
+    const blank = (letter) => letter === ' ' || letter === '\t';
+    let i = 0;
+    while (i < 7 && line[i] === '#') i += 1;
+    if (i >= 1 && i <= 6 && blank(line[i])) return { kind: 'heading', level: i, text: line.slice(i).trim() };
+    let start = 0;
+    while (start < line.length && blank(line[start])) start += 1;
+    const first = line[start];
+    if (first === '-' || first === '*' || first === '_') {
+        let end = start;
+        while (end < line.length && line[end] === first) end += 1;
+        let rest = end;
+        while (rest < line.length && blank(line[rest])) rest += 1;
+        if (end - start >= 3 && rest === line.length) return { kind: 'rule' };
+    }
+    if ((first === '-' || first === '*') && blank(line[start + 1])) return { kind: 'bullet', text: line.slice(start + 2).trim() };
+    let digits = start;
+    while (digits < line.length && digits - start < 10 && line[digits] >= '0' && line[digits] <= '9') digits += 1;
+    if (digits > start && (line[digits] === '.' || line[digits] === ')') && blank(line[digits + 1])) {
+        return { kind: 'numbered', text: line.slice(digits + 2).trim() };
+    }
+    return null;
+}
+
+function prose(text) {
+    const out = h('div', { class: 'reply' });
+    // By every line end there is, so that no line holds one.
+    const lines = String(text || '').split(/\r\n|[\n\r\u2028\u2029]/);
+    formUntil = Date.now() + longestRender;
+    let list = null, paragraph = [];
+    const flush = () => { if (paragraph.length) { out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
+    for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (Date.now() > formUntil) { flush(); out.append(h('p', { class: 'rest', text: lines.slice(i).join('\n') })); return out; }
+        if (line.length > longestLine) { flush(); list = null; out.append(h('p', { text: line })); continue; }
+        if (line.startsWith('```')) {
+            flush(); list = null;
+            const code = [];
+            for (i += 1; i < lines.length && !lines[i].startsWith('```'); i += 1) code.push(lines[i]);
+            out.append(h('pre', { text: code.join('\n') }));
+            continue;
+        }
+        const kind = lineKind(line);
+        if (kind && kind.kind === 'heading') { flush(); list = null; out.append(h(kind.level < 3 ? 'h4' : 'h5', {}, inline(kind.text))); continue; }
+        if (kind && kind.kind === 'rule') { flush(); list = null; out.append(h('hr', {})); continue; }
+        if (line.startsWith('>')) {
+            flush(); list = null;
+            const quoted = [];
+            for (; i < lines.length && lines[i].startsWith('>'); i += 1) quoted.push(lines[i].slice(lines[i][1] === ' ' ? 2 : 1));
+            i -= 1;
+            out.append(h('blockquote', {}, inline(quoted.join('\n'))));
+            continue;
+        }
+        // A table: a row of cells, then the row of dashes under its heads.
+        if (line.trim().startsWith('|') && isTableRule(lines[i + 1])) {
+            flush(); list = null;
+            const cells = (row) => {
+                const inner = row.trim();
+                return inner.slice(inner.startsWith('|') ? 1 : 0, inner.endsWith('|') && inner.length > 1 ? -1 : undefined).split('|').map((cell) => cell.trim());
+            };
+            const table = h('table', {}, h('tr', {}, cells(line).map((cell) => h('th', {}, inline(cell)))));
+            for (i += 2; i < lines.length && lines[i].trim().startsWith('|'); i += 1) table.append(h('tr', {}, cells(lines[i]).map((cell) => h('td', {}, inline(cell)))));
+            i -= 1;
+            out.append(h('div', { class: 'scroll' }, table));
+            continue;
+        }
+        if (kind) {
+            flush();
+            const tag = kind.kind === 'bullet' ? 'UL' : 'OL';
+            if (!list || list.tagName !== tag) { list = h(tag.toLowerCase(), {}); out.append(list); }
+            list.append(h('li', {}, inline(kind.text)));
+            continue;
+        }
+        list = null;
+        if (line.trim() === '') flush(); else paragraph.push(line);
+    }
+    flush();
+    return out;
+}
+
+function inline(text) {
+    // A paragraph, a quotation or a table's cell of any length comes here: past two lines' length, or past the
+    // time a text may take, it is shown as it is.
+    if (text.length > 2 * longestLine || Date.now() > formUntil) return [text];
+    const nodes = [];
+    const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(^|[^\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
+    let last = 0, match;
+    while ((match = pattern.exec(text)) !== null) {
+        if (match.index > last) nodes.push(text.slice(last, match.index));
+        if (match[1] !== undefined) nodes.push(h('code', { text: match[1] }));
+        else if (match[2] !== undefined) nodes.push(h('strong', { text: match[2] }));
+        // The letter before the star is part of the match, since older Safari has no look-behind: it stays text.
+        else if (match[7] !== undefined) nodes.push(match[6], h('em', { text: match[7] }));
+        else {
+            const bare = match[5] === undefined ? '' : bareAddress(match[5]);
+            if (match[5] !== undefined) pattern.lastIndex -= match[5].length - bare.length;
+            nodes.push(h('a', { href: match[4] || bare, rel: 'noreferrer noopener', target: '_blank', text: match[3] || bare }));
+        }
+        last = pattern.lastIndex;
+    }
+    if (last < text.length) nodes.push(text.slice(last));
+    return nodes;
+}
 
 (() => {
     const app = document.getElementById('app');
@@ -104,22 +240,6 @@ const longestLine = 10000;
     class SignedOut extends Error {}
     // The request may or may not have reached the Mac.
     class NoAnswer extends Error {}
-
-    function h(tag, props, ...children) {
-        const node = document.createElement(tag);
-        for (const [key, value] of Object.entries(props || {})) {
-            if (value === undefined || value === null || value === false) continue;
-            if (key === 'class') node.className = value;
-            else if (key === 'text') node.textContent = value;
-            else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-            else node.setAttribute(key, value === true ? '' : value);
-        }
-        for (const child of children.flat()) {
-            if (child === undefined || child === null || child === false) continue;
-            node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-        }
-        return node;
-    }
 
     function post(path, body) {
         return fetch(path, {
@@ -497,82 +617,6 @@ const longestLine = 10000;
     }
 
     // ---- The conversation ----
-
-    // A reply's text as paragraphs, headings, lists and code. Text only: nothing in it becomes markup.
-    function prose(text) {
-        const out = h('div', { class: 'reply' });
-        const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
-        let list = null, paragraph = [];
-        const flush = () => { if (paragraph.length) { out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
-        for (let i = 0; i < lines.length; i += 1) {
-            const line = lines[i];
-            if (line.length > longestLine) { flush(); list = null; out.append(h('p', { text: line })); continue; }
-            if (line.startsWith('```')) {
-                flush(); list = null;
-                const code = [];
-                for (i += 1; i < lines.length && !lines[i].startsWith('```'); i += 1) code.push(lines[i]);
-                out.append(h('pre', { text: code.join('\n') }));
-                continue;
-            }
-            const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-            const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-            const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-            if (heading) { flush(); list = null; out.append(h(heading[1].length < 3 ? 'h4' : 'h5', {}, inline(heading[2]))); continue; }
-            if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flush(); list = null; out.append(h('hr', {})); continue; }
-            if (line.startsWith('>')) {
-                flush(); list = null;
-                const quoted = [];
-                for (; i < lines.length && lines[i].startsWith('>'); i += 1) quoted.push(lines[i].replace(/^>\s?/, ''));
-                i -= 1;
-                out.append(h('blockquote', {}, inline(quoted.join('\n'))));
-                continue;
-            }
-            // A table: a row of cells, then the row of dashes under its heads.
-            if (line.trim().startsWith('|') && isTableRule(lines[i + 1])) {
-                flush(); list = null;
-                const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
-                const table = h('table', {}, h('tr', {}, cells(line).map((cell) => h('th', {}, inline(cell)))));
-                for (i += 2; i < lines.length && lines[i].trim().startsWith('|'); i += 1) table.append(h('tr', {}, cells(lines[i]).map((cell) => h('td', {}, inline(cell)))));
-                i -= 1;
-                out.append(h('div', { class: 'scroll' }, table));
-                continue;
-            }
-            if (bullet || numbered) {
-                flush();
-                const tag = bullet ? 'UL' : 'OL';
-                if (!list || list.tagName !== tag) { list = h(tag.toLowerCase(), {}); out.append(list); }
-                list.append(h('li', {}, inline((bullet || numbered)[1])));
-                continue;
-            }
-            list = null;
-            if (line.trim() === '') flush(); else paragraph.push(line);
-        }
-        flush();
-        return out;
-    }
-
-    function inline(text) {
-        // A quotation's or a table's later lines come here unseen by `prose`: the same limit holds for them.
-        if (text.length > longestLine && text.split('\n').some((line) => line.length > longestLine)) return [text];
-        const nodes = [];
-        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(^|[^\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
-        let last = 0, match;
-        while ((match = pattern.exec(text)) !== null) {
-            if (match.index > last) nodes.push(text.slice(last, match.index));
-            if (match[1] !== undefined) nodes.push(h('code', { text: match[1] }));
-            else if (match[2] !== undefined) nodes.push(h('strong', { text: match[2] }));
-            // The letter before the star is part of the match, since older Safari has no look-behind: it stays text.
-            else if (match[7] !== undefined) nodes.push(match[6], h('em', { text: match[7] }));
-            else {
-                const bare = match[5] === undefined ? '' : bareAddress(match[5]);
-                if (match[5] !== undefined) pattern.lastIndex -= match[5].length - bare.length;
-                nodes.push(h('a', { href: match[4] || bare, rel: 'noreferrer noopener', target: '_blank', text: match[3] || bare }));
-            }
-            last = pattern.lastIndex;
-        }
-        if (last < text.length) nodes.push(text.slice(last));
-        return nodes;
-    }
 
     // A reply's answer as prose; then its sources, a to-do it suggests and an email it drafted, as the app shows them.
     // A reply in any other shape than the Mac's (`replyData`) is shown as it is.
