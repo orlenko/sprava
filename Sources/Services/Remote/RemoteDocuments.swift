@@ -94,6 +94,22 @@ public enum RemoteDocuments {
         return (String(decoding: data, as: UTF8.self), data.count, written)
     }
 
+    /// A word without the marks of bold, italics and code: a star or a backtick goes unless it stands between two
+    /// letters or digits ("2*3" stays), and an underscore goes from the word's ends only ("first_name" stays).
+    static func unmarked(_ word: Substring) -> Substring {
+        let letters = Array(word)
+        var kept = ""
+        for (index, letter) in letters.enumerated() {
+            if letter == "*" || letter == "`" {
+                let inside = index > 0 && index < letters.count - 1 && (letters[index - 1].isLetter || letters[index - 1].isNumber)
+                    && (letters[index + 1].isLetter || letters[index + 1].isNumber)
+                if !inside { continue }
+            }
+            kept.append(letter)
+        }
+        return kept.trimmingCharacters(in: CharacterSet(charactersIn: "_"))[...]
+    }
+
     /// The lines shown under a brief's title when its record has no summary: the start of its text, without the
     /// front matter, the headings and the rules.
     static func opening(_ text: String) -> String {
@@ -103,6 +119,9 @@ public enum RemoteDocuments {
         var words: [Substring] = [], length = 0
         for line in lines where !line.isEmpty && !line.hasPrefix("#") && !line.hasPrefix("---") && !line.hasPrefix("|") {
             for word in line.split(separator: " ") {
+                // Without the marks of bold, italics and code, which a line of plain words would show as they are.
+                let word = Self.unmarked(word)
+                if word.isEmpty { continue }
                 words.append(word)
                 length += word.count + 1
                 if length > summaryLength { return words.dropLast().joined(separator: " ") + "…" }
@@ -111,9 +130,62 @@ public enum RemoteDocuments {
         return words.joined(separator: " ")
     }
 
+    /// What a list shows of one brief besides its record: the lines under its title, its size, the day its file was
+    /// written, the day it is listed under and whether it is current. Current is a brief dated today or later, or
+    /// written today or yesterday; the rest are earlier ones. Nil for a brief whose file is gone or cannot be shown
+    /// as text: there is nothing to open.
+    struct Listed {
+        let summary: String, bytes: Int, written: CalendarDate?, day: CalendarDate?, current: Bool
+
+        init?(_ record: Record, in folder: URL, today: CalendarDate, timeZone: TimeZone) {
+            guard let read = RemoteDocuments.text(of: record, in: folder, timeZone: timeZone) else { return nil }
+            summary = record.summary ?? RemoteDocuments.opening(read.text)
+            bytes = read.bytes
+            written = read.written
+            day = record.date ?? read.written
+            let fresh = read.written.map { today.days(to: $0) >= -1 } ?? false
+            current = (record.date.map { $0 >= today } ?? false) || fresh
+        }
+    }
+
+    /// One brief as the app's own Briefs page lists it: the same briefs, by the same rule, as a remote page's.
+    public struct Brief: Sendable, Equatable, Identifiable {
+        public let folder: URL, binder: String, title: String, path: String, kind: String?
+        public let summary: String, bytes: Int, day: CalendarDate?, current: Bool
+        public init(folder: URL, binder: String, title: String, path: String, kind: String?, summary: String, bytes: Int, day: CalendarDate?, current: Bool) {
+            self.folder = folder; self.binder = binder; self.title = title; self.path = path; self.kind = kind
+            self.summary = summary; self.bytes = bytes; self.day = day; self.current = current
+        }
+        public var id: String { folder.path + "\n" + path }
+        public var file: URL { folder.appendingPathComponent(path) }
+    }
+
+    /// The briefs of these binders, the newest first, at most `briefLimit` of them. A binder is given as its folder
+    /// and what was read of it, as a row of the Shelf holds them.
+    public static func briefs(of binders: [(folder: URL, teka: Teka)], now: Date = Date(), timeZone: TimeZone = .current) -> [Brief] {
+        let today = CalendarDate.today(in: timeZone, now: now)
+        var found: [(folder: URL, name: String, record: Record)] = []
+        for binder in binders { found += records(binder.teka).filter { $0.isBrief && $0.isText }.map { (binder.folder, binder.teka.name, $0) } }
+        found.sort { a, b in
+            if a.record.date != b.record.date || a.record.title != b.record.title { return newestFirst(a.record, b.record) }
+            return RemoteReads.Open.textLess(a.name, b.name)
+        }
+        return found.prefix(briefLimit).compactMap { entry in
+            guard let listed = Listed(entry.record, in: entry.folder, today: today, timeZone: timeZone) else { return nil }
+            return Brief(folder: entry.folder, binder: entry.name, title: entry.record.title, path: entry.record.path, kind: entry.record.kind,
+                         summary: listed.summary, bytes: listed.bytes, day: listed.day, current: listed.current)
+        }
+    }
+
+    /// The text of a brief the list gave, read again through the same door: nil when it has since gone or changed
+    /// into something a page is not given.
+    public static func text(of brief: Brief, timeZone: TimeZone = .current) -> String? {
+        guard let record = Record(.obj([("id", .str("brief")), ("path", .str(brief.path))])) else { return nil }
+        return text(of: record, in: brief.folder, timeZone: timeZone)?.text
+    }
+
     /// The briefs of every binder on the shelf, the newest first: each with its binder's id, its title, kind, day,
-    /// the lines under its title, its size and whether it is current. Current is a brief dated today or later, or
-    /// written today or yesterday; the rest are earlier ones.
+    /// the lines under its title, its size and whether it is current.
     public static func briefs(support: URL, now: Date = Date(), timeZone: TimeZone = .current) -> JSONObject {
         let today = CalendarDate.today(in: timeZone, now: now)
         let (rows, unlisted, note) = RemoteReads.shelf(support: support)
@@ -132,16 +204,14 @@ public enum RemoteDocuments {
         var out = JSONObject([("today", .str(today.description))])
         out.set("briefs", .array(found.prefix(briefLimit).compactMap { entry -> JSONValue? in
             // A brief whose file is gone, or cannot be given to a page, is not listed: there is nothing to open.
-            guard let folder = folders[entry.binder], let read = text(of: entry.record, in: folder, timeZone: timeZone) else { return nil }
+            guard let folder = folders[entry.binder], let listed = Listed(entry.record, in: folder, today: today, timeZone: timeZone) else { return nil }
             var line = entry.record.row
             line.set("binder", .str(entry.binder))
-            line.set("summary", .str(entry.record.summary ?? opening(read.text)))
-            line.set("bytes", .int(read.bytes))
-            if let written = read.written { line.set("written", .str(written.description)) }
-            let day = entry.record.date ?? read.written
-            if let day { line.set("day", .str(day.description)) }
-            let fresh = read.written.map { today.days(to: $0) >= -1 } ?? false
-            line.set("current", .bool((entry.record.date.map { $0 >= today } ?? false) || fresh))
+            line.set("summary", .str(listed.summary))
+            line.set("bytes", .int(listed.bytes))
+            if let written = listed.written { line.set("written", .str(written.description)) }
+            if let day = listed.day { line.set("day", .str(day.description)) }
+            line.set("current", .bool(listed.current))
             return .object(line)
         }))
         out.set("binders", .array(binders))

@@ -400,11 +400,12 @@ final class ShelfModel: ObservableObject, DraftOwner {
     }
 
     /// The sidebar's pages above the Shelf.
-    let pages: Set<URL> = [healthSelection, todosSelection, inboxSelection]
+    let pages: Set<URL> = [healthSelection, todosSelection, briefsSelection, inboxSelection]
 }
 
 let healthSelection = URL(string: "sprava:health")!
 let todosSelection = URL(string: "sprava:todos")!
+let briefsSelection = URL(string: "sprava:briefs")!
 let inboxSelection = URL(string: "sprava:inbox")!
 
 struct ShelfView: View {
@@ -413,6 +414,7 @@ struct ShelfView: View {
     @StateObject private var inbox = InboxModel()
     @StateObject private var binderTodos = BinderTodoModels()
     @StateObject private var todo = TodoModel()
+    @StateObject private var briefs = BriefsModel()
     @StateObject private var binderNote = BinderNote()
     @StateObject private var binderConversation = ClaudeBinderConversation()
     @StateObject private var binderWorkspace = BinderWorkspaceSelection()
@@ -432,6 +434,7 @@ struct ShelfView: View {
                         if model.todos.count(.overdue) > 0 { Text("\(model.todos.count(.overdue))").foregroundStyle(.red) }
                     }
                     .tag(todosSelection)
+                    Label("Briefs", systemImage: "doc.text").tag(briefsSelection)
                     HStack {
                         Label("Inbox", systemImage: "tray")
                         Spacer()
@@ -492,6 +495,8 @@ struct ShelfView: View {
                     TodosView(model: todo, editor: itemEditor, board: model.todos, rows: model.rows, waiting: model.waiting, open: { model.selection = $0 },
                               openCards: { binderWorkspace.showCards(in: $0); model.selection = $0 },
                               reload: { await model.refreshAndWait(afterChanges: true) })
+                } else if model.selection == briefsSelection {
+                    BriefsView(model: briefs, rows: model.rows, today: model.today, refreshed: model.lastRefresh, open: { model.selection = $0 })
                 } else if model.selection == inboxSelection {
                     InboxView(model: inbox, rows: model.rows, general: { try await model.ensureGeneral() })
                 } else if let row = model.selectedRow {

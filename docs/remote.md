@@ -94,7 +94,9 @@ A page that works at phone width, with:
 - the briefs of every binder, the newest first, with a search: a brief is a document whose kind says so ("brief",
   "meeting brief") or one kept under `briefs/`, in Markdown or plain text. A binder's Claude writes a brief the
   person asks for there and files it so. Current are the briefs dated today or later, or written today or
-  yesterday; the rest are listed as earlier;
+  yesterday; the rest are listed as earlier. The app lists the same briefs, by the same rule, on its own Briefs
+  page in the sidebar, under Today: the list beside the brief that is picked, shown as text, with buttons to open
+  its file in another program or show it in Finder;
 - the list of binders, each with links to its to-dos, its conversation, its cards and its documents;
 - a binder's to-dos by bucket: check off, drop, add;
 - its conversation: read what was said, write, watch a turn run, stop it, undo it;

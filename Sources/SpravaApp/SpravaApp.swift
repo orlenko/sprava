@@ -89,7 +89,7 @@ enum Snapshot {
         let model = ShelfModel()
         model.refresh()
         if let pick = ProcessInfo.processInfo.environment["SPRAVA_SELECT"] {
-            model.selection = pick == "health" ? healthSelection : pick == "todos" ? todosSelection : pick == "inbox" ? inboxSelection : model.rows.first { $0.name == pick }?.folder ?? model.selection
+            model.selection = pick == "health" ? healthSelection : pick == "todos" ? todosSelection : pick == "briefs" ? briefsSelection : pick == "inbox" ? inboxSelection : model.rows.first { $0.name == pick }?.folder ?? model.selection
         }
         if let today = ProcessInfo.processInfo.environment["SPRAVA_TODAY"].flatMap(CalendarDate.strict) {
             model.today = today

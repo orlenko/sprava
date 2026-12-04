@@ -83,6 +83,17 @@ import Testing
         #expect(briefs.allSatisfy { ($0["ref"]?.stringValue ?? "").utf8.count == 16 })
         #expect(!JSONWriter.compact(.object(answer)).contains(folder.path))
 
+        // The app's Briefs page lists the same briefs by the same rule, from the binders it holds, and reads one.
+        let listed = RemoteDocuments.briefs(of: [(folder: folder, teka: Teka.read(folder))], now: noon, timeZone: utc)
+        #expect(listed.map(\.title) == ["Tonight's meeting", "What the notary asked", "An older one"])
+        #expect(listed.map(\.current) == [true, false, false] && listed.allSatisfy { $0.binder == "estate-example" && $0.folder == folder })
+        #expect(listed[0].summary == "Five things to say, in order. The reserve." && listed[0].kind == "meeting brief" && listed[0].bytes == meeting.utf8.count)
+        #expect(listed[0].day == CalendarDate(year: 2026, month: 10, day: 7) && listed[0].file == folder.appendingPathComponent("briefs/2026-10-07_meeting.md"))
+        #expect(RemoteDocuments.text(of: listed[0]) == meeting && Set(listed.map(\.id)).count == 3)
+        // A brief whose path was changed to leave the binder is not read.
+        let moved = RemoteDocuments.Brief(folder: folder, binder: "x", title: "x", path: "../outside.md", kind: nil, summary: "", bytes: 0, day: nil, current: false)
+        #expect(RemoteDocuments.text(of: moved) == nil)
+
         // A brief written today is current whatever its date.
         try written(folder.appendingPathComponent("briefs/older.md"), noon)
         let again = RemoteDocuments.briefs(support: support, now: noon, timeZone: utc)
@@ -129,6 +140,8 @@ import Testing
     @Test func theLinesUnderABriefsTitleAreItsOpeningWords() {
         #expect(RemoteDocuments.opening("# Title\n\n| a | b |\n|---|---|\n\nFirst line.\nSecond line.") == "First line. Second line.")
         #expect(RemoteDocuments.opening("") == "" && RemoteDocuments.opening("---\nno end of front matter") == "no end of front matter")
+        // The marks of bold, italics and code are left out; a star inside a word stays.
+        #expect(RemoteDocuments.opening("Five things, *in order*: the **reserve**, `lift`, _so_ first_name and 2*3. ** *") == "Five things, in order: the reserve, lift, so first_name and 2*3.")
         // A file from another system ends its lines with a return and a newline.
         #expect(RemoteDocuments.opening("---\r\ntitle: x\r\n---\r\n# Title\r\n\r\nFirst line.\r\nSecond.") == "First line. Second.")
         // A kind says "brief" in a word of its own.
