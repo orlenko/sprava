@@ -147,6 +147,10 @@ import Testing
         for nothing in ["", "-", "0101 io"] {
             #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(nothing)"}"#), now: now) == .refusal(403))
         }
+        // Text far longer than a code is not one, even with the code in it.
+        let long = try s.devices.newKey(name: "Long", now: now)
+        #expect(try s.devices.redeem(long + String(repeating: " ", count: 64), now: now) == nil)
+        #expect(try s.devices.redeem(long, now: now) != nil)
         // After ten minutes it is no longer taken.
         let late = try s.devices.newKey(name: "Late", now: now)
         #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(late)"}"#), now: now.addingTimeInterval(RemoteDevices.keyLife)) == .refusal(403))

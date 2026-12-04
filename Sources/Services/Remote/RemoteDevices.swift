@@ -77,6 +77,7 @@ public struct RemoteDevices: Sendable {
     /// The letters and digits of a sign-in code: none that reads as another (no 0, 1, I or O).
     static let codeLetters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
     public static let codeLength = 10
+    static let longestTyped = 64
 
     /// A sign-in code: ten of those letters, 50 random bits, short enough to type on a device that has no camera
     /// to scan the link with. It is spent by one use, runs out in ten minutes, and is taken only from a request
@@ -109,6 +110,8 @@ public struct RemoteDevices: Sendable {
     /// Signs a device in with a key: the cookie to give it, or nil when the key is unknown, used or too old. The
     /// key is spent whether or not the device could be recorded.
     public func redeem(_ key: String, now: Date = Date()) throws -> String? {
+        // A code as it is typed is a dozen characters; anything much longer is not one, and is not even read through.
+        guard key.utf8.count <= Self.longestTyped else { return nil }
         let hash = Self.hash(Self.typed(key)), cookie = Self.secret()
         return try change { stored in
             guard let index = stored.keys.firstIndex(where: { $0.hash == hash }) else { return nil }

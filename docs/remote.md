@@ -63,7 +63,8 @@ body, and must pass all of these; a request that fails one gets a bare refusal t
    random bits), shown beside the QR code too: a device with no camera opens the page, which asks a device
    without a cookie for the code, and its person types it. A guess must pass checks 1, 2 and 4 first, so it comes
    from the person's own tailnet identity or from another account on the Mac, and ten minutes at the listener's
-   16 connections do not find one code in 2^50. A device that is signed in can ask for a key for one more
+   16 connections do not find one code in 2^50. (A program that reads the support folder could search a key's
+   hash within its ten minutes; such a program already runs as the person.) A device that is signed in can ask for a key for one more
    (`new_device`), so the laptop at work is signed in from the phone with nobody at the Mac: that device can
    already do what the person can. The answer sets a cookie (`__Host-` prefixed,
    `HttpOnly`, `Secure`, `SameSite=Strict`, 128 random bits), valid until the person removes that device in

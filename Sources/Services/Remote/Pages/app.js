@@ -120,7 +120,7 @@ function replyData(raw) {
                 if (response && response.status === 204) { route(); return; }
                 button.disabled = false;
                 line.hidden = false;
-                line.textContent = response ? 'That code did not work. A code signs in one device, once, within ten minutes.'
+                line.textContent = response ? 'That code did not work. A code signs in one device, once, within ten minutes, and only a device that is in your tailnet under your own login.'
                     : 'The Mac did not answer. Check that it is awake and that Tailscale is on here.';
             } }, code, button),
             line);
