@@ -9,7 +9,7 @@ import Testing
         let directory: URL
         let runner: ClaudeReadOnlyTurn
         init(_ mode: String, inactivity: Duration = .seconds(10), overall: Duration = .seconds(20),
-             environment: [String: String] = [:], onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) throws {
+             environment: [String: String] = [:], routed: Bool = false, onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) throws {
             directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("claude-turn-\(UUID())")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let script = directory.appendingPathComponent("fake.py")
@@ -23,7 +23,7 @@ import Testing
             locator.waitUntilExit()
             guard locator.terminationStatus == 0, path.hasPrefix("/") else { throw ClaudeReadOnlyTurn.Failure.startFailed }
             runner = ClaudeReadOnlyTurn(launch: .init(executable: URL(fileURLWithPath: path),
-                arguments: ["-I", "-S", "-u", script.path, mode], environment: environment, directory: directory, sessionID: UUID(), onSpawn: onSpawn),
+                arguments: ["-I", "-S", "-u", script.path, mode], environment: environment, directory: directory, sessionID: UUID(), routed: routed, onSpawn: onSpawn),
                 limits: try .init(inactivity: inactivity, overall: overall, terminationGrace: .milliseconds(100)))
         }
         deinit { try? FileManager.default.removeItem(at: directory) }
@@ -44,6 +44,9 @@ import Testing
             emit(dict(type='result', session_id=sid, subtype='error_during_execution' if failed else 'success', is_error=failed, result=text))
         if mode == 'silent':
             time.sleep(30); sys.exit(0)
+        if mode.startswith('refuse'):
+            # As the person's router refuses: one line for a program, one for a person, and a code of its own.
+            sys.stderr.write('aiq: refused: invented-token\naiq: invented-private-marker\n'); sys.exit(int(mode[6:]))
         if mode == 'stubborn':
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
         if mode in ['metadata', 'no_init']:
@@ -194,6 +197,25 @@ import Testing
         fixture.runner.stop()
         await #expect(throws: ClaudeReadOnlyTurn.Failure.protocolMismatch) { try await task.value }
         #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
+    /// The person's router starts nothing when no account of theirs has quota (exit 75) or when it has nothing to
+    /// start (exit 78), and prints no frame. The turn says which; any other program ending that way, or the
+    /// router with another code, is a reply that never came.
+    @Test func aRouterThatStartsNothingSaysWhyByItsExitCode() async throws {
+        func failure(_ mode: String, routed: Bool) async throws -> ClaudeReadOnlyTurn.Failure? {
+            let fixture = try Fixture(mode, routed: routed)
+            do { _ = try await fixture.runner.run("invented question", resume: false); return nil }
+            catch let failure as ClaudeReadOnlyTurn.Failure {
+                #expect(fixture.runner.processExitConfirmed && !failure.description.contains("invented"))
+                return failure
+            }
+        }
+        #expect(try await failure("refuse75", routed: true) == .routerNoQuota)
+        #expect(try await failure("refuse78", routed: true) == .routerRefused)
+        #expect(try await failure("refuse1", routed: true) == .endedWithoutResult)
+        #expect(try await failure("refuse75", routed: false) == .endedWithoutResult)
+        #expect(ClaudeReadOnlyTurn.routerRefusal(nil) == nil && ClaudeReadOnlyTurn.routerRefusal(0) == nil)
     }
 
     @Test func environmentAndUnrelatedDescriptorsDoNotReachTheChild() async throws {

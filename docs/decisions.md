@@ -688,6 +688,23 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D61 decided (2026-12-04, the author: "Sprava does not care what AI it connects to, and aiq takes care of quota
+  and subscription juggling").** The person can have their own account router, `aiq`, start Claude Code for Sprava:
+  every Claude launch is then `aiq run claude --mode interactive -- <the same arguments>`, the router picks the
+  account that has quota, and Sprava holds no token and names no account. Why: the person already keeps a pool of
+  accounts there and starts their terminal sessions through it; a second list of tokens in Sprava, each renewed by
+  hand, was the gap that kept older binders in the terminal. What changes with the router on: the launch runs as
+  the person's own programs do, with their home, name and path, and with no sandbox around it, because the
+  account's sign-in is the one Claude Code keeps in the Keychain for the account's own folder; Sprava checks
+  neither the CLI's signature nor its sign-in, since the router finds the CLI; a binder's sessions are kept in the
+  person's Claude Code folder, where `claude --resume` in the binder's folder finds them, and the record of a
+  session without tools, which runs in a folder of Sprava's own, is removed with that folder; a binder its person keeps inside its folder cannot be started this way and says so.
+  When an account meets its limit before any tool ran, the turn starts again and asks the router for another
+  account; when the router says none has quota (its exit code 75) the turn ends saying so, and when it has
+  nothing to start (78) saying that. D34 stays for a person without a router: Sprava's own tokens, one named
+  `main`. Order, the author's pick: Claude first, then Codex, then agy. Not chosen: reading the router's
+  registry and choosing the account in Sprava (two programs deciding one thing); the router's worker mode (it
+  may start the CLI again, and a turn fed through a pipe cannot be replayed).
 - **D60 decided (2026-12-03, the author: "a web interface to the binders so that the Sprava application can run on
   my home MacBook, but I would be able to access it from anywhere using some sort of a bridge over tailscale").**
   The runtime serves a web page on the Mac's loopback address, which the person's own Tailscale publishes inside

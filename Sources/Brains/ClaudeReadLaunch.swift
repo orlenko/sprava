@@ -58,7 +58,53 @@ package enum ClaudeReadLaunch {
     /// shell each one is a way out: Launch Services and Apple events reach the person's apps, preferences and Spotlight read and write beyond the binder.
     /// The system log is closed too: what a command writes there would be binder text outside the binder.
     static let systemServices = ["com.apple.system.opendirectoryd.libinfo", "com.apple.system.notification_center"]
-    package enum Refused: Error, Equatable { case unsupportedInstallation, managedPolicy, unsafeHome, invalidInput }
+    package enum Refused: Error, Equatable { case unsupportedInstallation, managedPolicy, unsafeHome, invalidInput, routerNeedsOpenSession }
+
+    /// The person's account router (decisions.md D61): a program of theirs, `aiq`, that keeps their Claude accounts
+    /// and starts Claude Code on one that has quota. With a router Sprava holds no token and names no account: the
+    /// launch is `<router> run claude --mode interactive -- <the CLI's arguments>`, the router picks the account
+    /// and becomes the CLI, keeping the process's id, and the account's sign-in is the one Claude Code keeps in
+    /// the Keychain for that account's configuration folder, which the router names to it.
+    ///
+    /// So the router and the CLI run as the person's own programs do: with their home (where the router keeps its
+    /// registry and the CLI its sessions), their name (the Keychain entry is found by it: without `USER` the CLI
+    /// answers "Not logged in", seen with CLI 2.1.336 and aiq 0.9.2 on 2026-12-04) and their path (where the router
+    /// looks for the CLI). No sandbox goes around them: a profile that keeps a session inside its binder cannot
+    /// read the router's registry or an account's folder, so a binder kept inside its folder is refused.
+    package struct Router: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+        package let program: URL
+        package let home: String, user: String, path: String
+        /// Start on another account than the one this folder was on: the turn before met that account's limit.
+        package var next = false
+        package init(program: URL, home: String = NSHomeDirectory(), user: String = NSUserName(), path: String, next: Bool = false) {
+            self.program = program; self.home = home; self.user = user; self.path = path; self.next = next
+        }
+        /// The first words of every launch through the router. `interactive` is the router's word for a launch
+        /// that keeps a folder on its account until that one runs low, which keeps a conversation's prompt cache;
+        /// its other mode runs the CLI as a child and may start it again, which a turn fed through a pipe cannot be.
+        var arguments: [String] { ["run", "claude", "--mode", "interactive"] + (next ? ["--next"] : []) + ["--"] }
+        /// Where the CLI keeps the sessions it ran in a folder: in the person's Claude Code folder, under a name made
+        /// of the folder's path with every character but ASCII letters and digits turned into a dash. A binder's
+        /// sessions are the person's to keep, as their terminal sessions there are. A session without tools runs
+        /// in a folder of Sprava's own, and its record is Sprava's to remove with that folder.
+        package func record(of directory: URL) -> URL {
+            // By UTF-16 unit, as the CLI does it.
+            let name = String(directory.path.utf16.map { unit -> Character in
+                let scalar = Unicode.Scalar(unit).flatMap { $0.isASCII ? $0 : nil }
+                return scalar.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" } ?? "-"
+            })
+            return URL(fileURLWithPath: home).appendingPathComponent(".claude/projects").appendingPathComponent(name)
+        }
+        /// The program's path only: a description can end up in an error or a log.
+        package var description: String { "Router(\(program.lastPathComponent))" }
+        package var debugDescription: String { description }
+        var usable: Bool {
+            program.isFileURL && !user.isEmpty && home.hasPrefix("/") && !path.isEmpty
+                && [program.path, home, user, path].allSatisfy { !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }
+        }
+    }
+    /// What stands for the program's signature in a launch through the router: the router finds the CLI itself.
+    package static let routerHash = "router"
     /// What the person keeps for their own Claude Code sessions (plan section 8 row 10, decisions.md D57): the folders
     /// of skills, agents and commands in `~/.claude`, the plugins they installed and turned on, and their MCP
     /// servers. A session started in a binder's folder from a terminal has them, so an open session does too.
@@ -186,21 +232,25 @@ package enum ClaudeReadLaunch {
     package struct Prepared: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
         package let launch: ClaudeReadOnlyTurn.Launch
         package let programHash: String
+        /// Whether the launch goes through the person's router, which picks the account and its sign-in.
+        package var routed: Bool { launch.routed }
         package var description: String { "<private Claude launch>" }
         package var debugDescription: String { description }
     }
 
     /// Verify the vendor signature on every preparation. Connection setup checks the installed
     /// CLI's protocol instead of requiring a particular release or executable filename.
+    /// With a `router` the credential is not used and the program is the router's to find: its signature is not
+    /// asked for here, since what runs is the person's own choice of program, as in their terminal.
     package static func prepare(program: URL, support: URL, connectionID: UUID, sessionID: UUID, credential: String,
                                 policy: String, reach: Reach? = nil, appTools: ClaudeAppTools? = nil, model: Model = .opus,
-                                onSpawn: @escaping @Sendable (pid_t) throws -> Void) throws -> Prepared {
+                                router: Router? = nil, onSpawn: @escaping @Sendable (pid_t) throws -> Void) throws -> Prepared {
         let program = program.resolvingSymlinksInPath()
-        let hash = try installationHash(program)
+        let hash = try router == nil ? installationHash(program) : routerHash
         try refuseManagedPolicy()
         let home = support.appendingPathComponent("brains/read-homes/\(connectionID.uuidString)/\(sessionID.uuidString)", isDirectory: true)
         let launch = try plan(program: program, home: home, sessionID: sessionID,
-                              credential: credential, policy: policy, reach: reach, appTools: appTools, model: model, onSpawn: onSpawn)
+                              credential: credential, policy: policy, reach: reach, appTools: appTools, model: model, router: router, onSpawn: onSpawn)
         return Prepared(launch: launch, programHash: hash)
     }
 
@@ -224,7 +274,12 @@ package enum ClaudeReadLaunch {
     }
 
     static func plan(program: URL, home: URL, sessionID: UUID, credential: String, policy: String, reach: Reach? = nil, appTools: ClaudeAppTools? = nil,
-                     model: Model = .opus, onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) throws -> ClaudeReadOnlyTurn.Launch {
+                     model: Model = .opus, router: Router? = nil, onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) throws -> ClaudeReadOnlyTurn.Launch {
+        if let router {
+            guard router.usable else { throw Refused.invalidInput }
+            // Before anything is written: a binder kept inside its folder cannot be started through the router.
+            if let reach, !reach.open { throw Refused.routerNeedsOpenSession }
+        }
         // The real path, which is what the sandbox compares: resolvingSymlinksInPath would strip /private from /private/var.
         let reach = try reach.map { reach -> Reach in
             guard let real = realpath(reach.folder.path, nil) else { throw Refused.invalidInput }
@@ -235,7 +290,7 @@ package enum ClaudeReadLaunch {
             return Reach(folder: URL(fileURLWithPath: String(cString: real), isDirectory: true), proxyPort: reach.proxyPort, variables: reach.variables,
                          open: reach.open, setup: reach.open ? reach.setup : nil)
         }
-        guard program.isFileURL, home.isFileURL, !credential.isEmpty, credential.utf8.count <= 16_384,
+        guard program.isFileURL, home.isFileURL, router != nil || !credential.isEmpty, credential.utf8.count <= 16_384,
               !credential.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }),
               policy.utf8.count <= 1024 * 1024,
               [program.path, home.path, reach?.folder.path ?? ""].allSatisfy({ !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }) else {
@@ -266,8 +321,9 @@ package enum ClaudeReadLaunch {
             guard holdsOnlyTheCLIsOwnRecords(plugins: home.appendingPathComponent("config/plugins")) else { throw Refused.unsafeHome }
         }
         try directory.write(Data(policy.utf8), to: "app-policy.txt")
-        // An open session is started as it is, with no sandbox around it (decisions.md D58).
-        let unwrapped = reach?.open == true
+        // An open session is started as it is, with no sandbox around it (decisions.md D58), and so is every launch
+        // through the router, a session without tools too.
+        let unwrapped = reach?.open == true || router != nil
         if !unwrapped {
             try directory.write(Data((reach.map { walledSandbox(home: home, program: program, reach: $0, session: sessionID) } ?? sandbox(home: home, program: program)).utf8), to: "app-sandbox.sb")
         }
@@ -279,6 +335,16 @@ package enum ClaudeReadLaunch {
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
             "DISABLE_TELEMETRY": "1"
         ]
+        if let router {
+            // The person's home, name and path (see `Router`). The configuration folder is the router's to name,
+            // and there is no token: the account's sign-in is in the Keychain.
+            environment["HOME"] = router.home
+            environment["USER"] = router.user
+            environment["LOGNAME"] = router.user
+            environment["PATH"] = router.path
+            environment["CLAUDE_CONFIG_DIR"] = nil
+            environment["CLAUDE_CODE_OAUTH_TOKEN"] = nil
+        }
         // With the person's setup the session is offered the tool that runs a skill, and is started without the
         // CLI's safe mode, which would leave every skill, agent, command and plugin out. What that mode also turned
         // off stays off by its own switch below: settings files, hooks (a plugin's too), CLAUDE.md files, and every MCP
@@ -307,7 +373,7 @@ package enum ClaudeReadLaunch {
         let servers = appTools == nil ? "{\"mcpServers\":{}}" : JSONWriter.compact(.obj([("mcpServers", .obj([(ClaudeAppTools.server, .obj([("type", .str("sdk")), ("name", .str(ClaudeAppTools.server))]))]))]))
         if let reach {
             environment[AgentContainment.variable] = mark
-            environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            if router == nil { environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" }
             if reach.open {
                 // The person's own path, so what they installed is found; the rest of their places reach commands
                 // through the file below.
@@ -332,7 +398,7 @@ package enum ClaudeReadLaunch {
             // whatever the sandbox says, so with commands running it arrives by pipe and is in no environment; the CLI also
             // strips such names from what its commands inherit.
             environment["CLAUDE_CODE_OAUTH_TOKEN"] = nil
-            environment["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"] = String(ClaudeTurnProcess.secretDescriptor)
+            if router == nil { environment["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"] = String(ClaudeTurnProcess.secretDescriptor) }
             environment["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
             // The person's environment for this binder's commands (`CommandVariables`). The scrub above takes a name
             // that looks like a key out of what commands inherit, so it is not put in this environment: the CLI runs
@@ -352,24 +418,25 @@ package enum ClaudeReadLaunch {
         // 2.1.332, 2026-11-29) each was refused on a path outside the binder, so a PDF in Downloads could be read
         // only through the shell, which shows no pages. An open session reads and writes where the person can
         // (plan section 8 row 3), so the whole disk is a working folder.
-        let outside = unwrapped ? ["--add-dir", "/"] : []
+        let outside = reach?.open == true ? ["--add-dir", "/"] : []
         // Sprava's own files in the binder have one writer, so the op log stays whole. A session kept inside its
         // binder is held to that by its sandbox. An open one has none, so the CLI is told to refuse its own file
         // tools there, and its commands' redirections and the file commands it recognizes; a script can still write
         // them, and Sprava then takes the change as it takes any other program's (`TekaStore+Recovery`).
         let rules = reach.flatMap { $0.open ? ownFileRules(binder: $0.folder) : nil } ?? []
         let settings = JSONWriter.compact(.obj([("disableAllHooks", .bool(true))] + (rules.isEmpty ? [] : [("permissions", .obj([("deny", .array(rules.map { .str($0) }))]))])))
-        let args = (unwrapped ? [] : ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path]) + (setup == nil ? ["--safe-mode"] : []) + [
+        let args = (router.map(\.arguments) ?? (unwrapped ? [] : ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path]))
+                    + (setup == nil ? ["--safe-mode"] : []) + [
                     "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--replay-user-messages"] + toolArguments + outside + plugins.flatMap { ["--plugin-dir", $0] } + [
                     "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers]
                     + (person.names.isEmpty ? [] : [home.appendingPathComponent("person-servers.json").path]) + [
                     "--settings", settings, "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
-        return ClaudeReadOnlyTurn.Launch(executable: unwrapped ? program : URL(fileURLWithPath: "/usr/bin/sandbox-exec"), arguments: args,
+        return ClaudeReadOnlyTurn.Launch(executable: router?.program ?? (unwrapped ? program : URL(fileURLWithPath: "/usr/bin/sandbox-exec")), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,
-                                        tools: Set((reach == nil ? [] : offered) + appNames), secret: reach == nil ? nil : credential,
-                                        appTools: appTools, onSpawn: onSpawn)
+                                        tools: Set((reach == nil ? [] : offered) + appNames), secret: reach == nil || router != nil ? nil : credential,
+                                        appTools: appTools, routed: router != nil, onSpawn: onSpawn)
     }
 
     /// The walls of a session kept inside its binder (conversation.md 18.3), which is what every session had before D52

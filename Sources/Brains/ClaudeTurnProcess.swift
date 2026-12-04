@@ -85,6 +85,11 @@ final class ClaudeTurnProcess {
         return reaped
     }
     var successfulExit: Bool { exited && exitStatus == 0 }
+    /// The code the process ended with; nil while it runs and when a signal ended it.
+    var exitCode: Int32? {
+        guard exited, let status = exitStatus, status & 0x7f == 0 else { return nil }
+        return (status >> 8) & 0xff
+    }
     func signal(_ value: Int32) { if !exited { killpg(pid, value) } }
     @discardableResult func finish() -> Bool {
         if cleanupDone { return exited }
