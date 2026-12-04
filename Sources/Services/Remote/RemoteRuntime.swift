@@ -95,7 +95,7 @@ public final class RemoteRuntime: @unchecked Sendable {
             return
         }
         let commands = commands, log = log, refusals = refusals
-        door = RemoteDoor(gate: gate, devices: devices, pages: pages, refusals: refusals) { request, _ in
+        let door = RemoteDoor(gate: gate, devices: devices, pages: pages, refusals: refusals) { request, _ in
             let started = ContinuousClock.now
             let answer = await commands.ask(request)
             let ok = (try? JSONParser.parse(answer).value["ok"]) == .bool(true)
@@ -103,7 +103,8 @@ public final class RemoteRuntime: @unchecked Sendable {
             log("job=remote_request command=\(RemoteCommands.logName(request)) ok=\(ok) ms=\(ms)")
             return answer
         }
-        if let running = server, settings.port == 0 || running.port == settings.port { return }
+        if let running = server, settings.port == 0 || running.port == settings.port { self.door = door; return }
+        // Another port: the old listener goes, and its door with it, before the new one is there.
         close()
         do {
             let started = try RemoteServer(port: settings.port, refused: { refusals.record(RemoteRefusals.reason(status: $0)) }) { [weak self] request in
@@ -112,9 +113,9 @@ public final class RemoteRuntime: @unchecked Sendable {
                 return await door.answer(request)
             }
             server = started
+            self.door = door
             log("remote listening port=\(started.port)")
         } catch {
-            door = nil
             problem = Self.portTaken
             log("remote failed reason=port")
         }

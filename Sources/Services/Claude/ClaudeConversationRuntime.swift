@@ -428,8 +428,12 @@ public actor ClaudeConversationRuntime {
             if let current = active[id], current.turn == record.turnID, let question = current.gate?.question() {
                 reply.set("site_question", Self.siteQuestionJSON(question))
             }
-            // What the turn's browser tools wait for the app to do; the app answers with `chat_browser_result`.
-            if let current = active[id], current.turn == record.turnID, let wanted = current.browser?.request() {
+            // What the turn's browser tools wait for the app to do; the app answers with `chat_browser_result`. A
+            // remote page has no browser to do it in: its poll only learns that a tool waits and leaves the request
+            // to the app's window, so with no window open the tool is told so in its usual time (docs/remote.md 4).
+            if request["remote"] == .bool(true) {
+                if let current = active[id], current.turn == record.turnID, current.browser?.waits == true { reply.set("browser_waiting", .bool(true)) }
+            } else if let current = active[id], current.turn == record.turnID, let wanted = current.browser?.request() {
                 reply.set("browser_request", ClaudeBrowser.requestJSON(wanted))
             }
             return reply

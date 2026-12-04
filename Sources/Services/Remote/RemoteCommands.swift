@@ -65,6 +65,8 @@ public struct RemoteCommands: Sendable {
         }
         var passed = request
         passed.set("binder", .str(folder.path))
+        // Said here, never by a page: the runtime tells a page's poll from the app's (`chat_poll`, the browser tools).
+        passed.set("remote", .bool(true))
         return await route(JSONWriter.compact(.object(passed)))
     }
 }

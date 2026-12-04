@@ -55,7 +55,7 @@ import Testing
     static func object(_ text: String) -> JSONObject { (try? JSONParser.parse(text).value.objectValue) ?? JSONObject() }
 
     @Test func aListedCommandGoesToTheRuntimeWithTheBindersFolderInPlaceOfItsId() async throws {
-        let request: [(String, JSONValue)] = [("command", .str("chat_send")), ("binder", .str("b1")),
+        let request: [(String, JSONValue)] = [("command", .str("chat_send")), ("binder", .str("b1")), ("remote", .bool(false)),
                                               ("request_id", .str("11111111-1111-4111-8111-111111111111")), ("text", .str("Invented words"))]
         let answer = try await ask(request)
         #expect(answer["from"] == .str("the runtime"))
@@ -63,6 +63,8 @@ import Testing
         #expect(sent["command"] == .str("chat_send") && sent["text"] == .str("Invented words"))
         #expect(sent["request_id"] == .str("11111111-1111-4111-8111-111111111111"))
         #expect(sent["binder"]?.stringValue.map { URL(fileURLWithPath: $0).standardizedFileURL } == folder.standardizedFileURL)
+        // The runtime is told the request came from a page, whatever the page said about that.
+        #expect(sent["remote"] == .bool(true))
         // Every listed command is passed on; the runtime's answer comes back as it is.
         for command in RemoteCommands.forwarded.subtracting(["apply"]) {
             #expect(try await ask([("command", .str(command)), ("binder", .str("b1"))])["from"] == .str("the runtime"))

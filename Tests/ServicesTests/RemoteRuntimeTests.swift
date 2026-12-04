@@ -172,10 +172,9 @@ import Testing
         #expect(try Data(contentsOf: folder.appendingPathComponent("devices.json")) == Data("not a record".utf8))
     }
 
-    @Test func aPortAnotherProgramHoldsIsSaidAndNothingListens() throws {
-        // Another program's listener, without the leave to share its port.
+    /// A listener of another program on a port the system picked, without the leave to share it.
+    func otherListener() throws -> (fd: Int32, port: Int) {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        defer { close(fd) }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
@@ -183,9 +182,30 @@ import Testing
         let bound = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 && listen(fd, 1) == 0 && getsockname(fd, $0, &length) == 0 }
         }
-        try #require(bound)
-        let taken = Int(UInt16(bigEndian: address.sin_port))
-        try #require(taken >= 1024)
+        let port = Int(UInt16(bigEndian: address.sin_port))
+        guard bound, port >= 1024 else { close(fd); throw CocoaError(.fileNoSuchFile) }
+        return (fd, port)
+    }
+
+    @Test func movedToAnotherPortItAnswersThere() async throws {
+        try turnedOn()
+        let runtime = runtime
+        runtime.start()
+        defer { runtime.stop() }
+        let first = try #require(runtime.listeningPort)
+        // A port that was free a moment ago.
+        let other = try otherListener()
+        close(other.fd)
+        let moved = ask(runtime, "remote_configure", [("port", .int(other.port))])
+        #expect(moved["ok"] == .bool(true) && moved["listening"] == .bool(true) && moved["port"] == .int(other.port))
+        #expect(runtime.listeningPort == UInt16(other.port))
+        #expect(try #require(await get(UInt16(other.port), host: host)).hasPrefix("HTTP/1.1 200 "))
+        #expect(await get(first, host: host) == nil)
+    }
+
+    @Test func aPortAnotherProgramHoldsIsSaidAndNothingListens() throws {
+        let (fd, taken) = try otherListener()
+        defer { close(fd) }
 
         let runtime = runtime
         defer { runtime.stop() }
