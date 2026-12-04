@@ -106,7 +106,8 @@ public enum RemoteReads {
             binders.append(.obj([("id", .str(id)), ("name", .str(teka.name)), ("writable", .bool(teka.isAdopted && !teka.writesBlocked))]))
             hidden += page.hiddenCount
             for (bucket, items) in page.items {
-                for item in items {
+                // An entry of `open_items[]` that is no object has nothing a page could show or change.
+                for item in items where item.object != nil {
                     found[bucket, default: []].append(Open(binder: id, name: teka.name, bucket: bucket, item: item))
                     contexts.formUnion(item.contexts)
                 }

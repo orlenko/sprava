@@ -58,6 +58,14 @@ function todoMatches(item, binder, filter) {
     return words.every((word) => hay.includes(word));
 }
 
+// The places the row that adds a to-do offers: the ones open to-dos name, and the one the person already picked for
+// the to-do being typed. That one may be on no other to-do by now (the last one there was just checked off), and it
+// is still the place the person chose.
+function placeChoices(contexts, picked) {
+    const places = (Array.isArray(contexts) ? contexts : []).filter((place) => typeof place === 'string' && place);
+    return typeof picked === 'string' && picked && !places.includes(picked) ? places.concat(picked) : places;
+}
+
 (() => {
     const app = document.getElementById('app');
     const pollEvery = 1500;
@@ -394,7 +402,8 @@ function todoMatches(item, binder, filter) {
             const parts = [];
             let shown = 0;
             for (const group of groups) {
-                const rows = group.items.filter((entry) => names.has(entry.binder) && todoMatches(entry.item, names.get(entry.binder).name, filter));
+                const rows = group.items.filter((entry) => entry && entry.item && typeof entry.item === 'object' && names.has(entry.binder)
+                    && todoMatches(entry.item, names.get(entry.binder).name, filter));
                 if (!rows.length) continue;
                 shown += rows.length;
                 // A search looks inside every group, shut or not.
@@ -413,7 +422,12 @@ function todoMatches(item, binder, filter) {
             if (!open) parts.push(h('p', { class: 'note', text: 'Nothing is open. To-dos from every binder show here.' }));
             else if (!shown) parts.push(h('p', { class: 'note', text: 'No to-do matches.' }));
             list.replaceChildren(...parts);
+            collapse.textContent = shut.size ? 'Expand all' : 'Collapse all';
         };
+        const collapse = h('button', { class: 'pick', type: 'button', onclick: () => {
+            if (shut.size) shut.clear(); else for (const group of groups) shut.add(group.group);
+            draw();
+        } });
 
         const places = (state.contexts || []).filter((place) => typeof place === 'string');
         const pick = (place, words) => h('button', { class: 'pick', type: 'button', 'aria-pressed': String(filter.context === place), text: words, onclick: (event) => {
@@ -431,7 +445,8 @@ function todoMatches(item, binder, filter) {
             const chosen = writable.find((binder) => binder.id === kept) || writable.find((binder) => fold(binder.name) === 'general') || writable[0];
             const option = (value, words, selected) => h('option', { value, selected, text: words });
             const priority = h('select', { 'aria-label': 'Priority' }, ['normal', 'high', 'low'].map((word) => option(word, word, (typed.priority || 'normal') === word)));
-            const place = places.length ? h('select', { 'aria-label': 'Place' }, option('', 'anywhere', !typed.context), places.map((word) => option(word, word, typed.context === word))) : null;
+            const offered = placeChoices(places, typed.context);
+            const place = offered.length ? h('select', { 'aria-label': 'Place' }, option('', 'anywhere', !typed.context), offered.map((word) => option(word, word, typed.context === word))) : null;
             const binder = h('select', { 'aria-label': 'Binder' }, writable.map((one) => option(one.id, one.name, one.id === chosen.id)));
             const keep = () => newTodos.set('*', Object.assign({}, newTodos.get('*'), { priority: priority.value, context: place ? place.value : '', binder: binder.value }));
             for (const field of [priority, place, binder]) { if (field) field.addEventListener('change', keep); }
@@ -451,12 +466,6 @@ function todoMatches(item, binder, filter) {
             event.currentTarget.setAttribute('aria-pressed', String(filter.high));
             draw();
         } });
-        const collapse = h('button', { class: 'pick', type: 'button', text: shut.size ? 'Expand all' : 'Collapse all', onclick: (event) => {
-            if (shut.size) shut.clear(); else for (const group of groups) shut.add(group.group);
-            event.currentTarget.textContent = shut.size ? 'Expand all' : 'Collapse all';
-            draw();
-        } });
-
         draw();
         show(home(''),
             h('div', { class: 'counts' }, counts),

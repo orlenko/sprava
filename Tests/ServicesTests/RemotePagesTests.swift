@@ -52,6 +52,18 @@ import Testing
         #expect(try !passes(#"{"title":7,"tags":"x","contexts":[1]}"#, #"{"query":"x"}"#))
     }
 
+    /// A to-do being typed keeps the place picked for it when the last other to-do at that place is checked off:
+    /// the list was drawn again without that place, and the to-do was then added with none.
+    @Test func thePlacePickedForAToDoBeingTypedIsStillOffered() throws {
+        let context = try script()
+        func choices(_ call: String) throws -> String { try #require(context.evaluateScript("JSON.stringify(placeChoices(\(call)))")?.toString()) }
+        #expect(try choices(#"["@desk"], "@errands""#) == #"["@desk","@errands"]"#)
+        #expect(try choices(#"[], "@errands""#) == #"["@errands"]"#)
+        #expect(try choices(#"["@desk", "@errands"], "@errands""#) == #"["@desk","@errands"]"#)
+        #expect(try choices(#"["@desk", 7, ""], """#) == #"["@desk"]"#)
+        #expect(try choices("null, undefined") == "[]")
+    }
+
     /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.
     private func read(_ reply: String) throws -> JSONValue {
         // The rest of the script needs a browser and stops there without one; `replyData` stands before it.
