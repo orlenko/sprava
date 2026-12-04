@@ -20,13 +20,18 @@ public struct RemoteCommands: Sendable {
     ]
     /// The two reads answered here, off the runtime's queue.
     public static let reads: Set<String> = ["binders", "binder"]
+    /// A code that signs in one more device, also answered here. A device that is let in can do what the person
+    /// can (docs/remote.md section 3), so it can let in another of theirs: the laptop at work, from the phone, with
+    /// nobody at the Mac.
+    public static let newDevice = "new_device"
     /// What `apply` may carry from a page: a to-do's changes. A binder's settings, what it discloses and its
     /// documents are not changed from a page in this step.
     public static let todoOps: Set<String> = ["add_item", "edit_item", "update_item", "set_status", "complete", "drop", "reopen"]
 
     /// The name to log for a request: one from the lists above, or `other`. Never text a page sent.
     public static func logName(_ request: JSONObject) -> String {
-        guard case .string(let command)? = request["command"], forwarded.contains(command) || reads.contains(command) else { return "other" }
+        guard case .string(let command)? = request["command"],
+              forwarded.contains(command) || reads.contains(command) || command == newDevice else { return "other" }
         return command
     }
 
@@ -51,6 +56,15 @@ public struct RemoteCommands: Sendable {
             var answer = RemoteReads.binders(support: support, now: now())
             answer.set("ok", .bool(true))
             return JSONWriter.compact(.object(answer))
+        }
+        if command == Self.newDevice {
+            guard case .string(let name)? = request["name"] else { return Self.unknownCommand }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let key = try? RemoteDevices(support: support).newKey(name: trimmed.isEmpty ? "A device" : trimmed, now: now()) else {
+                return Self.refusal("\(RemoteDevices.Failure()).")
+            }
+            return JSONWriter.compact(.obj([("ok", .bool(true)), ("code", .str(RemoteDevices.shown(key))),
+                                            ("expires", .str(ISOTime.string(now().addingTimeInterval(RemoteDevices.keyLife))))]))
         }
         guard Self.forwarded.contains(command) || command == "binder" else { return Self.unknownCommand }
         guard case .string(let id)? = request["binder"] else { return Self.unknownBinder }

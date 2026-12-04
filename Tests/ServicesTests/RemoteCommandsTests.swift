@@ -109,6 +109,23 @@ import Testing
         #expect(routed.all.count == RemoteCommands.todoOps.count)
     }
 
+    /// From the phone, with nobody at the Mac: a signed-in device gets a code that signs in one more.
+    @Test func aSignedInDeviceGetsACodeForOneMoreDevice() async throws {
+        let made = try await ask([("command", .str("new_device")), ("name", .str("  Invented laptop  "))])
+        let code = try #require(made["code"]?.stringValue)
+        #expect(made["ok"] == .bool(true) && code.count == 11 && made["expires"]?.stringValue == ISOTime.string(noon.addingTimeInterval(RemoteDevices.keyLife)))
+        let devices = RemoteDevices(support: support)
+        #expect(try devices.redeem(code, now: noon) != nil)
+        #expect(try devices.list().map(\.name) == ["Invented laptop"])
+        #expect(try devices.redeem(code, now: noon) == nil)
+        // Without a name it is refused as any unknown request is; a blank one is given a plain name.
+        #expect(try await ask([("command", .str("new_device"))]) == Self.object(RemoteCommands.unknownCommand))
+        let unnamed = try #require(try await ask([("command", .str("new_device")), ("name", .str(" "))])["code"]?.stringValue)
+        #expect(try devices.redeem(unnamed, now: noon) != nil && devices.list().map(\.name) == ["Invented laptop", "A device"])
+        #expect(routed.all.isEmpty)
+        #expect(RemoteCommands.logName(JSONObject([(key: "command", value: .str("new_device"))])) == "new_device")
+    }
+
     @Test func theLogNamesACommandFromTheListOrSaysOther() {
         #expect(RemoteCommands.logName(JSONObject([(key: "command", value: .str("chat_send"))])) == "chat_send")
         #expect(RemoteCommands.logName(JSONObject([(key: "command", value: .str("binders"))])) == "binders")

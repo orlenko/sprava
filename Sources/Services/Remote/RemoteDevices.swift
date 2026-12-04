@@ -74,10 +74,30 @@ public struct RemoteDevices: Sendable {
 
     public func list() throws -> [Device] { try Self.lock.withLock { try load().devices } }
 
-    /// A key for one new device, to show the person once as a link. It works once, for ten minutes. Keys that ran
-    /// out are dropped here.
+    /// The letters and digits of a sign-in code: none that reads as another (no 0, 1, I or O).
+    static let codeLetters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    public static let codeLength = 10
+    static let longestTyped = 64
+
+    /// A sign-in code: ten of those letters, 50 random bits, short enough to type on a device that has no camera
+    /// to scan the link with. It is spent by one use, runs out in ten minutes, and is taken only from a request
+    /// that already carries the person's tailnet identity (docs/remote.md section 3).
+    static func code() -> String {
+        var bytes = [UInt8](repeating: 0, count: codeLength)
+        arc4random_buf(&bytes, bytes.count)   // the kernel generator; it cannot fail
+        return String(bytes.map { codeLetters[Int($0 & 31)] })   // 32 letters: every one as likely as another
+    }
+
+    /// A code as the person typed or pasted it: in capitals, without the hyphen and spaces it is shown with.
+    static func typed(_ text: String) -> String { String(text.uppercased().filter { codeLetters.contains($0) }) }
+
+    /// A code as it is shown: two groups of five.
+    public static func shown(_ code: String) -> String { code.prefix(5) + "-" + code.dropFirst(5) }
+
+    /// A key for one new device, to show the person once: as a link, and as a code to type. It works once, for ten
+    /// minutes. Keys that ran out are dropped here.
     public func newKey(name: String, now: Date = Date()) throws -> String {
-        let key = Self.secret()
+        let key = Self.code()
         try change { stored in
             stored.keys.removeAll { $0.expires <= now.timeIntervalSince1970 }
             stored.keys.append(Key(hash: Self.hash(key), name: String(name.prefix(Self.maximumName)),
@@ -90,7 +110,9 @@ public struct RemoteDevices: Sendable {
     /// Signs a device in with a key: the cookie to give it, or nil when the key is unknown, used or too old. The
     /// key is spent whether or not the device could be recorded.
     public func redeem(_ key: String, now: Date = Date()) throws -> String? {
-        let hash = Self.hash(key), cookie = Self.secret()
+        // A code as it is typed is a dozen characters; anything much longer is not one, and is not even read through.
+        guard key.utf8.count <= Self.longestTyped else { return nil }
+        let hash = Self.hash(Self.typed(key)), cookie = Self.secret()
         return try change { stored in
             guard let index = stored.keys.firstIndex(where: { $0.hash == hash }) else { return nil }
             let found = stored.keys.remove(at: index)
