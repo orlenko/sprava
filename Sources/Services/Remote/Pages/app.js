@@ -73,6 +73,18 @@ function isTableRule(line) {
     return typeof line === 'string' && line.includes('-') && /^[\s:|-]+$/.test(line);
 }
 
+// A bare address without the full stops and commas after it, which end the sentence, not the address. Read from
+// the end, letter by letter: a pattern for it took a long run of full stops and one other letter very long.
+function bareAddress(text) {
+    let end = text.length;
+    while (end > 0 && '.,;:!?'.includes(text[end - 1])) end -= 1;
+    return text.slice(0, end);
+}
+
+// The longest line the text renderer reads for headings, lists, links and the rest. A longer one is shown as it
+// is, so no pattern ever reads a line a file made as long as it liked.
+const longestLine = 10000;
+
 (() => {
     const app = document.getElementById('app');
     const pollEvery = 1500;
@@ -494,6 +506,7 @@ function isTableRule(line) {
         const flush = () => { if (paragraph.length) { out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
         for (let i = 0; i < lines.length; i += 1) {
             const line = lines[i];
+            if (line.length > longestLine) { flush(); list = null; out.append(h('p', { text: line })); continue; }
             if (line.startsWith('```')) {
                 flush(); list = null;
                 const code = [];
@@ -539,6 +552,8 @@ function isTableRule(line) {
     }
 
     function inline(text) {
+        // A quotation's or a table's later lines come here unseen by `prose`: the same limit holds for them.
+        if (text.length > longestLine && text.split('\n').some((line) => line.length > longestLine)) return [text];
         const nodes = [];
         const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(^|[^\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
         let last = 0, match;
@@ -549,8 +564,7 @@ function isTableRule(line) {
             // The letter before the star is part of the match, since older Safari has no look-behind: it stays text.
             else if (match[7] !== undefined) nodes.push(match[6], h('em', { text: match[7] }));
             else {
-                // A full stop or a comma after a bare address ends the sentence, not the address.
-                const bare = match[5] === undefined ? '' : match[5].replace(/[.,;:!?]+$/, '');
+                const bare = match[5] === undefined ? '' : bareAddress(match[5]);
                 if (match[5] !== undefined) pattern.lastIndex -= match[5].length - bare.length;
                 nodes.push(h('a', { href: match[4] || bare, rel: 'noreferrer noopener', target: '_blank', text: match[3] || bare }));
             }

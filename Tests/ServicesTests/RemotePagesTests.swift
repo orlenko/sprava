@@ -74,9 +74,18 @@ import Testing
         let started = ContinuousClock.now
         #expect(try !rule(#"" ".repeat(200000) + "-".repeat(200000) + "x""#))
         #expect(ContinuousClock.now - started < .seconds(2))
+        // The same for the full stops after a bare address, and no line longer than the renderer's limit is read
+        // by a pattern at all.
+        let trimmed = ContinuousClock.now
+        #expect(context.evaluateScript(#"bareAddress("https://example.org/a" + ".".repeat(400000) + "x").length"#)?.toInt32() == 400_022)
+        #expect(context.evaluateScript(#"bareAddress("https://example.org/a.,;:!?")"#)?.toString() == "https://example.org/a")
+        #expect(context.evaluateScript(#"bareAddress("...")"#)?.toString() == "")
+        #expect(ContinuousClock.now - trimmed < .seconds(2))
+        #expect(context.evaluateScript("longestLine")?.toInt32() == 10_000)
         // The script has no look-behind, which Safari before 16.4 refuses, the whole script with it.
         let script = String(decoding: try #require(RemotePages.load()["/app.js"]).body, as: UTF8.self)
-        #expect(!script.contains("(?<"))
+        #expect(!script.contains("(?<") && script.contains("if (line.length > longestLine)")
+                && script.contains("some((line) => line.length > longestLine)"))
     }
 
     /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.
