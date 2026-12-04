@@ -77,6 +77,17 @@ import Testing
         let next = UUID(); _ = try await f.send(next, "Again."); #expect(try await f.completed(next)["phase"] == .str("replied"))
     }
 
+    /// With the router off, an account the person named like the router is still named when it meets its limit.
+    @Test func anAccountNamedLikeTheRouterIsStillNamed() async throws {
+        let f = try Fixture(); try await f.connect()
+        #expect(!ClaudeAccountName.isValid(ClaudeAccountRouter.name))
+        _ = try await f.runtime.handle(.init([(key: "command", value: .str("claude_token_save")), (key: "name", value: .str("router-work")), (key: "credential", value: .str("invented-second-token"))]))
+        f.engine.lock.withLock { f.engine.failNext = [ClaudeReadOnlyTurn.Failure.usageLimit, ClaudeReadOnlyTurn.Failure.usageLimitMidTurn] }
+        let id = UUID(); _ = try await f.send(id, "Tidy up.")
+        let done = try await f.completed(id)
+        #expect(done["phase"] == .str("failed") && done["reason"] == .str("usage_limit") && done["account"] == .str("router-work"))
+    }
+
     @Test func noQuotaAndARouterThatStartsNothingAreSaid() async throws {
         let f = try Fixture(); try await f.connect()
         _ = try await set(f, try router(f))
