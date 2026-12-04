@@ -65,20 +65,21 @@ final class RemoteSettings: ObservableObject, RuntimePage {
 
     private typealias Fields = (authority: String, login: String, port: String)
     private var fields: Fields { (authority, login, port) }
+    /// What each field was last filled with, here or by the runtime: a field that differs was typed in since.
+    private var filled: Fields = ("", "", String(RemoteSettings.defaultPort))
 
-    /// Takes the runtime's answer. A field takes what the runtime saved only when it still holds what it held when
-    /// the runtime was asked (`asked`): words typed while it answered are neither sent nor saved, so they stay.
-    private func read(_ reply: JSONObject, replacing asked: Fields?) {
+    /// Takes the runtime's answer. Each field takes what the runtime saved only when it still holds `asked`: what
+    /// was sent, after a save, and otherwise what it was last filled with. Words typed since are neither sent nor
+    /// saved, so they stay, each field on its own.
+    private func read(_ reply: JSONObject, replacing asked: Fields) {
         enabled = reply["enabled"] == .bool(true)
         listening = reply["listening"] == .bool(true)
         problem = reply["problem"]?.stringValue
         let port = reply["port"]?.numberValue?.safeInteger.map { String($0) } ?? String(Self.defaultPort)
         saved = (reply["authority"]?.stringValue ?? "", reply["login"]?.stringValue ?? "", port)
-        if let asked {
-            if authority == asked.authority { authority = saved.authority }
-            if login == asked.login { login = saved.login }
-            if self.port == asked.port { self.port = saved.port }
-        }
+        if authority == asked.authority { authority = saved.authority; filled.authority = saved.authority }
+        if login == asked.login { login = saved.login; filled.login = saved.login }
+        if self.port == asked.port { self.port = saved.port; filled.port = saved.port }
         devices = (reply["devices"]?.arrayValue ?? []).compactMap { d in
             guard let id = d["id"]?.stringValue, let name = d["name"]?.stringValue else { return nil }
             return Device(id: id, name: name.isEmpty ? "A device" : name, lastUsed: ISOTime.date(d["last_used"]?.stringValue))
@@ -87,17 +88,16 @@ final class RemoteSettings: ObservableObject, RuntimePage {
 
     func load() async {
         // Fields the person is editing are left alone by a reload, also ones typed before the first answer.
-        let asked = fields
-        let untouched = enabled == nil ? asked == ("", "", String(Self.defaultPort)) : !edited
         do {
-            read(try await client.global("remote_status", timeout: 5), replacing: untouched ? asked : nil)
+            read(try await client.global("remote_status", timeout: 5), replacing: filled)
             message = nil
         } catch { readFailed(PhoneSettings.plain(error, "Remote access could not be read. Try again in a moment."), error) }
     }
 
     /// Turns remote access on with the names in the fields, or saves the fields while it is on.
-    func turnOn() async { await configure([("enabled", .bool(true))] + fieldValues()) }
-    func turnOff() async { link = nil; await configure([("enabled", .bool(false))]) }
+    func turnOn() async { await configure([("enabled", .bool(true))] + fieldValues(), sent: fields) }
+    /// Turning it off sends no field, so names typed and not saved stay in the fields.
+    func turnOff() async { link = nil; await configure([("enabled", .bool(false))], sent: nil) }
 
     private func fieldValues() -> [(String, JSONValue)] {
         var fields: [(String, JSONValue)] = [("authority", .str(Self.trimmed(authority))), ("login", .str(Self.trimmed(login)))]
@@ -105,12 +105,11 @@ final class RemoteSettings: ObservableObject, RuntimePage {
         return fields
     }
 
-    private func configure(_ fields: [(String, JSONValue)]) async {
+    private func configure(_ fields: [(String, JSONValue)], sent: Fields?) async {
         guard !busy else { return }
         busy = true; defer { busy = false }
-        let asked = self.fields
         do {
-            read(try await client.global("remote_configure", fields, timeout: 15), replacing: asked)
+            read(try await client.global("remote_configure", fields, timeout: 15), replacing: sent ?? filled)
             message = nil
         } catch { message = PhoneSettings.plain(error, "Remote access could not be changed. Try again in a moment.") }
     }
@@ -191,7 +190,7 @@ final class RemoteSettings: ObservableObject, RuntimePage {
         guard !busy else { return }
         busy = true; defer { busy = false }
         do {
-            read(try await client.global("remote_remove_device", [("id", .str(device.id))], timeout: 15), replacing: edited ? nil : self.fields)
+            read(try await client.global("remote_remove_device", [("id", .str(device.id))], timeout: 15), replacing: filled)
             message = nil
         } catch { message = PhoneSettings.plain(error, "The device could not be removed. Try again in a moment.") }
     }

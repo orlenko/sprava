@@ -93,6 +93,39 @@ import Testing
         #expect(remote.authority == "other.invented.example" && remote.edited)
     }
 
+    /// Each field is filled on its own: one typed in keeps its words, the others take what the runtime saved.
+    @Test func aFieldTypedInBeforeTheRuntimeAnsweredIsTheOnlyOneKept() async {
+        let runtime = StandInRuntime()
+        runtime.running = false
+        let remote = model(runtime)
+        await remote.load()
+        #expect(remote.enabled == nil && remote.message != nil)
+        remote.login = "typed@invented.example"
+        runtime.running = true
+        runtime.answers["remote_status"] = { [self] _ in
+            status(enabled: true, listening: true, authority: "mac.invented.example", login: "saved@invented.example", port: 4781)
+        }
+        await remote.load()
+        #expect(remote.authority == "mac.invented.example" && remote.port == "4781" && remote.login == "typed@invented.example")
+        // Turning it off sends no field and leaves the typed one.
+        runtime.answers["remote_configure"] = { [self] _ in
+            status(enabled: false, listening: false, authority: "mac.invented.example", login: "saved@invented.example", port: 4781)
+        }
+        await remote.turnOff()
+        #expect(runtime.sent.last?["login"] == nil && remote.login == "typed@invented.example" && remote.enabled == false)
+        // Saved, it is what the runtime holds, and a later answer follows the runtime again.
+        runtime.answers["remote_configure"] = { [self] _ in
+            status(enabled: true, listening: true, authority: "mac.invented.example", login: "typed@invented.example", port: 4781)
+        }
+        await remote.turnOn()
+        #expect(!remote.edited)
+        runtime.answers["remote_status"] = { [self] _ in
+            status(enabled: true, listening: true, authority: "mac.invented.example", login: "changed-elsewhere@invented.example", port: 4781)
+        }
+        await remote.load()
+        #expect(remote.login == "changed-elsewhere@invented.example")
+    }
+
     @Test func theNamesComeFromTailscaleWhenItAnswers() async {
         let runtime = StandInRuntime()
         // An id longer than a number that survives arithmetic: it is read as written.
