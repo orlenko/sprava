@@ -203,9 +203,9 @@ import Testing
     /// start (exit 78), and prints no frame. The turn says which; any other program ending that way, or the
     /// router with another code, is a reply that never came.
     @Test func aRouterThatStartsNothingSaysWhyByItsExitCode() async throws {
-        func failure(_ mode: String, routed: Bool) async throws -> ClaudeReadOnlyTurn.Failure? {
+        func failure(_ mode: String, routed: Bool, line: String = "invented question") async throws -> ClaudeReadOnlyTurn.Failure? {
             let fixture = try Fixture(mode, routed: routed)
-            do { _ = try await fixture.runner.run("invented question", resume: false); return nil }
+            do { _ = try await fixture.runner.run(line, resume: false); return nil }
             catch let failure as ClaudeReadOnlyTurn.Failure {
                 #expect(fixture.runner.processExitConfirmed && !failure.description.contains("invented"))
                 return failure
@@ -213,6 +213,8 @@ import Testing
         }
         #expect(try await failure("refuse75", routed: true) == .routerNoQuota)
         #expect(try await failure("refuse78", routed: true) == .routerRefused)
+        // A line longer than the pipe holds is still going in when the router ends: the code is read all the same.
+        #expect(try await failure("refuse75", routed: true, line: String(repeating: "invented words ", count: 60_000)) == .routerNoQuota)
         #expect(try await failure("refuse1", routed: true) == .endedWithoutResult)
         #expect(try await failure("refuse75", routed: false) == .endedWithoutResult)
         #expect(ClaudeReadOnlyTurn.routerRefusal(nil) == nil && ClaudeReadOnlyTurn.routerRefusal(0) == nil)

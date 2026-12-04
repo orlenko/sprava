@@ -171,7 +171,11 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
             if polls[2].revents & Int16(POLLOUT) != 0, offset < outgoing.count {
                 let count = outgoing.withUnsafeBytes { Darwin.write(child.input, $0.baseAddress!.advanced(by: offset), outgoing.count - offset) }
                 if count > 0 { offset += count }
-                else if count == 0 || (errno != EAGAIN && errno != EINTR) { throw Failure.engineFailed }
+                else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                    // A router that started nothing has closed the pipe a long line was still going into.
+                    if launch.routed, !frames.initialized, child.finish(), let refusal = Self.routerRefusal(child.exitCode) { throw refusal }
+                    throw Failure.engineFailed
+                }
             }
             for index in 0..<2 where polls[index].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
                 let count = buffer.withUnsafeMutableBytes { Darwin.read(polls[index].fd, $0.baseAddress, $0.count) }
