@@ -43,14 +43,21 @@ final class BriefsModel: ObservableObject {
         let cut: Bool
 
         init(_ text: String, markdown: Bool) {
+            // A file from another system ends its lines with a return and a newline, which the Markdown reader
+            // would take for one long line.
+            let text = text.replacingOccurrences(of: "\r\n", with: "\n")
             var formed = Substring(), rest = text[...]
             if markdown {
-                // Whole lines, until the count of lines that say something or the size is reached.
-                var lines = 0, end = text.startIndex
+                // Whole lines, until the count of lines that say something or the size is reached. A line and an
+                // empty line are what the Markdown reader takes for them (`ReplyMarkdown.blocks`), and it makes at
+                // most one view for each line that is not empty.
+                var lines = 0, end = text.startIndex, bytes = 0
                 while end < text.endIndex, lines < Self.formedLines {
-                    let next = text[end...].firstIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.endIndex
-                    if text[text.startIndex..<next].utf8.count > Self.formedBytes { break }
-                    if text[end..<next].contains(where: { !$0.isWhitespace }) { lines += 1 }
+                    let next = text[end...].firstIndex(of: "\n").map { text.index(after: $0) } ?? text.endIndex
+                    bytes += text[end..<next].utf8.count
+                    if bytes > Self.formedBytes { break }
+                    let line = text[end..<next]
+                    if !(line.last == "\n" ? line.dropLast() : line).trimmingCharacters(in: .whitespaces).isEmpty { lines += 1 }
                     end = next
                 }
                 formed = text[..<end]; rest = text[end...]
@@ -58,8 +65,10 @@ final class BriefsModel: ObservableObject {
             // The plain stretch ends at a character's edge, on a line's end when one is near, and holds so many lines.
             var plain = rest
             if rest.utf8.count > Self.plainBytes {
+                // Back to the first byte of a letter's code, three bytes at most: a letter with marks on it may be
+                // cut between two of them, which shows as it is.
                 var end = rest.utf8.index(rest.utf8.startIndex, offsetBy: Self.plainBytes)
-                while end > rest.startIndex, Substring.Index(end, within: rest) == nil { end = rest.utf8.index(before: end) }
+                while end > rest.startIndex, rest.utf8[end] & 0xC0 == 0x80 { end = rest.utf8.index(before: end) }
                 plain = rest[..<end]
                 if let line = plain.lastIndex(where: \.isNewline), plain[line...].utf8.count < 4_096 { plain = plain[...line] }
             }

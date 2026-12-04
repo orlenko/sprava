@@ -123,6 +123,17 @@ import Testing
         // Blank lines are not counted as lines that say something, and do not fill the count.
         let spaced = Shown(String(repeating: "a\n\n", count: 2_000), markdown: true)
         #expect(ReplyMarkdown.blocks(spaced.formed).count == Shown.formedLines && !spaced.cut && spaced.plain.utf8.count == 1_501)
+        // What the Markdown reader takes for a line that says something is counted as one: a line of a vertical tab
+        // is a paragraph to it, so such lines fill the count too.
+        let tabs = Shown(String(repeating: "\u{0B}\n\n", count: 20_000), markdown: true)
+        #expect(ReplyMarkdown.blocks(tabs.formed).count <= Shown.formedLines)
+        // Lines that end with a return and a newline are read as lines.
+        let returns = Shown("# Title\r\n\r\n- one\r\n- two\r\n", markdown: true)
+        #expect(ReplyMarkdown.blocks(returns.formed).count == 3)
+        // One letter with a great many marks on it is cut between two marks, at once.
+        let marks = ContinuousClock.now
+        let marked = Shown("e" + String(repeating: "\u{0301}", count: 300_000), markdown: false)
+        #expect(ContinuousClock.now - marks < .seconds(2) && marked.cut && marked.plain.utf8.count == Shown.plainBytes - 1)
         // Plain text is never formed.
         let text = Shown(String(repeating: "word ", count: 100_000), markdown: false)
         #expect(text.formed.isEmpty && text.plain.utf8.count <= Shown.plainBytes && text.cut)
