@@ -215,7 +215,8 @@ the launch, an update of the router or of Claude Code:
 
     SPRAVA_REAL_AIQ=~/.local/bin/aiq ./scripts/test.sh --filter RealRouterTurnTests
 
-It passed with aiq 0.9.2 and CLI 2.1.336 on 2026-12-04.
+`RealRouterDriverTests`, with the same switch, asks the one question Sprava asks before it turns the router on,
+through the driver the app uses. Both passed with aiq 0.9.2 and CLI 2.1.336 on 2026-12-04.
 
 ## Unfinished work
 

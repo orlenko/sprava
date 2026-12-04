@@ -9,8 +9,10 @@ enum ClaudeNativeConversation {
         try .init(inactivity: .seconds(ClaudeReadLaunch.commandSeconds.most + 600), overall: .seconds(24 * 60 * 60), terminationGrace: .seconds(2))
     }
 
-    /// `binder` gives the session its tools inside that folder; nil keeps it tool-free.
-    static func driver(program: URL, support: URL, credential: String, connection: UUID, session: UUID,
+    /// `binder` gives the session its tools inside that folder; nil keeps it tool-free. With the router as the
+    /// credential, `program` is the router: it picks the account and finds the CLI, so neither the CLI's signature
+    /// nor its sign-in is checked here (decisions.md D61).
+    static func driver(program: URL, support: URL, credential: ClaudeLaunchCredential, connection: UUID, session: UUID,
                        policy: String, binder: URL?, appTools: ClaudeAppTools?, model: ClaudeReadLaunch.Model = .opus,
                        environment: @escaping @Sendable () -> [String: String] = { PersonEnvironment.shared.forCommands() },
                        setup: @escaping @Sendable (URL) -> ClaudeReadLaunch.Setup? = { PersonClaudeSetup.launch(binder: $0) },
@@ -18,9 +20,13 @@ enum ClaudeNativeConversation {
         let proxy = try binder.map { _ in try AgentEgressProxy.shared() }
         // A binder's commands run with what the person's shell exports (decisions.md D50). Asking the shell can take
         // as long as their profile does, so it is not done on a thread the other conversations need.
-        let variables: [String: String] = binder == nil ? [:] : await withCheckedContinuation { done in
+        // The router is looked for and looks for the CLI along the person's path, so a routed session asks too.
+        let variables: [String: String] = binder == nil && credential.token != nil ? [:] : await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: environment()) }
         }
+        let router: ClaudeReadLaunch.Router? = if case .router(let next) = credential {
+            ClaudeAccountRouter.launch(program: program, next: next, variables: variables)
+        } else { nil }
         // What the person keeps for their own Claude Code sessions, and for this folder, goes with a binder's session
         // (decisions.md D57).
         let reach = binder.flatMap { folder in proxy.map { ClaudeReadLaunch.Reach(folder: folder, proxyPort: $0.port, variables: variables, setup: setup(folder)) } }
@@ -28,11 +34,15 @@ enum ClaudeNativeConversation {
         final class Sites: @unchecked Sendable { let lock = NSLock(); var pid: Int32?; var gate: AgentSiteGate? }
         let sites = Sites()
         let prepared = try ClaudeReadLaunch.prepare(program: program, support: support, connectionID: connection, sessionID: session,
-                                                   credential: credential, policy: policy, reach: reach, appTools: appTools, model: model, onSpawn: { pid in
-            sites.lock.withLock { sites.pid = pid; proxy?.authorize(pid, session: session, gate: sites.gate) } // sandbox-exec becomes the CLI, keeping this pid.
+                                                   credential: credential.token ?? "", policy: policy, reach: reach, appTools: appTools, model: model,
+                                                   router: router, onSpawn: { pid in
+            // sandbox-exec becomes the CLI, keeping this pid, and so does the router.
+            sites.lock.withLock { sites.pid = pid; proxy?.authorize(pid, session: session, gate: sites.gate) }
             try onSpawn(pid)
         })
-        try await ClaudeReadAccount.verify(prepared)
+        // The sign-in Sprava checks is its own token's. A routed session's is the router's to find; one that is
+        // not signed in fails its first turn with the CLI's own refusal.
+        if !prepared.routed { try await ClaudeReadAccount.verify(prepared) }
         // A session with tools works as long as a terminal session would (decisions.md D52): the person stops a turn
         // that should end. Nothing arrives from the CLI while one command runs, so the silence allowed is longer than
         // the longest command; the limit on the whole turn is a day, there only so a turn nobody watches ends at all.

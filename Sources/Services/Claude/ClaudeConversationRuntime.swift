@@ -35,9 +35,9 @@ public actor ClaudeConversationRuntime {
         var readNamed: @Sendable (String) throws -> String? = { _ in nil }
         var replaceNamed: @Sendable (String, String?) throws -> Void = { _, _ in }
     }
-    typealias MakeDriver = @Sendable (URL, String, UUID, UUID, String, URL?, ClaudeAppTools?, @escaping @Sendable (Int32) throws -> Void) async throws -> Driver
+    typealias MakeDriver = @Sendable (URL, ClaudeLaunchCredential, UUID, UUID, String, URL?, ClaudeAppTools?, @escaping @Sendable (Int32) throws -> Void) async throws -> Driver
     /// A tool-free Sonnet launch, for reading one intake document (decisions.md D40): program, credential, home id, session, policy.
-    typealias MakeReader = @Sendable (URL, String, UUID, UUID, String, @escaping @Sendable (Int32) throws -> Void) async throws -> Driver
+    typealias MakeReader = @Sendable (URL, ClaudeLaunchCredential, UUID, UUID, String, @escaping @Sendable (Int32) throws -> Void) async throws -> Driver
     typealias ReadContext = @Sendable (URL, Bool, Bool, String, @escaping @Sendable () -> Bool) throws -> ClaudeBinderContext
     typealias SearchBinder = @Sendable (URL, String, Int, @escaping @Sendable () -> Bool) throws -> ClaudeBinderContext.Found
     /// The binder writer the to-do tools go through. The runtime attaches it at start.
@@ -107,6 +107,10 @@ public actor ClaudeConversationRuntime {
     /// (decisions.md D57); a test gives its own, and none by default.
     private let personInstructions: @Sendable () -> String?
     private let endRunning: @Sendable (UUID) -> Bool
+    /// Asks the person's router to read its accounts' quota now (`ClaudeAccountRouter.poll`).
+    private let pollRouter: @Sendable (URL) -> Void
+    /// The person's home, under which the CLI keeps the record of a routed session (`ClaudeReadLaunch.Router.record`).
+    private let personHome: String
 
     init(support: URL, secrets: Secrets, models: ClaudeModelChoices = .init(),
          running: @escaping @Sendable (UUID) -> Int = { AgentContainment.running(session: $0).count },
@@ -114,8 +118,9 @@ public actor ClaudeConversationRuntime {
          makeDriver: @escaping MakeDriver, context: @escaping ReadContext,
          search: @escaping SearchBinder = { _, _, _, _ in .init(sources: [], incomplete: 0) },
          chooser: @escaping @Sendable (String) -> ClaudeAccountChooser.Outcome = { ClaudeAccountChooser.run($0) }, available: @escaping @Sendable (URL) throws -> Bool = { _ in true },
-         makeReader: MakeReader? = nil, personInstructions: @escaping @Sendable () -> String? = { nil }) throws {
-        self.personInstructions = personInstructions
+         makeReader: MakeReader? = nil, personInstructions: @escaping @Sendable () -> String? = { nil },
+         pollRouter: @escaping @Sendable (URL) -> Void = { ClaudeAccountRouter.poll($0) }, personHome: String = NSHomeDirectory()) throws {
+        self.personInstructions = personInstructions; self.pollRouter = pollRouter; self.personHome = personHome
         self.support = support; self.available = available; self.secrets = secrets; self.models = models; self.makeDriver = makeDriver; readContext = context; searchBinder = search
         self.makeReader = makeReader ?? { program, credential, home, session, policy, onSpawn in
             try await makeDriver(program, credential, home, session, policy, nil, nil, onSpawn)
@@ -171,7 +176,7 @@ public actor ClaudeConversationRuntime {
     /// The engine for an intake document in `folder`: only when Claude is set up, the binder is connected to it with
     /// intake shared, and it is one the person keeps here. Nil otherwise, and the clerk reads it.
     public func intakeEngine(for folder: URL) -> (any DocumentEngine)? {
-        guard (try? state.account()) != nil, let scope = try? connections.connection(for: folder), scope.intake,
+        guard (try? connectedAccount()) != nil, let scope = try? connections.connection(for: folder), scope.intake,
               (try? available(folder)) == true else { return nil }
         return ClaudeIntakeReading.Engine(folder: folder, runtime: self, takesGuidance: (try? connections.allowsFileChanges(scope)) == true)
     }
@@ -184,7 +189,7 @@ public actor ClaudeConversationRuntime {
         guard !configuring else { throw refused("busy") }
         do { try await recover() } catch { throw refused("unavailable") }
         // The connection is checked again at the call: one disconnected or narrowed since is not read.
-        guard let account = try? state.account(), let scope = try? connections.connection(for: folder), scope.intake,
+        guard let account = try? connectedAccount(), let scope = try? connections.connection(for: folder), scope.intake,
               (try? available(folder)) == true else { throw refused("not shared") }
         guard !guided || (try? connections.allowsFileChanges(scope)) == true else { throw refused("not shared") }
         let home = UUID()
@@ -222,7 +227,7 @@ public actor ClaudeConversationRuntime {
             outcome = .failure(refusal)
         } catch let failure as ClaudeReadOnlyTurn.Failure {
             switch failure {
-            case .usageLimit, .usageLimitMidTurn: outcome = .failure(refused("usage limit"))
+            case .usageLimit, .usageLimitMidTurn, .routerNoQuota: outcome = .failure(refused("usage limit"))
             case .deadline: outcome = .failure(refused("deadline"))
             case .authentication: outcome = .failure(refused("authentication"))
             default: outcome = .failure(refused("failed"))
@@ -243,7 +248,7 @@ public actor ClaudeConversationRuntime {
         return try ClaudeIntakeReading.answer(reply)
     }
 
-    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_background", "chat_background_stop", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
+    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_router_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_background", "chat_background_stop", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
 
     public func respond(_ text: String) async -> String {
         guard text.utf8.count <= 5 * 1024 * 1024,
@@ -270,8 +275,12 @@ public actor ClaudeConversationRuntime {
         try await recover()
         guard let command = request["command"]?.stringValue, Self.commands.contains(command) else { throw Refused.invalidRequest }
         if command == "claude_status" {
-            let enabled = try state.account() != nil && !allTokenNames().isEmpty
-            return .init([(key: "enabled", value: .bool(enabled)), (key: "credential_persistent", value: .bool(secrets.persistent()))] + (enabled ? accountsJSON() : []))
+            let enabled = try connectedAccount() != nil
+            // Where the router is when it is in use, and where one was found on this Mac, for the app to offer.
+            let router: [(key: String, value: JSONValue)] = [
+                (key: "router", value: try routerProgram().map { .str($0.path) } ?? .null),
+                (key: "router_found", value: ClaudeAccountRouter.located(home: personHome).map { .str($0.path) } ?? .null)]
+            return .init([(key: "enabled", value: .bool(enabled)), (key: "credential_persistent", value: .bool(secrets.persistent()))] + router + (enabled ? accountsJSON() : []))
         }
         if command == "claude_configure" {
             guard let path = request["program"]?.stringValue, path.hasPrefix("/"), let credential = request["credential"]?.stringValue else { throw Refused.invalidRequest }
@@ -296,6 +305,11 @@ public actor ClaudeConversationRuntime {
             try accounts.set("chooser", command.isEmpty ? nil : command)
             return .init()
         }
+        if command == "claude_router_set" {
+            guard let path = request["program"]?.stringValue, path.isEmpty || path.hasPrefix("/"), path.utf8.count <= 4096, !path.contains("\0") else { throw Refused.invalidRequest }
+            let limited = try await setRouter(path.isEmpty ? nil : URL(fileURLWithPath: path))
+            return limited ? .init([(key: "at_limit", value: .bool(true))]) : .init()
+        }
         if command == "claude_disconnect" {
             guard !configuring, preparing.isEmpty else { throw Refused.busy }
             configuring = true; defer { configuring = false }
@@ -309,7 +323,7 @@ public actor ClaudeConversationRuntime {
         guard !configuring, let path = request["binder"]?.stringValue, path.hasPrefix("/"), !path.contains("\0") else { throw Refused.invalidRequest }
         let folder = URL(fileURLWithPath: path)
         if command == "claude_enable" {
-            guard try state.account() != nil, try !allTokenNames().isEmpty, try available(folder) else { throw Refused.notConnected }
+            guard try connectedAccount() != nil, try available(folder) else { throw Refused.notConnected }
             guard preparing.isEmpty else { throw Refused.busy }
             configuring = true; defer { configuring = false }
             try await stopAll()
@@ -324,7 +338,7 @@ public actor ClaudeConversationRuntime {
             var moved = false
             do { current = try connections.connection(for: folder) }
             catch ClaudeReadConnections.Refused.changed { current = nil; moved = true }
-            if let current, try state.account() != nil, try !allTokenNames().isEmpty, try available(folder) { return scopeJSON(current) }
+            if let current, try connectedAccount() != nil, try available(folder) { return scopeJSON(current) }
             // A fixed word for the app to explain the state with. Whether Claude is set up is claude_status's answer.
             let reason = (try? available(folder)) != true ? "unavailable" : moved ? "moved" : id != nil ? "disconnected" : "new"
             return .init([(key: "enabled", value: .bool(false)), (key: "binder_id", value: id.map { .str($0.uuidString) } ?? .null),
@@ -501,7 +515,7 @@ public actor ClaudeConversationRuntime {
         let question = Self.setupQuestion
         var stage = ClaudeSetupFailure.firstReply
         do {
-            let first = try await makeDriver(program, credential, id, firstSession.native, Self.setupPolicy + "\nCURRENT_CHECK=FIRST", nil, nil, { [state] pid in try state.spawned(firstSession, pid: pid) })
+            let first = try await makeDriver(program, .token(credential), id, firstSession.native, Self.setupPolicy + "\nCURRENT_CHECK=FIRST", nil, nil, { [state] pid in try state.spawned(firstSession, pid: pid) })
             driver = first
             var limited = false, answer: String?
             do { answer = try await first.run(question, false) }
@@ -513,7 +527,7 @@ public actor ClaudeConversationRuntime {
                 let secondSession = try state.session(connection: id, generation: UUID(), hash: "setup")
                 recorded = secondSession
                 stage = .resume
-                let second = try await makeDriver(program, credential, id, secondSession.native, Self.setupPolicy + "\nCURRENT_CHECK=SECOND", nil, nil, { [state] pid in try state.spawned(secondSession, pid: pid) })
+                let second = try await makeDriver(program, .token(credential), id, secondSession.native, Self.setupPolicy + "\nCURRENT_CHECK=SECOND", nil, nil, { [state] pid in try state.spawned(secondSession, pid: pid) })
                 driver = second
                 guard first.hash == second.hash else { throw Refused.unavailable }
                 let fresh = try await second.run(question, false)
@@ -542,7 +556,7 @@ public actor ClaudeConversationRuntime {
         }
         // One turn in a binder at a time; other binders' turns run beside it (decisions.md D52).
         guard active[scope.id] == nil, !preparing.contains(scope.id), !configuring else { throw Refused.busy }
-        guard let account = try state.account(), try !allTokenNames().isEmpty else { throw Refused.notConnected }
+        guard let account = try connectedAccount() else { throw Refused.notConnected }
         _ = try currentFolder(scope)
         // The model this turn's session starts on. A session picked up again takes the model of the message that
         // picks it up, as a terminal session does after /model.
@@ -651,22 +665,28 @@ public actor ClaudeConversationRuntime {
             if error as? ClaudeReadOnlyTurn.Failure == .exitUnconfirmed { mayRelease = false }
             // A session that has answered before stays usable after a turn that a limit or a Stop cut short. Any other failure,
             // or one in a session's first turn, starts the next turn fresh from the saved conversation.
-            keep = session.resumed && (signal.stopped || [.usageLimit, .usageLimitMidTurn, .authentication, .deadline].contains(error as? ClaudeReadOnlyTurn.Failure))
+            // A router that started nothing left the session as it was.
+            keep = session.resumed && (signal.stopped || [.usageLimit, .usageLimitMidTurn, .authentication, .deadline, .routerNoQuota, .routerRefused].contains(error as? ClaudeReadOnlyTurn.Failure))
             // Refused before any tool ran, so nothing changed: the same turn starts again on another account, if there is one.
             if !signal.stopped, error as? ClaudeReadOnlyTurn.Failure == .usageLimit, let used, driver?.exited() != false, hasAnotherToken(tried: tried.union([used])) {
                 try? state.exited(session, keep: keep)
                 _ = await admission.confirmedExit(lease)
+                // The router learns of the limit before it is asked for another account.
+                if used.hasPrefix(ClaudeAccountRouter.name), let router = try? routerProgram() {
+                    let poll = pollRouter
+                    await Task.detached(priority: .userInitiated) { poll(router) }.value
+                }
                 if let next = try? state.session(connection: scope.id, generation: scope.generation, hash: account.hash), next.resumed || (try? removeHome(scope.id)) != nil,
                    case .reserved(let nextLease) = await admission.reserve(sessionID: next.native, kind: .conversation) {
                     await run(scope: scope, record: record, session: next, lease: nextLease, account: account, tried: tried.union([used]), signal: signal)
                     return
                 }
-                noteFailure(of: record.requestID, error, account: used)
+                noteFailure(of: record.requestID, error, account: Self.accountName(used))
                 _ = try? receipts.finish(conversationID: scope.id, requestID: record.requestID, phase: .failed)
                 active.removeValue(forKey: scope.id)
                 return
             }
-            if !signal.stopped { noteFailure(of: record.requestID, error, account: used ?? failedAccountName); failedAccountName = nil }
+            if !signal.stopped { noteFailure(of: record.requestID, error, account: Self.accountName(used) ?? failedAccountName); failedAccountName = nil }
             if (try? connections.allowsFileChanges(scope)) == true { await recordTurn(record, scope: scope, history: turnHistory) }
             noteSites(record, gate: gate, driver: driver)
             if !counted { await noteCounts(scope: scope, gate: gate, driver: driver) }
@@ -782,7 +802,9 @@ public actor ClaudeConversationRuntime {
     }
     /// The account for this launch. `ask` runs the person's command if there is one; a command that fails leaves the account in use.
     /// One that says no account has quota, or names an account with no token, stops the turn and the person is told which.
-    private func chooseToken(ask: Bool, tried: Set<String>) async throws -> (String, String) {
+    private func chooseToken(ask: Bool, tried: Set<String>) async throws -> (String, ClaudeLaunchCredential) {
+        // With the router the account is its choice. After a limit it is asked for another than the folder was on.
+        if try routerProgram() != nil { return (tried.isEmpty ? ClaudeAccountRouter.name : "\(ClaudeAccountRouter.name)-\(tried.count)", .router(next: !tried.isEmpty)) }
         let names = try allTokenNames()
         var wanted: String?
         if ask {
@@ -799,11 +821,55 @@ public actor ClaudeConversationRuntime {
         guard let name = wanted ?? order.first(where: { names.contains($0) && !tried.contains($0) }) else { throw Refused.noQuota }
         guard let value = try credential(named: name) else { failedAccountName = name; throw Refused.tokenMissing }
         if name != active { try accounts.set("active", name) }
-        return (name, value)
+        return (name, .token(value))
+    }
+    /// The account's name for the person; a routed launch has none Sprava knows.
+    private static func accountName(_ used: String?) -> String? { used.flatMap { $0.hasPrefix(ClaudeAccountRouter.name) ? nil : $0 } }
+    /// The person's router, when they chose it (decisions.md D61).
+    private func routerProgram() throws -> URL? { try accounts.setting(ClaudeAccountRouter.setting).map { URL(fileURLWithPath: $0) } }
+    /// What Claude is started with: the router when the person chose it, else the program Sprava's tokens were
+    /// checked with, when there is a token. Nil when Claude is not set up.
+    private func connectedAccount() throws -> ClaudeConversationState.Account? {
+        if let router = try routerProgram() { return .init(program: router, hash: ClaudeReadLaunch.routerHash) }
+        return try allTokenNames().isEmpty ? nil : try state.account()
+    }
+    /// Turns the router on, after one data-free turn through it has answered, or off. Nothing of the binders'
+    /// connections changes: a conversation's next turn starts a fresh session and is given what was said. Sprava's
+    /// own tokens stay where they are, for the day the router is turned off. Whether every account was at its
+    /// limit, which still shows the router works.
+    private func setRouter(_ program: URL?) async throws -> Bool {
+        guard !configuring, active.isEmpty, preparing.isEmpty else { throw Refused.busy }
+        guard let program else { try accounts.set(ClaudeAccountRouter.setting, nil); return false }
+        guard FileManager.default.isExecutableFile(atPath: program.path) else { throw ClaudeSetupFailure.router }
+        configuring = true; defer { configuring = false }
+        let id = UUID()
+        let session = try state.session(connection: id, generation: UUID(), hash: "setup")
+        var driver: Driver?, limited = false
+        do {
+            let check = try await makeDriver(program, .router(next: false), id, session.native, Self.setupPolicy + "\nCURRENT_CHECK=FIRST", nil, nil, { [state] pid in try state.spawned(session, pid: pid) })
+            driver = check
+            do {
+                let answer = try await check.run(Self.setupQuestion, false)
+                guard answer?.trimmingCharacters(in: .whitespacesAndNewlines) == "FIRST" else { throw ClaudeSetupFailure.firstReply }
+            } catch ClaudeReadOnlyTurn.Failure.usageLimit { limited = true }
+            catch ClaudeReadOnlyTurn.Failure.routerNoQuota { limited = true }
+            guard check.exited() else { throw Refused.unavailable }
+            try state.exited(session, keep: false); try state.forget(connection: id); try removeHome(id)
+        } catch {
+            driver?.stop()
+            if driver?.exited() != false { try? state.exited(session, keep: false) }
+            try? removeHome(id)
+            // The CLI's own refusal of a sign-in: the account the router picked is not signed in.
+            if error as? ClaudeReadOnlyTurn.Failure == .authentication { throw ClaudeSetupFailure.routerSignIn }
+            throw ClaudeSetupFailure.classify(error, stage: .firstReply)
+        }
+        try accounts.set(ClaudeAccountRouter.setting, program.path)
+        return limited
     }
     /// Whether an account has not refused this turn yet. A choosing command that says none has quota ends the turn in `chooseToken`.
     private func hasAnotherToken(tried: Set<String>) -> Bool {
-        (try? allTokenNames())?.contains { !tried.contains($0) } == true
+        if (try? routerProgram()) != nil { return tried.count < ClaudeAccountRouter.attempts }
+        return (try? allTokenNames())?.contains { !tried.contains($0) } == true
     }
     private func accountsJSON() -> [(key: String, value: JSONValue)] {
         let saved = (try? accounts.tokens()) ?? [], active = try? accounts.setting("active")
@@ -830,7 +896,7 @@ public actor ClaudeConversationRuntime {
         let session = try state.session(connection: id, generation: UUID(), hash: "setup")
         var driver: Driver?
         do {
-            let check = try await makeDriver(account.program, credential, id, session.native, Self.setupPolicy + "\nCURRENT_CHECK=FIRST", nil, nil, { [state] pid in try state.spawned(session, pid: pid) })
+            let check = try await makeDriver(account.program, .token(credential), id, session.native, Self.setupPolicy + "\nCURRENT_CHECK=FIRST", nil, nil, { [state] pid in try state.spawned(session, pid: pid) })
             driver = check
             do {
                 let answer = try await check.run(Self.setupQuestion, false)
@@ -874,7 +940,22 @@ public actor ClaudeConversationRuntime {
     /// Directory names are generated by Sprava, never from a binder/model path.
     private func removeHome(_ id: UUID) throws {
         let home = support.appendingPathComponent("brains/read-homes/" + id.uuidString)
-        if FileManager.default.fileExists(atPath: home.path) { try FileManager.default.removeItem(at: home) }
+        guard FileManager.default.fileExists(atPath: home.path) else { return }
+        // A routed session without tools ran in its folder here, and the CLI kept its record in the person's Claude
+        // Code folder under a name made of that folder's path (`Router.records`). It goes with the folder: only a
+        // record whose name holds this connection's folder whole, which nothing of the person's does. A path so
+        // long that the CLI cut the name before that leaves the record where it is.
+        let router = ClaudeReadLaunch.Router(program: URL(fileURLWithPath: "/usr/bin/false"), home: personHome, path: "/usr/bin")
+        let own = "-brains-read-homes-\(id.uuidString)-"
+        for session in (try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? [] where UUID(uuidString: session.lastPathComponent) != nil {
+            // The CLI names the record by the folder's path as the kernel gives it, which Foundation may spell otherwise
+            // (`/private/var` against `/var`).
+            let real = realpath(session.path, nil); defer { free(real) }
+            for folder in Set([session] + (real.map { [URL(fileURLWithPath: String(cString: $0))] } ?? [])) where ClaudeReadLaunch.Router.recordName(of: folder).start.contains(own) {
+                for record in router.records(of: folder) where record.lastPathComponent.contains(own) { try? FileManager.default.removeItem(at: record) }
+            }
+        }
+        try FileManager.default.removeItem(at: home)
     }
     private func stopAll() async throws { for id in Array(active.keys) { try await fence(id) } }
     /// Stops the intake readings for one binder's connection, or every one, when its consent is withdrawn or it is
@@ -944,8 +1025,8 @@ public actor ClaudeConversationRuntime {
         if sites != nil, let refused = refusedSitesJSON(turn: r.turnID) { fields.append(("refused_sites", refused)) }
         return .obj(fields)
     }
-    private static let setupQuestion = "Read CURRENT_CHECK in the app's current policy and return only its exact value."
-    private static let setupPolicy = "Sprava connection check only. No binder data or tools. On every turn the newest CURRENT_CHECK overrides any earlier value."
+    static let setupQuestion = "Read CURRENT_CHECK in the app's current policy and return only its exact value."
+    static let setupPolicy = "Sprava connection check only. No binder data or tools. On every turn the newest CURRENT_CHECK overrides any earlier value."
 
     private func currentFolder(_ scope: ClaudeReadConnections.Connection) throws -> URL {
         let folder = try connections.currentFolder(scope)

@@ -3,7 +3,7 @@ import Foundation
 
 /// Fixed diagnostics only. Provider output, credential bytes and native stderr never cross into the UI.
 public enum ClaudeSetupFailure: String, Error, Sendable, CaseIterable {
-    case installation, managedPolicy, tokenFormat, rejectedToken, privateHome, account, protocolMismatch, timeout, firstReply, resume, keychain, unavailable
+    case installation, managedPolicy, tokenFormat, rejectedToken, privateHome, account, protocolMismatch, timeout, firstReply, resume, keychain, unavailable, router, routerSignIn
 
     public var message: String {
         switch self {
@@ -19,6 +19,8 @@ public enum ClaudeSetupFailure: String, Error, Sendable, CaseIterable {
         case .resume: "Claude answered, but the second connection check did not receive the current app context. Your token may still be valid."
         case .keychain: "Claude verification passed, but Sprava could not save the token in your Keychain. Unlock the login Keychain and allow Sprava access, then try again."
         case .unavailable: "Sprava could not finish Claude setup. Refresh the background connection before trying again."
+        case .router: "aiq could not start Claude Code. Run `aiq doctor` in a terminal to see why, then try again."
+        case .routerSignIn: "aiq started Claude Code, but the account it picked is not signed in. Run `aiq doctor` in a terminal, then try again."
         }
     }
 
@@ -37,6 +39,7 @@ public enum ClaudeSetupFailure: String, Error, Sendable, CaseIterable {
         if let issue = error as? ClaudeReadOnlyTurn.Failure {
             switch issue {
             case .protocolMismatch: return .protocolMismatch
+            case .routerRefused: return .router
             case .authentication: return .rejectedToken
             case .deadline: return .timeout
             default: return stage

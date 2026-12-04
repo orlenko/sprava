@@ -28,7 +28,11 @@ import Testing
         var failNext: [any Error] = []
         var contextUsed: (used: Int, window: Int?)?
         var activity: ClaudeTurnActivity?
+        /// What each launch signed in with: a token, or `router` and `router-next` for the person's router.
         var credentials: [String] = []
+        /// The program each launch was given, and how often the router was asked to read its accounts' quota.
+        var programs: [String] = []
+        var polls = 0
         var named: [String: String] = [:]
         /// The folder each launch was given tools in; nil for a tool-free one.
         var reaches: [URL?] = []
@@ -74,14 +78,18 @@ import Testing
             runtime = try ClaudeConversationRuntime(support: root.appendingPathComponent("support"), secrets: .init(read: {
                 engine.lock.withLock { engine.token }
             }, replace: { token in engine.lock.withLock { engine.token = token } }, readNamed: { name in engine.lock.withLock { engine.named[name] } },
-               replaceNamed: { name, value in engine.lock.withLock { engine.named[name] = value } }), makeDriver: { _, credential, _, session, policy, reach, appTools, _ in
-                engine.lock.withLock { engine.reaches.append(reach); engine.appTools = appTools; engine.credentials.append(credential) }
+               replaceNamed: { name, value in engine.lock.withLock { engine.named[name] = value } }), makeDriver: { program, credential, _, session, policy, reach, appTools, _ in
+                engine.lock.withLock {
+                    engine.reaches.append(reach); engine.appTools = appTools; engine.programs.append(program.path)
+                    engine.credentials.append(credential.token ?? (credential == .router(next: true) ? "router-next" : "router"))
+                }
                 return engine.driver(policy: policy, session: session)
             }, context: { folder, documents, intake, query, cancelled in
                 try onRead(folder, cancelled)
                 return .init(data: .obj([("fresh_query", .str(query)), ("documents", .bool(documents)), ("intake", .bool(intake))]),
                       sources: [.init(id: "S1", path: "documents/bylaw.txt", page: 2, revision: "invented-r1", text: "Pets require written permission.")])
-            }, chooser: { [chooser] _ in chooser?.next() ?? .failed }, available: available)
+            }, chooser: { [chooser] _ in chooser?.next() ?? .failed }, available: available,
+               pollRouter: { _ in engine.lock.withLock { engine.polls += 1 } }, personHome: root.appendingPathComponent("person").path)
         }
         final class Choice: @unchecked Sendable {
             private let lock = NSLock(); private var outcome: ClaudeAccountChooser.Outcome; private var count = 0
