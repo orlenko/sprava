@@ -66,6 +66,13 @@ function placeChoices(contexts, picked) {
     return typeof picked === 'string' && picked && !places.includes(picked) ? places.concat(picked) : places;
 }
 
+// Whether a line is the row of dashes under a table's heads: nothing but dashes, colons, bars and spaces, and at
+// least one dash. Checked in two steps that each read the line once: a document's text comes from files a binder
+// was sent, and one pattern for both took a line of many dashes and one other letter a very long time to refuse.
+function isTableRule(line) {
+    return typeof line === 'string' && line.includes('-') && /^[\s:|-]+$/.test(line);
+}
+
 (() => {
     const app = document.getElementById('app');
     const pollEvery = 1500;
@@ -482,7 +489,7 @@ function placeChoices(contexts, picked) {
     // A reply's text as paragraphs, headings, lists and code. Text only: nothing in it becomes markup.
     function prose(text) {
         const out = h('div', { class: 'reply' });
-        const lines = String(text || '').split('\n');
+        const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
         let list = null, paragraph = [];
         const flush = () => { if (paragraph.length) { out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
         for (let i = 0; i < lines.length; i += 1) {
@@ -508,7 +515,7 @@ function placeChoices(contexts, picked) {
                 continue;
             }
             // A table: a row of cells, then the row of dashes under its heads.
-            if (line.trim().startsWith('|') && /^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] || '')) {
+            if (line.trim().startsWith('|') && isTableRule(lines[i + 1])) {
                 flush(); list = null;
                 const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
                 const table = h('table', {}, h('tr', {}, cells(line).map((cell) => h('th', {}, inline(cell)))));
@@ -533,13 +540,14 @@ function placeChoices(contexts, picked) {
 
     function inline(text) {
         const nodes = [];
-        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(?<![\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
+        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(^|[^\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
         let last = 0, match;
         while ((match = pattern.exec(text)) !== null) {
             if (match.index > last) nodes.push(text.slice(last, match.index));
             if (match[1] !== undefined) nodes.push(h('code', { text: match[1] }));
             else if (match[2] !== undefined) nodes.push(h('strong', { text: match[2] }));
-            else if (match[6] !== undefined) nodes.push(h('em', { text: match[6] }));
+            // The letter before the star is part of the match, since older Safari has no look-behind: it stays text.
+            else if (match[7] !== undefined) nodes.push(match[6], h('em', { text: match[7] }));
             else {
                 // A full stop or a comma after a bare address ends the sentence, not the address.
                 const bare = match[5] === undefined ? '' : match[5].replace(/[.,;:!?]+$/, '');

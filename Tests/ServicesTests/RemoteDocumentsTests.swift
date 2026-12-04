@@ -129,6 +129,11 @@ import Testing
     @Test func theLinesUnderABriefsTitleAreItsOpeningWords() {
         #expect(RemoteDocuments.opening("# Title\n\n| a | b |\n|---|---|\n\nFirst line.\nSecond line.") == "First line. Second line.")
         #expect(RemoteDocuments.opening("") == "" && RemoteDocuments.opening("---\nno end of front matter") == "no end of front matter")
+        // A file from another system ends its lines with a return and a newline.
+        #expect(RemoteDocuments.opening("---\r\ntitle: x\r\n---\r\n# Title\r\n\r\nFirst line.\r\nSecond.") == "First line. Second.")
+        // A kind says "brief" in a word of its own.
+        func brief(_ kind: String) -> Bool { RemoteDocuments.Record(.obj([("id", .str("d")), ("path", .str("a/b.md")), ("kind", .str(kind))]))?.isBrief == true }
+        #expect(brief("brief") && brief("Meeting Brief") && brief("briefing") && !brief("debrief") && !brief("letter"))
         let long = RemoteDocuments.opening(String(repeating: "word ", count: 200))
         #expect(long.hasSuffix("…") && long.count <= RemoteDocuments.summaryLength + 1)
     }

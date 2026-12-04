@@ -64,6 +64,21 @@ import Testing
         #expect(try choices("null, undefined") == "[]")
     }
 
+    /// A document's text comes from files a binder was sent. One line of many dashes and one other letter took the
+    /// page minutes to refuse as the rule under a table's heads, with the tab frozen meanwhile.
+    @Test func aLongLineOfDashesIsRefusedAsATablesRuleAtOnce() throws {
+        let context = try script()
+        func rule(_ line: String) throws -> Bool { try #require(context.evaluateScript("isTableRule(\(line))")).toBool() }
+        for line in [#""|---|---|""#, #""--- | :---:""#, #"" - ""#] { #expect(try rule(line), "\(line)") }
+        for line in [#""| a | b |""#, #""""#, #""| : |""#, "undefined", "7"] { #expect(try !rule(line), "\(line)") }
+        let started = ContinuousClock.now
+        #expect(try !rule(#"" ".repeat(200000) + "-".repeat(200000) + "x""#))
+        #expect(ContinuousClock.now - started < .seconds(2))
+        // The script has no look-behind, which Safari before 16.4 refuses, the whole script with it.
+        let script = String(decoding: try #require(RemotePages.load()["/app.js"]).body, as: UTF8.self)
+        #expect(!script.contains("(?<"))
+    }
+
     /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.
     private func read(_ reply: String) throws -> JSONValue {
         // The rest of the script needs a browser and stops there without one; `replyData` stands before it.

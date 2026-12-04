@@ -42,9 +42,12 @@ public enum RemoteDocuments {
         /// Whether a page can show the file as text.
         var isText: Bool { RemoteDocuments.textTypes.contains((path as NSString).pathExtension.lowercased()) }
 
-        /// A brief: a document whose kind says so ("brief", "meeting brief"), or one kept under `briefs/`.
+        /// A brief: a document whose kind says so in a word of its own ("brief", "meeting brief", "briefing"; not
+        /// "debrief"), or one kept under `briefs/`.
         var isBrief: Bool {
-            if let kind, DocumentPaths.fold(kind).contains("brief") { return true }
+            if let kind, DocumentPaths.fold(kind).split(whereSeparator: { !$0.isLetter }).contains(where: { ["brief", "briefs", "briefing"].contains($0) }) {
+                return true
+            }
             return path.split(separator: "/").first.map { DocumentPaths.fold(String($0)) == "briefs" } ?? false
         }
 
@@ -94,7 +97,8 @@ public enum RemoteDocuments {
     /// The lines shown under a brief's title when its record has no summary: the start of its text, without the
     /// front matter, the headings and the rules.
     static func opening(_ text: String) -> String {
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        // By any line end: a file written on another system ends its lines with a return and a newline.
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines.removeFirst(end + 1) }
         var words: [Substring] = [], length = 0
         for line in lines where !line.isEmpty && !line.hasPrefix("#") && !line.hasPrefix("---") && !line.hasPrefix("|") {
