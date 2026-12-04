@@ -14,6 +14,13 @@ function replyData(raw) {
     try { data = JSON.parse(raw); } catch (error) { return null; }
     if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.answer !== 'string') return null;
     const words = (value) => (typeof value === 'string' ? value : '');
+    // A day that is in the calendar, or none: the Mac refuses any other.
+    const dayOf = (text) => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+        if (!match) return '';
+        const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+        return date.getUTCMonth() === Number(match[2]) - 1 && date.getUTCDate() === Number(match[3]) ? text : '';
+    };
     const sources = (Array.isArray(data.citations) ? data.citations : [])
         .filter((source) => source && typeof source.path === 'string')
         .map((source) => source.path + (Number.isInteger(source.page) ? ', page ' + source.page : ''));
@@ -24,7 +31,7 @@ function replyData(raw) {
         sources,
         task: task && words(task.title).trim() ? {
             title: words(task.title).trim(), details: words(task.details),
-            due: /^\d{4}-\d{2}-\d{2}$/.test(words(task.due)) ? task.due : '',
+            due: dayOf(words(task.due)),
             priority: ['high', 'low'].includes(task.priority) ? task.priority : 'normal',
         } : null,
         draft: draft && words(draft.to) ? {
@@ -47,6 +54,8 @@ function replyData(raw) {
     const addedFrom = new Set();
 
     class SignedOut extends Error {}
+    // The request may or may not have reached the Mac.
+    class NoAnswer extends Error {}
 
     function h(tag, props, ...children) {
         const node = document.createElement(tag);
@@ -76,7 +85,7 @@ function replyData(raw) {
         try {
             response = await post('/api/ask', Object.assign({ command }, fields));
         } catch (error) {
-            throw new Error('The Mac did not answer. Check that it is awake and that Tailscale is on here.');
+            throw new NoAnswer('The Mac did not answer. Check that it is awake and that Tailscale is on here.');
         }
         if (response.status === 403) throw new SignedOut();
         if (!response.ok) throw new Error('The Mac refused this request (' + response.status + ').');
@@ -321,8 +330,16 @@ function replyData(raw) {
                 button.disabled = true;
                 const item = { id: '$new:1', title: task.title, notes: task.details, status: 'open', priority: task.priority, sensitivity: 'private' };
                 if (task.due) item.due = task.due; else item.no_deadline = true;
-                try { await ask('apply', { binder: id, op: 'add_item', args: { item } }); addedFrom.add(turn.turn_id); done(); say(''); }
-                catch (error) { button.disabled = false; say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message); }
+                // Named with the binder the turn was said in, as the app does, so a folder put in its place gets nothing.
+                const fields = { binder: id, op: 'add_item', args: { item } };
+                if (typeof turn.binder_id === 'string') fields.conversation_binding = turn.binder_id;
+                try { await ask('apply', fields); addedFrom.add(turn.turn_id); done(); say(''); }
+                catch (error) {
+                    // With no answer the to-do may have been added: the button stays shut, as the app's does.
+                    if (error instanceof NoAnswer) { button.textContent = 'Not confirmed'; say('The Mac did not answer, so the to-do may or may not have been added. Check To-dos before adding another copy.'); return; }
+                    button.disabled = false;
+                    say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message);
+                }
             });
             parts.push(h('div', { class: 'quoted' },
                 h('div', { class: 'label', text: earlier ? 'Earlier to-do suggestion: check To-dos before adding another copy' : 'Suggested to-do' }),

@@ -55,6 +55,10 @@ import Testing
         #expect(plain["answer"]?.stringValue == "Your message came through.")
         #expect(plain["sources"]?.arrayValue?.isEmpty == true && plain["task"] == .null && plain["draft"] == .null)
 
+        // A due day that is in no calendar is left out, since the Mac would refuse the to-do for it.
+        let noSuchDay = try read(#"{"answer":"A","task":{"title":"T","details":"","due":"2027-02-30"}}"#)
+        #expect(noSuchDay["task"]?["due"]?.stringValue == "" && noSuchDay["task"]?["priority"]?.stringValue == "normal")
+
         // Text in another shape is shown as it is.
         for other in ["Plain words.", "[1, 2]", #"{"note":"no answer here"}"#, #"{"answer":7}"#] { #expect(try read(other) == .null, "\(other)") }
     }
