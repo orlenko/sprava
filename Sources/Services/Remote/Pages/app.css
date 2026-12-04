@@ -112,6 +112,10 @@ form.add input[type="date"] { flex: 0 1 160px; }
 .card .title { font-weight: 600; overflow-wrap: anywhere; }
 .card ul { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 .card .notes { color: var(--muted); font-size: 15px; }
+.card .notes.warning { color: var(--warn); }
+.card .quoted { margin: 8px 0; padding: 8px 10px; background: var(--code); border-radius: 8px; }
+.card .quoted .label { font-size: 13px; color: var(--muted); }
+.card .quoted p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .choices { display: flex; gap: 8px; margin-top: 10px; }
 details { margin-top: 22px; }
 details summary { color: var(--muted); cursor: pointer; padding: 10px 0; }

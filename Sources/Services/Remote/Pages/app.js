@@ -11,6 +11,10 @@
     const settled = ['replied', 'interrupted', 'failed'];
     // Raised by every change of view, so an answer or a timer that belongs to an earlier view does nothing.
     let view = 0;
+    // What the person typed and has not sent yet, by binder: a new to-do, and a message. A view is drawn again
+    // after every change and on every visit, and what was typed must still be there.
+    const newTodos = new Map();
+    const messages = new Map();
 
     class SignedOut extends Error {}
 
@@ -128,9 +132,12 @@
         try { state = await ask('binder', { binder: id }); } catch (error) { if (mine === view) show(bar(id, '', '', 0), failure(error)); return; }
         if (mine !== view) return;
         const reload = (line) => todos(id, mine, line);
-        const change = async (op, args, words) => {
+        const change = async (op, args, words, sent) => {
             try {
                 const done = await ask('apply', { binder: id, op, args });
+                // Only the to-do that was added leaves the form; words typed since stay.
+                const typed = newTodos.get(id);
+                if (sent && typed && typed.title === sent.title && typed.due === sent.due) newTodos.delete(id);
                 if (mine !== view) return;
                 const line = done.next_due ? words + ' Next: ' + dayWords(done.next_due) + '.' : words;
                 await reload(done.op ? { line, op: done.op } : { line });
@@ -150,8 +157,12 @@
                 } }) : null));
         }
         if (state.writable) {
-            const title = h('input', { type: 'text', placeholder: 'Add a to-do', 'aria-label': 'New to-do', autocomplete: 'off' });
-            const due = h('input', { type: 'date', 'aria-label': 'Due date' });
+            const typed = newTodos.get(id) || { title: '', due: '' };
+            const keep = () => newTodos.set(id, { title: title.value, due: due.value });
+            const title = h('input', { type: 'text', placeholder: 'Add a to-do', 'aria-label': 'New to-do', autocomplete: 'off', oninput: keep });
+            const due = h('input', { type: 'date', 'aria-label': 'Due date', oninput: keep, onchange: keep });
+            title.value = typed.title;
+            due.value = typed.due;
             parts.push(h('form', { class: 'add', onsubmit: (event) => {
                 event.preventDefault();
                 const words = title.value.trim();
@@ -159,7 +170,8 @@
                 const item = { id: '$new:1', title: words, status: 'open', priority: 'normal' };
                 if (due.value) item.due = due.value; else item.no_deadline = true;
                 event.target.querySelector('button').disabled = true;
-                change('add_item', { item }, 'Added: ' + words + '.');
+                keep();
+                change('add_item', { item }, 'Added: ' + words + '.', { title: title.value, due: due.value });
             } }, title, due, h('button', { class: 'main', type: 'submit', text: 'Add' })));
         }
         for (const bucket of state.buckets || []) {
@@ -248,7 +260,7 @@
 
     function inline(text) {
         const nodes = [];
-        const pattern = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)]+)/g;
+        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)/g;
         let last = 0, match;
         while ((match = pattern.exec(text)) !== null) {
             if (match.index > last) nodes.push(text.slice(last, match.index));
@@ -282,7 +294,9 @@
 
         const turns = h('div', {});
         const problem = h('p', { class: 'problem', hidden: true });
-        const box = h('textarea', { rows: '2', placeholder: 'Write to this binder’s Claude', 'aria-label': 'Message' });
+        const box = h('textarea', { rows: '2', placeholder: 'Write to this binder’s Claude', 'aria-label': 'Message',
+            oninput: () => messages.set(id, box.value) });
+        box.value = messages.get(id) || '';
         const send = h('button', { class: 'main', text: 'Send' });
         const stop = h('button', { text: 'Stop', hidden: true });
         let running = null;
@@ -316,9 +330,11 @@
                     ? h('button', { class: 'quiet', text: 'Undo', onclick: async (event) => {
                         event.target.disabled = true;
                         try {
-                            await ask('chat_undo', { binder: id, turn_id: turn.turn_id });
+                            const undone = await ask('chat_undo', { binder: id, turn_id: turn.turn_id });
                             const fresh = await ask('chat_poll', { binder: id, request_id: turn.request_id });
-                            if (mine === view) draw(node, fresh);
+                            if (mine !== view) return;
+                            draw(node, fresh);
+                            say(undone.undone === true ? '' : 'Not everything in that turn could be undone: something it changed was changed again since. Sprava on the Mac shows what stayed.');
                         } catch (error) { if (mine === view) { say(error.message); event.target.disabled = false; } }
                     } }) : null;
                 parts.push(h('div', { class: 'changes' }, h('span', { text: turn.changes.summary + (turn.changes.undone ? ' (undone)' : '') }), undo));
@@ -377,12 +393,20 @@
             if (!text || running) return;
             say('');
             send.disabled = true;
+            // Nothing is typed while the Mac decides whether it takes the message, so nothing typed is lost with it.
+            box.disabled = true;
             const request = newID();
             let turn;
             try { turn = await ask('chat_send', { binder: id, request_id: request, text }); }
-            catch (error) { if (mine === view) { say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message); send.disabled = false; } return; }
+            catch (error) {
+                box.disabled = false;
+                if (mine === view) { say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message); send.disabled = false; }
+                return;
+            }
+            if (messages.get(id) === box.value) messages.delete(id);
             if (mine !== view) return;
             box.value = '';
+            box.disabled = false;
             const node = add(turn);
             toBottom();
             follow(node, turn);
@@ -426,18 +450,39 @@
             flash ? h('div', { class: 'flash' + (flash.problem ? ' problem' : '') }, h('span', { text: flash.line })) : null,
             list.length ? null : h('p', { class: 'note', text: 'No card is waiting in this binder.' }),
             list.map((card) => {
-                const kind = card.review && card.review.kind;
-                const yes = kind === 'rule' ? ['accept_rule', 'Accept rule', 'Accepted the rule.']
-                    : kind === 'suggestion' ? ['send_suggestion', 'Send', 'Sent the suggestion.'] : ['approve', 'Approve', 'Approved.'];
+                const review = card.review || {};
+                // A suggestion is sent from the Mac: sending may first make the binder it goes to.
+                const yes = review.kind === 'rule' ? ['accept_rule', 'Accept rule', 'Accepted the rule.']
+                    : review.kind === 'suggestion' ? null : ['approve', 'Approve', 'Approved.'];
                 return h('div', { class: 'card' },
                     h('div', { class: 'title', text: card.title }),
                     (card.lines || []).length ? h('ul', {}, card.lines.map((line) => h('li', { text: line }))) : null,
+                    details(review),
                     (card.notes || []).map((note) => h('p', { class: 'notes', text: note })),
+                    (review.warnings || []).map((warning) => h('p', { class: 'notes warning', text: warning })),
                     card.verified ? null : h('p', { class: 'notes', text: 'Not written by Sprava, so it can only be rejected.' }),
+                    card.verified && !yes ? h('p', { class: 'notes', text: 'Send this one from Sprava on the Mac.' }) : null,
                     h('div', { class: 'choices' },
-                        card.verified ? h('button', { class: 'main', text: yes[1], onclick: decide(yes[0], card, yes[2]) }) : null,
+                        card.verified && yes ? h('button', { class: 'main', text: yes[1], onclick: decide(yes[0], card, yes[2]) }) : null,
                         h('button', { text: 'Reject', onclick: decide('reject', card, 'Rejected.') })));
             }));
+    }
+
+    // What a card would add, replace or carry out of the Mac, whole and as text: a rule, the learned rules, a
+    // suggestion, an email draft. The button under it acts on exactly this.
+    function details(review) {
+        const quote = (label, text) => (typeof text === 'string' && text
+            ? h('div', { class: 'quoted' }, h('div', { class: 'label', text: label }), h('p', { text })) : null);
+        const lines = (label, list) => quote(label, (Array.isArray(list) ? list : []).filter((line) => typeof line === 'string').join('\n'));
+        if (review.rule) return [quote('Rule', review.rule.text), quote('Why', review.rule.reason)];
+        if (review.rules) return [lines('Learned rules now', review.rules.now), lines('Would become', review.rules.proposed), quote('Why', review.rules.reason)];
+        if (review.suggestion) return [quote('Suggestion', review.suggestion.title), quote('Text', review.suggestion.text)];
+        if (review.draft) {
+            const attached = (review.draft.attachments || []).map((file) => file.name + (file.private ? ' (private)' : ''));
+            return [lines('To', review.draft.to), lines('Cc', review.draft.cc), quote('Subject', review.draft.subject),
+                quote('Message', review.draft.body), lines('Attached', attached)];
+        }
+        return [quote('Summary', review.summary)];
     }
 
     // ---- Signing in, and which view the address names ----

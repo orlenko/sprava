@@ -40,15 +40,19 @@ public final class RemoteRuntime: @unchecked Sendable {
     private let commands: RemoteCommands
     private let refusals: RemoteRefusals
     private let log: @Sendable (String) -> Void
+    /// How long after the port could not be taken it is tried again.
+    private let retryEvery: TimeInterval
     // Under `lock`.
     private var server: RemoteServer?
     private var door: RemoteDoor?
     private var problem: String?
+    private var retrying = false, stopped = false
 
     /// `route` is the runtime's routing of one app request, without a log line of its own: a remote request is
     /// logged here, by a name from the list (`RemoteCommands.logName`).
-    public init(support: URL, pages: [String: RemoteDoor.Page], log: @escaping @Sendable (String) -> Void,
+    public init(support: URL, pages: [String: RemoteDoor.Page], retryEvery: TimeInterval = 15, log: @escaping @Sendable (String) -> Void,
                 route: @escaping @Sendable (String) async -> String) {
+        self.retryEvery = retryEvery
         url = support.appendingPathComponent("remote/settings.json")
         devices = RemoteDevices(support: support)
         self.pages = pages
@@ -64,12 +68,30 @@ public final class RemoteRuntime: @unchecked Sendable {
     /// At the runtime's start: listens when the person had remote access on.
     public func start() {
         lock.withLock {
+            stopped = false
             guard let settings = try? settings() else { problem = Self.unreadable; log("remote failed reason=settings"); return }
             listen(settings)
         }
     }
 
-    public func stop() { lock.withLock { close() } }
+    public func stop() { lock.withLock { stopped = true; close() } }
+
+    /// A port that could not be taken is tried again until it can be, or until the person turns remote access off
+    /// or moves it. At an update the runtime that is leaving may still hold the port when this one starts, and the
+    /// person who is away from the Mac has no other way back in. Under `lock`.
+    private func retryLater() {
+        guard !retrying, !stopped else { return }
+        retrying = true
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + retryEvery) { [weak self] in
+            guard let self else { return }
+            self.lock.withLock {
+                self.retrying = false
+                guard !self.stopped, self.server == nil, self.problem == Self.portTaken,
+                      let settings = try? self.settings(), settings.enabled else { return }
+                self.listen(settings)
+            }
+        }
+    }
 
     /// The port the listener holds now; nil when it does not listen.
     var listeningPort: UInt16? { lock.withLock { server?.port } }
@@ -86,6 +108,7 @@ public final class RemoteRuntime: @unchecked Sendable {
     /// Makes the listener match `settings`: started, stopped, moved to another port, or given the new names. A
     /// listener already on the right port is kept, so a change of the names never loses the port. Under `lock`.
     private func listen(_ settings: Settings) {
+        let wasTaken = problem == Self.portTaken
         problem = nil
         guard settings.enabled else { close(); return }
         guard let gate = RemoteGate(authority: settings.authority, login: settings.login) else {
@@ -117,7 +140,9 @@ public final class RemoteRuntime: @unchecked Sendable {
             log("remote listening port=\(started.port)")
         } catch {
             problem = Self.portTaken
-            log("remote failed reason=port")
+            // Said once, however many times it is tried again.
+            if !wasTaken { log("remote failed reason=port") }
+            retryLater()
         }
     }
 
