@@ -14,7 +14,7 @@ import Testing
         return JSONWriter.compact(.obj(fields))
     }
     private func model(_ runtime: StandInRuntime, tailscale: Data? = nil) -> RemoteSettings {
-        RemoteSettings(client: runtime.client, tailscale: { tailscale }, command: "/Applications/Invented.app/Contents/MacOS/Tailscale")
+        RemoteSettings(client: runtime.client, tailscale: { tailscale }, command: { "/Applications/Invented.app/Contents/MacOS/Tailscale" })
     }
 
     @Test func turningItOnSendsTheNamesAsTypedAndShowsWhatTheRuntimeSaved() async {
@@ -62,9 +62,41 @@ import Testing
         #expect(taken.stateLine == "On, but not listening." && taken.problem == "The port is taken.")
     }
 
+    /// An answer that arrives after the person typed on leaves what they typed: it was neither sent nor saved.
+    @Test func whatIsTypedWhileTheRuntimeAnswersIsKept() async {
+        let runtime = StandInRuntime()
+        var remote: RemoteSettings!
+        runtime.answers["remote_status"] = { [self] _ in
+            remote.login = "typed-early@invented.example"
+            return status(enabled: false, listening: false, authority: "mac.invented.example", login: "saved@invented.example")
+        }
+        runtime.answers["remote_configure"] = { [self] _ in
+            remote.login = "typed-later@invented.example"
+            return status(enabled: true, listening: true, authority: "mac.invented.example", login: "typed-early@invented.example")
+        }
+        runtime.answers["remote_remove_device"] = { [self] _ in
+            remote.authority = "other.invented.example"
+            return status(enabled: true, listening: true, authority: "mac.invented.example", login: "typed-early@invented.example")
+        }
+        remote = model(runtime)
+        // Before the first answer.
+        await remote.load()
+        #expect(remote.login == "typed-early@invented.example" && remote.authority == "mac.invented.example" && remote.enabled == false && remote.edited)
+        // While Save or Turn On is answered: what was sent is saved, what was typed since stays and shows as an edit.
+        await remote.turnOn()
+        #expect(runtime.sent.last?["login"] == .str("typed-early@invented.example"))
+        #expect(remote.login == "typed-later@invented.example" && remote.enabled == true && remote.edited)
+        // While a device is removed.
+        remote.login = "typed-early@invented.example"
+        #expect(!remote.edited)
+        await remote.remove(.init(id: "d1", name: "Invented phone", lastUsed: nil))
+        #expect(remote.authority == "other.invented.example" && remote.edited)
+    }
+
     @Test func theNamesComeFromTailscaleWhenItAnswers() async {
         let runtime = StandInRuntime()
-        let json = #"{"Self":{"DNSName":"Mac.Invented-Tailnet.ts.net.","UserID":4242},"User":{"17":{"LoginName":"other@invented.example"},"4242":{"LoginName":"Person@Invented.Example"}}}"#
+        // An id longer than a number that survives arithmetic: it is read as written.
+        let json = #"{"Self":{"DNSName":"Mac.Invented-Tailnet.ts.net.","UserID":98765432109876543210},"User":{"17":{"LoginName":"other@invented.example"},"98765432109876543210":{"LoginName":"Person@Invented.Example"}}}"#
         let remote = model(runtime, tailscale: Data(json.utf8))
         await remote.fillFromTailscale()
         #expect(remote.authority == "mac.invented-tailnet.ts.net" && remote.login == "person@invented.example" && remote.message == nil)

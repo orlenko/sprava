@@ -36,13 +36,13 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     let client: RuntimeClient
     private let tailscale: @Sendable () async -> Data?
     /// The Tailscale command as Terminal can run it here: its full path, since the app from the App Store or the
-    /// site puts no `tailscale` on the shell's path.
-    private let command: String
+    /// site puts no `tailscale` on the shell's path. Looked up when shown, so one installed since is found.
+    private let command: @Sendable () -> String
 
     static let defaultPort = 4780
 
     init(client: RuntimeClient = RuntimeClient(), tailscale: @escaping @Sendable () async -> Data? = RemoteSettings.tailscaleStatus,
-         command: String = RemoteSettings.tailscalePath() ?? "tailscale") {
+         command: @escaping @Sendable () -> String = { RemoteSettings.tailscalePath() ?? "tailscale" }) {
         self.client = client; self.tailscale = tailscale; self.command = command
         client.clearsNotRunning(self)
     }
@@ -58,18 +58,27 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     var edited: Bool { Self.trimmed(authority) != saved.authority || Self.trimmed(login) != saved.login || Self.trimmed(port) != saved.port }
     var complete: Bool { !Self.trimmed(authority).isEmpty && !Self.trimmed(login).isEmpty && Int(Self.trimmed(port)) != nil }
     /// The command the person runs once, which publishes the port inside their tailnet with HTTPS.
-    var serveCommand: String { "\(command) serve --bg \(saved.port)" }
+    var serveCommand: String { "\(command()) serve --bg \(saved.port)" }
     var address: String { "https://\(saved.authority)" }
 
     static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func read(_ reply: JSONObject, fields: Bool) {
+    private typealias Fields = (authority: String, login: String, port: String)
+    private var fields: Fields { (authority, login, port) }
+
+    /// Takes the runtime's answer. A field takes what the runtime saved only when it still holds what it held when
+    /// the runtime was asked (`asked`): words typed while it answered are neither sent nor saved, so they stay.
+    private func read(_ reply: JSONObject, replacing asked: Fields?) {
         enabled = reply["enabled"] == .bool(true)
         listening = reply["listening"] == .bool(true)
         problem = reply["problem"]?.stringValue
         let port = reply["port"]?.numberValue?.safeInteger.map { String($0) } ?? String(Self.defaultPort)
         saved = (reply["authority"]?.stringValue ?? "", reply["login"]?.stringValue ?? "", port)
-        if fields { (authority, login, self.port) = saved }
+        if let asked {
+            if authority == asked.authority { authority = saved.authority }
+            if login == asked.login { login = saved.login }
+            if self.port == asked.port { self.port = saved.port }
+        }
         devices = (reply["devices"]?.arrayValue ?? []).compactMap { d in
             guard let id = d["id"]?.stringValue, let name = d["name"]?.stringValue else { return nil }
             return Device(id: id, name: name.isEmpty ? "A device" : name, lastUsed: ISOTime.date(d["last_used"]?.stringValue))
@@ -77,9 +86,11 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     }
 
     func load() async {
+        // Fields the person is editing are left alone by a reload, also ones typed before the first answer.
+        let asked = fields
+        let untouched = enabled == nil ? asked == ("", "", String(Self.defaultPort)) : !edited
         do {
-            // Fields the person is editing are left alone by a reload.
-            read(try await client.global("remote_status", timeout: 5), fields: enabled == nil || !edited)
+            read(try await client.global("remote_status", timeout: 5), replacing: untouched ? asked : nil)
             message = nil
         } catch { readFailed(PhoneSettings.plain(error, "Remote access could not be read. Try again in a moment."), error) }
     }
@@ -97,8 +108,9 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     private func configure(_ fields: [(String, JSONValue)]) async {
         guard !busy else { return }
         busy = true; defer { busy = false }
+        let asked = self.fields
         do {
-            read(try await client.global("remote_configure", fields, timeout: 15), fields: true)
+            read(try await client.global("remote_configure", fields, timeout: 15), replacing: asked)
             message = nil
         } catch { message = PhoneSettings.plain(error, "Remote access could not be changed. Try again in a moment.") }
     }
@@ -119,8 +131,9 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     nonisolated static func names(inStatus data: Data) -> (authority: String, login: String)? {
         guard let parsed = try? JSONParser.parse(data), case .object(let status) = parsed.value,
               var name = status["Self"]?["DNSName"]?.stringValue, !name.isEmpty,
-              let user = status["Self"]?["UserID"]?.numberValue?.safeInteger,
-              let login = status["User"]?[String(user)]?["LoginName"]?.stringValue, !login.isEmpty else { return nil }
+              // The id as it is written: Tailscale's ids are long numbers, and only its digits name the user's entry.
+              let user = status["Self"]?["UserID"]?.numberValue?.text, !user.isEmpty, user.allSatisfy(\.isNumber),
+              let login = status["User"]?[user]?["LoginName"]?.stringValue, !login.isEmpty else { return nil }
         while name.hasSuffix(".") { name.removeLast() }
         return (name.lowercased(), login.lowercased())
     }
@@ -144,7 +157,9 @@ final class RemoteSettings: ObservableObject, RuntimePage {
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
                 guard (try? process.run()) != nil else { continuation.resume(returning: nil); return }
+                // Ended after ten seconds, and killed if it ignores that, so the page never waits on it for good.
                 DispatchQueue.global().asyncAfter(deadline: .now() + 10) { if process.isRunning { process.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 12) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 continuation.resume(returning: process.terminationStatus == 0 ? data : nil)
@@ -176,7 +191,7 @@ final class RemoteSettings: ObservableObject, RuntimePage {
         guard !busy else { return }
         busy = true; defer { busy = false }
         do {
-            read(try await client.global("remote_remove_device", [("id", .str(device.id))], timeout: 15), fields: !edited)
+            read(try await client.global("remote_remove_device", [("id", .str(device.id))], timeout: 15), replacing: edited ? nil : self.fields)
             message = nil
         } catch { message = PhoneSettings.plain(error, "The device could not be removed. Try again in a moment.") }
     }

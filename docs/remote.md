@@ -101,7 +101,7 @@ new reads: the app takes them from disk in its own process today.
 - **Only the commands the pages use are answered**; every other command is refused by name. Through `apply`, only
   the to-do ops the pages send: `add_item`, `edit_item`, `update_item`, `set_status`, `complete`, `drop`,
   `reopen`. What a binder discloses to the hub, its settings and its documents are not changed from a page in
-  this step.
+  this step, except by undoing a change that was made (`undo`, `chat_undo`), as Undo does in the app.
 - Commands that carry one of Sprava's stored secrets (the Claude sign-in, the mail password, the backup key) are
   never on that list, at any step.
 - A command's own error text is passed on as the app shows it; a refusal by the server itself is a fixed line.

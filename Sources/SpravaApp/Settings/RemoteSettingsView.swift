@@ -47,6 +47,8 @@ struct RemoteSettingsView: View {
                 TextField("Your Tailscale login", text: $model.login, prompt: Text("you@example.org"))
                 TextField("Port on this Mac", text: $model.port)
             }
+            // Closed while a change is on its way to the runtime, so nothing is typed that it would not carry.
+            .disabled(model.busy)
             HStack {
                 Button("Fill In from Tailscale") { Task { await model.fillFromTailscale() } }.disabled(model.busy)
                 if model.enabled == true {
