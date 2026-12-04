@@ -14,7 +14,7 @@ Sprava keeps one binder per episode of a person's life: an estate to settle, a r
 
 The software has five parts.
 
-- The app. A window with a shelf of binders, a Now page for each binder, a review queue of proposed changes, a Today page across binders, and a Health page that shows whether the background work is running.
+- The app. A window with a shelf of binders, a Now page for each binder, a review queue of proposed changes, a Today page across binders, a Briefs page across binders, and a Health page that shows whether the background work is running.
 - The runtime. One background program that macOS starts at login and restarts if it stops. It watches for new material, checks deadlines, keeps backups and search indexes, serves outside AI tools, and runs the clerk. Every change it makes to a binder passes through the transaction guard, the code that checks a change against the format's rules before writing it.
 - The clerk. Apple's on-device language model (decisions.md P3). It reads one capture at a time, splits it into items, pulls out dates, amounts and names, and guesses which binder each item belongs to. It never changes anything. It proposes, and the person decides. In a binder connected to Claude with intake shared, Claude reads each intake document in its place, and the clerk is the fallback (decisions.md D40).
 - The brain. Optional (decisions.md P1). Any AI tool that speaks MCP (the Model Context Protocol, an open standard for connecting AI tools to data) can read the binders the person allows and propose changes. Nothing a brain says is applied until the person approves it in the app.
