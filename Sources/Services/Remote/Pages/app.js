@@ -1,5 +1,5 @@
-// The remote pages (docs/remote.md sections 3 and 4): what is open in every binder, the binders, a binder's to-dos,
-// its conversation with Claude and the cards that wait. Everything goes to the Mac as a JSON POST from this page, by `fetch`: with the door's
+// The remote pages (docs/remote.md sections 3 and 4): what is open in every binder, the briefs, the binders, a
+// binder's to-dos, its conversation with Claude, the cards that wait and its documents. Everything goes to the Mac as a JSON POST from this page, by `fetch`: with the door's
 // `no-referrer` policy a form would name its origin as `null` and be refused.
 //
 // A binder is named by the id the Mac gives it (b1, b2, ...); no folder path is ever in this page's address.
@@ -183,7 +183,7 @@ function placeChoices(contexts, picked) {
     // The top of the two pages that are about every binder.
     function home(tab) {
         const link = (key, words) => h('a', { href: '#/' + key, class: tab === key ? 'here' : null, text: words });
-        return h('div', { class: 'head' }, h('h1', { text: 'Sprava' }), h('div', { class: 'tabs home' }, link('', 'To-dos'), link('binders', 'Binders')));
+        return h('div', { class: 'head' }, h('h1', { text: 'Sprava' }), h('div', { class: 'tabs home' }, link('', 'To-dos'), link('briefs', 'Briefs'), link('binders', 'Binders')));
     }
 
     function shelfNotes(answer) {
@@ -209,7 +209,7 @@ function placeChoices(contexts, picked) {
                 h('a', { class: 'name', href: '#/' + binder.id, text: binder.name }),
                 binder.description ? h('div', { class: 'about', text: binder.description }) : null,
                 chips.length ? h('div', { class: 'chips' }, chips) : null,
-                h('div', { class: 'parts' }, part('', 'To-dos'), part('talk', 'Talk'), part('cards', 'Cards'))));
+                h('div', { class: 'parts' }, part('', 'To-dos'), part('talk', 'Talk'), part('cards', 'Cards'), part('docs', 'Docs'))));
         });
         show(home('binders'),
             rows.length ? h('ul', { class: 'list' }, rows) : h('p', { class: 'note', text: 'No binders are on the shelf yet.' }),
@@ -249,7 +249,7 @@ function placeChoices(contexts, picked) {
         const link = (key, words) => h('a', { href: '#/' + id + (key ? '/' + key : ''), class: tab === key ? 'here' : null, text: words });
         return h('div', { class: 'bar' },
             h('div', { class: 'top' }, h('a', { href: '#/binders', text: '‹ Binders' }), h('h2', { text: name || '' })),
-            h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards')));
+            h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards'), link('docs', 'Docs')));
     }
 
     // ---- To-dos ----
@@ -494,10 +494,29 @@ function placeChoices(contexts, picked) {
                 out.append(h('pre', { text: code.join('\n') }));
                 continue;
             }
-            const heading = /^#{1,6}\s+(.*)$/.exec(line);
+            const heading = /^(#{1,6})\s+(.*)$/.exec(line);
             const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
             const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-            if (heading) { flush(); list = null; out.append(h('h4', {}, inline(heading[1]))); continue; }
+            if (heading) { flush(); list = null; out.append(h(heading[1].length < 3 ? 'h4' : 'h5', {}, inline(heading[2]))); continue; }
+            if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flush(); list = null; out.append(h('hr', {})); continue; }
+            if (line.startsWith('>')) {
+                flush(); list = null;
+                const quoted = [];
+                for (; i < lines.length && lines[i].startsWith('>'); i += 1) quoted.push(lines[i].replace(/^>\s?/, ''));
+                i -= 1;
+                out.append(h('blockquote', {}, inline(quoted.join('\n'))));
+                continue;
+            }
+            // A table: a row of cells, then the row of dashes under its heads.
+            if (line.trim().startsWith('|') && /^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] || '')) {
+                flush(); list = null;
+                const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+                const table = h('table', {}, h('tr', {}, cells(line).map((cell) => h('th', {}, inline(cell)))));
+                for (i += 2; i < lines.length && lines[i].trim().startsWith('|'); i += 1) table.append(h('tr', {}, cells(lines[i]).map((cell) => h('td', {}, inline(cell)))));
+                i -= 1;
+                out.append(h('div', { class: 'scroll' }, table));
+                continue;
+            }
             if (bullet || numbered) {
                 flush();
                 const tag = bullet ? 'UL' : 'OL';
@@ -514,13 +533,19 @@ function placeChoices(contexts, picked) {
 
     function inline(text) {
         const nodes = [];
-        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)/g;
+        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(?<![\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
         let last = 0, match;
         while ((match = pattern.exec(text)) !== null) {
             if (match.index > last) nodes.push(text.slice(last, match.index));
             if (match[1] !== undefined) nodes.push(h('code', { text: match[1] }));
             else if (match[2] !== undefined) nodes.push(h('strong', { text: match[2] }));
-            else nodes.push(h('a', { href: match[4] || match[5], rel: 'noreferrer noopener', target: '_blank', text: match[3] || match[5] }));
+            else if (match[6] !== undefined) nodes.push(h('em', { text: match[6] }));
+            else {
+                // A full stop or a comma after a bare address ends the sentence, not the address.
+                const bare = match[5] === undefined ? '' : match[5].replace(/[.,;:!?]+$/, '');
+                if (match[5] !== undefined) pattern.lastIndex -= match[5].length - bare.length;
+                nodes.push(h('a', { href: match[4] || bare, rel: 'noreferrer noopener', target: '_blank', text: match[3] || bare }));
+            }
             last = pattern.lastIndex;
         }
         if (last < text.length) nodes.push(text.slice(last));
@@ -788,6 +813,95 @@ function placeChoices(contexts, picked) {
         return [quote('Summary', review.summary)];
     }
 
+    // ---- Briefs, and a binder's documents ----
+
+    function ago(text, today) {
+        const then = day(text), now = day(today);
+        if (!then || !now) return '';
+        const days = Math.round((now - then) / 86400000);
+        return days === 0 ? 'today' : days === 1 ? 'yesterday' : days === -1 ? 'tomorrow' : days > 1 ? days + ' days ago' : 'in ' + (-days) + ' days';
+    }
+    function size(bytes) { return bytes < 1024 ? bytes + ' bytes' : Math.max(1, Math.round(bytes / 1024)) + ' KB'; }
+    const hue = (id) => Number(String(id).slice(1)) % 6 || 0;
+
+    async function briefs(mine) {
+        let state;
+        try { state = await ask('briefs'); } catch (error) { if (mine === view) show(home('briefs'), failure(error)); return; }
+        if (mine !== view) return;
+        const names = new Map((state.binders || []).map((binder) => [binder.id, binder.name]));
+        const all = state.briefs || [];
+        const list = h('div', {});
+        const card = (brief) => h('a', { class: 'card brief', href: '#/' + brief.binder + '/doc/' + brief.ref },
+            h('div', { class: 'chips' },
+                h('span', { class: 'chip hue' + hue(brief.binder), text: names.get(brief.binder) || '' }),
+                brief.kind ? h('span', { class: 'chip', text: brief.kind }) : null,
+                brief.day ? h('span', { class: 'chip', text: brief.day + ' · ' + ago(brief.day, state.today) }) : null),
+            h('div', { class: 'title', text: brief.title }),
+            brief.summary ? h('p', { class: 'notes', text: brief.summary }) : null,
+            h('div', { class: 'small', text: size(brief.bytes) + (brief.written ? ' · written ' + brief.written : '') }));
+        const draw = (query) => {
+            const words = fold(query).split(/\s+/).filter(Boolean);
+            const shown = all.filter((brief) => {
+                const hay = fold([brief.title, brief.summary, brief.kind, names.get(brief.binder), brief.day].filter(Boolean).join('\n'));
+                return words.every((word) => hay.includes(word));
+            });
+            const current = shown.filter((brief) => brief.current), earlier = shown.filter((brief) => !brief.current);
+            list.replaceChildren(
+                h('h3', { text: 'Current · ' + current.length }),
+                ...(current.length ? current.map(card) : [h('p', { class: 'note', text: all.length ? 'Nothing current.' : 'No briefs yet. Ask a binder’s Claude for one, and it is listed here.' })]),
+                ...(earlier.length ? [h('h3', { text: 'Earlier · ' + earlier.length }), ...earlier.map(card)] : []));
+        };
+        const search = h('input', { type: 'text', placeholder: 'Find a brief', 'aria-label': 'Find a brief', autocomplete: 'off', oninput: (event) => draw(event.target.value) });
+        draw('');
+        show(home('briefs'), search, list,
+            state.more > 0 ? h('p', { class: 'note', text: state.more + ' older briefs are in their binders’ documents.' }) : null,
+            shelfNotes(state));
+    }
+
+    async function docs(id, mine) {
+        let state, answer;
+        try { [state, answer] = await Promise.all([ask('binder', { binder: id }), ask('documents', { binder: id })]); }
+        catch (error) { if (mine === view) show(bar(id, '', 'docs', 0), failure(error)); return; }
+        if (mine !== view) return;
+        const all = answer.documents || [];
+        const list = h('div', {});
+        const row = (one) => {
+            const inside = [h('div', { class: 'title', text: one.title }),
+                h('div', { class: 'about', text: [one.kind, one.date ? dayWords(one.date) : null, one.path].filter(Boolean).join(' · ') })];
+            // What is not text is read on the Mac for now.
+            return h('li', {}, one.text ? h('a', { class: 'row doc', href: '#/' + id + '/doc/' + one.ref }, inside) : h('div', { class: 'row doc' }, inside));
+        };
+        const draw = (query) => {
+            const words = fold(query).split(/\s+/).filter(Boolean);
+            const shown = all.filter((one) => {
+                const hay = fold([one.title, one.kind, one.path, one.date, one.id].filter(Boolean).join('\n'));
+                return words.every((word) => hay.includes(word));
+            });
+            list.replaceChildren(shown.length ? h('ul', { class: 'list' }, shown.map(row))
+                : h('p', { class: 'note', text: all.length ? 'No document matches.' : 'This binder has no documents yet.' }));
+        };
+        const search = h('input', { type: 'text', placeholder: 'Find a document', 'aria-label': 'Find a document', autocomplete: 'off', oninput: (event) => draw(event.target.value) });
+        draw('');
+        show(bar(id, state.name, 'docs', state.cards),
+            all.length ? h('div', { class: 'filters' }, search) : null,
+            all.some((one) => !one.text) ? h('p', { class: 'note', text: 'Documents that are text open here. The others are read on the Mac.' }) : null,
+            list,
+            answer.more > 0 ? h('p', { class: 'note', text: answer.more + ' older documents are not listed here.' }) : null);
+    }
+
+    async function reader(id, ref, mine) {
+        const top = (name) => h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/' + id + '/docs', text: '‹ Docs' }), h('h2', { text: name || '' })));
+        show(top(''), h('p', { class: 'note', text: 'Loading…' }));
+        let one;
+        try { one = await ask('document', { binder: id, document: ref }); } catch (error) { if (mine === view) show(top(''), failure(error)); return; }
+        if (mine !== view) return;
+        const plain = /\.(txt|text)$/i.test(one.path || '');
+        show(top(one.name),
+            h('h1', { class: 'doc', text: one.title }),
+            h('div', { class: 'small', text: [one.kind, one.date ? dayWords(one.date) : null, one.written ? 'written ' + one.written : null].filter(Boolean).join(' · ') }),
+            plain ? h('pre', { class: 'plain', text: one.body }) : prose(one.body));
+    }
+
     // ---- Signing in, and which view the address names ----
 
     // The key the Mac showed once is in the link's fragment, which a browser sends to no server. It is taken out of
@@ -807,15 +921,18 @@ function placeChoices(contexts, picked) {
         view += 1;
         const mine = view;
         window.scrollTo(0, 0);
-        const match = /^#\/(b[1-9][0-9]{0,8})(?:\/(talk|cards))?$/.exec(location.hash);
+        const match = /^#\/(b[1-9][0-9]{0,8})(?:\/(talk|cards|docs|doc\/([0-9a-f]{16})))?$/.exec(location.hash);
         // The page of every binder's to-dos has room for a to-do's chips beside its title on a wide screen.
-        app.classList.toggle('wide', !match && location.hash !== '#/device' && location.hash !== '#/binders');
+        app.classList.toggle('wide', !match && location.hash !== '#/device' && location.hash !== '#/binders' && location.hash !== '#/briefs');
         if (location.hash === '#/device') { anotherDevice(mine); return; }
         if (location.hash === '#/binders') { binders(mine); return; }
+        if (location.hash === '#/briefs') { show(home('briefs'), h('p', { class: 'note', text: 'Loading…' })); briefs(mine); return; }
+        if (match && match[3]) { reader(match[1], match[3], mine); return; }
         if (!match) { show(home(''), h('p', { class: 'note', text: 'Loading…' })); board(mine); return; }
         show(bar(match[1], '', match[2] || '', 0), h('p', { class: 'note', text: 'Loading…' }));
         if (match[2] === 'talk') talk(match[1], mine);
         else if (match[2] === 'cards') cards(match[1], mine);
+        else if (match[2] === 'docs') docs(match[1], mine);
         else todos(match[1], mine);
     }
 

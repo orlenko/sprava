@@ -3,8 +3,8 @@ import SpravaKit
 
 /// What a device that is let in may ask (docs/remote.md section 4): the reads of `RemoteReads`, and the commands
 /// the pages use, which go through the routing the app's own requests take. Every other command is refused by name,
-/// so a page reaches the conversation, the cards and the to-dos, and nothing else the runtime answers: no setting,
-/// no sign-in, no backup, none of Sprava's stored secrets.
+/// so a page reaches the conversation, the cards, the to-dos and the documents that are text, and nothing else
+/// the runtime answers: no setting, no sign-in, no backup, none of Sprava's stored secrets.
 ///
 /// A request names its binder by id. The id is resolved here against the shelf, and the folder's path is put in its
 /// place for the runtime; a path a page sends is never used.
@@ -19,7 +19,7 @@ public struct RemoteCommands: Sendable {
         "apply", "undo", "history",
     ]
     /// The reads answered here, off the runtime's queue.
-    public static let reads: Set<String> = ["binders", "binder", "todos"]
+    public static let reads: Set<String> = ["binders", "binder", "todos", "briefs", "documents", "document"]
     /// A code that signs in one more device, also answered here. A device that is let in can do what the person
     /// can (docs/remote.md section 3), so it can let in another of theirs: the laptop at work, from the phone, with
     /// nobody at the Mac.
@@ -48,14 +48,21 @@ public struct RemoteCommands: Sendable {
     static let unknownCommand = refusal("This page cannot do that.")
     static let unknownBinder = refusal("This binder is not on the Mac's shelf now. Reload the list.")
     static let notATodoChange = refusal("Only to-dos can be changed from this page.")
+    static let unknownDocument = refusal("This document cannot be shown here: it was moved or removed, or it is not text.")
 
     /// The answer to one request of a signed-in device, as the text of a JSON object.
     public func ask(_ request: JSONObject) async -> String {
         guard case .string(let command)? = request["command"] else { return Self.unknownCommand }
-        if command == "binders" || command == "todos" {
-            var answer = command == "todos" ? RemoteReads.todos(support: support, now: now()) : RemoteReads.binders(support: support, now: now())
+        func answered(_ answer: JSONObject) -> String {
+            var answer = answer
             answer.set("ok", .bool(true))
             return JSONWriter.compact(.object(answer))
+        }
+        switch command {
+        case "binders": return answered(RemoteReads.binders(support: support, now: now()))
+        case "todos": return answered(RemoteReads.todos(support: support, now: now()))
+        case "briefs": return answered(RemoteDocuments.briefs(support: support, now: now()))
+        default: break
         }
         if command == Self.newDevice {
             guard case .string(let name)? = request["name"] else { return Self.unknownCommand }
@@ -66,12 +73,16 @@ public struct RemoteCommands: Sendable {
             return JSONWriter.compact(.obj([("ok", .bool(true)), ("code", .str(RemoteDevices.shown(key))),
                                             ("expires", .str(ISOTime.string(now().addingTimeInterval(RemoteDevices.keyLife))))]))
         }
-        guard Self.forwarded.contains(command) || command == "binder" else { return Self.unknownCommand }
+        guard Self.forwarded.contains(command) || Self.reads.contains(command) else { return Self.unknownCommand }
         guard case .string(let id)? = request["binder"] else { return Self.unknownBinder }
-        if command == "binder" {
-            guard var answer = RemoteReads.binder(id, support: support, now: now()) else { return Self.unknownBinder }
-            answer.set("ok", .bool(true))
-            return JSONWriter.compact(.object(answer))
+        switch command {
+        case "binder": return RemoteReads.binder(id, support: support, now: now()).map(answered) ?? Self.unknownBinder
+        case "documents": return RemoteDocuments.documents(id, support: support).map(answered) ?? Self.unknownBinder
+        case "document":
+            guard RemoteReads.folder(of: id, support: support) != nil else { return Self.unknownBinder }
+            guard case .string(let ref)? = request["document"] else { return Self.unknownDocument }
+            return RemoteDocuments.document(id, ref: ref, support: support).map(answered) ?? Self.unknownDocument
+        default: break
         }
         guard let folder = RemoteReads.folder(of: id, support: support) else { return Self.unknownBinder }
         if command == "apply" {

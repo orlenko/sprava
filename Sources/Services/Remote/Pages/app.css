@@ -127,6 +127,13 @@ button.group .count { font-weight: 400; }
 .reply { padding: 10px 2px 0; overflow-wrap: anywhere; }
 .reply h4 { margin: 12px 0 4px; font-size: 17px; }
 .reply ul, .reply ol { margin: 0 0 10px; padding-left: 22px; }
+.reply h5 { margin: 10px 0 4px; font-size: 16px; }
+.reply em { font-style: italic; }
+.reply hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.reply blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--muted); white-space: pre-wrap; }
+.reply .scroll { overflow-x: auto; margin: 0 0 10px; }
+.reply table { border-collapse: collapse; font-size: 15px; }
+.reply th, .reply td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .reply code, .reply pre { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); border-radius: 5px; }
 .reply code { padding: 1px 4px; }
 .reply pre { padding: 10px; overflow-x: auto; white-space: pre; }
@@ -142,6 +149,16 @@ button.group .count { font-weight: 400; }
 .composer textarea { flex: 1; max-height: 40vh; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
 .card .title { font-weight: 600; overflow-wrap: anywhere; }
+a.card.brief { display: block; text-decoration: none; color: inherit; }
+a.card.brief .chips { margin: 0 0 8px; }
+a.card.brief .title { font-size: 19px; }
+a.card.brief .notes { margin: 4px 0 6px; }
+.small { color: var(--muted); font-size: 14px; }
+a.row.doc { text-decoration: none; color: inherit; }
+a.row.doc .title { color: var(--accent); }
+.row.doc .about { overflow-wrap: anywhere; }
+h1.doc { margin: 14px 0 4px; overflow-wrap: anywhere; }
+pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 12px 0; }
 .card ul { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 .card .notes { color: var(--muted); font-size: 15px; }
 .card .notes.warning { color: var(--warn); }
