@@ -82,6 +82,22 @@ import Testing
         func move(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
     }
 
+    /// A remote page's poll only learns that a tool waits (docs/remote.md section 4): the request is left for the
+    /// app's window, and with none open the tool is told so in its usual time, not the longer one of a request the
+    /// app took.
+    @Test func learningThatACallWaitsTakesNothingFromIt() async throws {
+        let hand = Hand()
+        let browser = ClaudeBrowser(pickup: 20, doing: 120, absent: 60, now: { hand.now })
+        #expect(!browser.waits)
+        let call = Call(browser, "browser_text")
+        for _ in 0..<3000 where !browser.waits { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(browser.waits && call.answer == nil)
+        hand.move(21)
+        let answer = try #require(try await call.wait())
+        #expect(answer.refused && answer.content["message"] == .str(ClaudeBrowser.closed))
+        #expect(!browser.waits)
+    }
+
     // A call waits on the thread that watches the session's process. A wait nothing could end left that thread, and
     // with it a disconnect that waits for the turn, stuck until the runtime restarted.
     @Test func aWaitForThePersonEndsWhenTheTurnIsStopped() async throws {

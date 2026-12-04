@@ -110,6 +110,12 @@ final class ClaudeBrowser: @unchecked Sendable {
         return held[index].request
     }
 
+    /// Whether a tool call waits for the app. Asking takes nothing: the call's times run as if nobody had asked.
+    var waits: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return held.contains { $0.result == nil }
+    }
+
     /// The app's result for the request with `id`; false when it is no longer waited for.
     @discardableResult
     func finish(_ id: UUID, _ result: JSONObject) -> Bool {
