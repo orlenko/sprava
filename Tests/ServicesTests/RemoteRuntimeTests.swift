@@ -28,7 +28,7 @@ import Testing
     var runtime: RemoteRuntime {
         let record = record
         let pages = ["/index.html": RemoteDoor.Page(type: "text/html; charset=utf-8", body: Data("<p>invented page</p>".utf8))]
-        return RemoteRuntime(support: support, pages: pages, log: { record.log($0) }) { text in
+        return RemoteRuntime(support: support, pages: pages, retryEvery: 0.05, log: { record.log($0) }) { text in
             record.route(text)
             return #"{"ok":true,"from":"the runtime"}"#
         }
@@ -213,5 +213,36 @@ import Testing
         #expect(answer["ok"] == .bool(true) && answer["enabled"] == .bool(true) && answer["listening"] == .bool(false))
         #expect(answer["problem"] == .str(RemoteRuntime.portTaken))
         #expect(record.logged == ["remote failed reason=port"])
+    }
+
+    /// At an update the runtime that is leaving may still hold the port when the new one starts.
+    @Test func aPortThatIsFreedLaterIsTakenThenWithoutThePerson() async throws {
+        let (fd, taken) = try otherListener()
+        var settings = RemoteRuntime.Settings()
+        settings.enabled = true; settings.port = UInt16(taken); settings.authority = host; settings.login = login
+        try StateFile.write(try JSONEncoder().encode(settings), to: support.appendingPathComponent("remote/settings.json"))
+        let runtime = runtime
+        runtime.start()
+        defer { runtime.stop() }
+        #expect(runtime.listeningPort == nil && ask(runtime, "remote_status")["problem"] == .str(RemoteRuntime.portTaken))
+        // Tried again several times while the port is held, and said once.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(record.logged == ["remote failed reason=port"] && runtime.listeningPort == nil)
+        close(fd)
+        #expect(await sockets.until { runtime.listeningPort == UInt16(taken) })
+        #expect(record.logged == ["remote failed reason=port", "remote listening port=\(taken)"])
+        #expect(ask(runtime, "remote_status")["problem"] == nil)
+        #expect(try #require(await get(UInt16(taken), host: host)).hasPrefix("HTTP/1.1 200 "))
+    }
+
+    @Test func turnedOffWhileThePortIsHeldItIsNotTriedAgain() async throws {
+        let (fd, taken) = try otherListener()
+        let runtime = runtime
+        defer { runtime.stop() }
+        _ = ask(runtime, "remote_configure", [("enabled", .bool(true)), ("authority", .str(host)), ("login", .str(login)), ("port", .int(taken))])
+        #expect(ask(runtime, "remote_configure", [("enabled", .bool(false))])["listening"] == .bool(false))
+        close(fd)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(runtime.listeningPort == nil && record.logged == ["remote failed reason=port"])
     }
 }

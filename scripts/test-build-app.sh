@@ -37,6 +37,8 @@ class BuildAppTests(unittest.TestCase):
         self.products.mkdir()
         (self.products / "Sprava_BinderStore.bundle").mkdir()
         (self.products / "Sprava_BinderStore.bundle" / "template-fixture").write_text("template resources\n")
+        (self.products / "Sprava_Services.bundle").mkdir()
+        (self.products / "Sprava_Services.bundle" / "page-fixture").write_text("remote pages\n")
         for name in PRODUCTS:
             (self.products / name).write_text(name + "\n")
         self.restic = self.root / "restic" / "bin" / "restic"
@@ -147,6 +149,8 @@ sys.exit(0)
         seal = (contents / "_CodeSignature/CodeResources").read_text()
         self.assertEqual((contents / "Resources/Sprava_BinderStore.bundle/template-fixture").read_text(), "template resources\n")
         self.assertIn("<key>Resources/Sprava_BinderStore.bundle</key>", seal)
+        self.assertEqual((contents / "Resources/Sprava_Services.bundle/page-fixture").read_text(), "remote pages\n")
+        self.assertIn("<key>Resources/Sprava_Services.bundle</key>", seal)
         for plist in (self.repo / "Resources/LaunchAgents").iterdir():
             self.assertTrue((contents / "Library/LaunchAgents" / plist.name).is_file())
             self.assertIn(f"<key>Library/LaunchAgents/{plist.name}</key>", seal)
