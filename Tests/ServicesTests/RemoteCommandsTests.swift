@@ -49,6 +49,18 @@ import Testing
         let board = try await ask([("command", .str("todos"))])
         #expect(board["ok"] == .bool(true) && board["groups"]?.arrayValue?.first?["items"]?.arrayValue?.first?["binder"] == .str("b1"))
         #expect(RemoteCommands.logName(JSONObject([(key: "command", value: .str("todos"))])) == "todos")
+        // The documents: the briefs of every binder, one binder's records, and one document by its reference.
+        #expect(try await ask([("command", .str("briefs"))])["briefs"] == .array([]))
+        let listed = try await ask([("command", .str("documents")), ("binder", .str("b1"))])
+        #expect(listed["ok"] == .bool(true) && listed["documents"]?.arrayValue?.count == 2)
+        #expect(try await ask([("command", .str("documents")), ("binder", .str("b9"))]) == RemoteCommandsTests.object(RemoteCommands.unknownBinder))
+        for fields: [(String, JSONValue)] in [[("document", .str("0123456789abcdef"))], [("document", .int(1))], []] {
+            let answer = try await ask([("command", .str("document")), ("binder", .str("b1"))] + fields)
+            #expect(answer == RemoteCommandsTests.object(RemoteCommands.unknownDocument))
+        }
+        #expect(try await ask([("command", .str("document")), ("binder", .str("b9")), ("document", .str("0123456789abcdef"))])
+                == RemoteCommandsTests.object(RemoteCommands.unknownBinder))
+        for name in ["briefs", "documents", "document"] { #expect(RemoteCommands.logName(JSONObject([(key: "command", value: .str(name))])) == name) }
         let one = try await ask([("command", .str("binder")), ("binder", .str("b1"))])
         #expect(one["ok"] == .bool(true) && one["name"] == .str("estate-example") && one["buckets"]?.arrayValue?.isEmpty == false)
         #expect(try await ask([("command", .str("binder")), ("binder", .str("b9"))]) == RemoteCommandsTests.object(RemoteCommands.unknownBinder))

@@ -91,19 +91,32 @@ A page that works at phone width, with:
 - what is open in every binder, in one list, which is the page that opens first: the groups of the app's To-dos
   page (Overdue, Today, Next 7 days, Waiting, Later, No deadline), a search, "high only", the place the person is at
   ("Where am I"), check off, drop, and a row that adds a to-do to a binder the person picks;
-- the list of binders, each with links to its to-dos, its conversation and its cards;
+- the briefs of every binder, the newest first, with a search: a brief is a document whose kind says so ("brief",
+  "meeting brief") or one kept under `briefs/`, in Markdown or plain text. A binder's Claude writes a brief the
+  person asks for there and files it so. Current are the briefs dated today or later, or written today or
+  yesterday; the rest are listed as earlier;
+- the list of binders, each with links to its to-dos, its conversation, its cards and its documents;
 - a binder's to-dos by bucket: check off, drop, add;
 - its conversation: read what was said, write, watch a turn run, stop it, undo it;
 - the cards that wait: read, approve, reject;
+- a binder's documents: the list of its records, and the text of one that is Markdown or plain text, shown as
+  text. Any other document (a PDF, a scan, a photo) is listed and read at the Mac;
 - a code that signs in one more device of the person's.
 
 The conversation and the cards use the commands the app already sends: `chat_history`, `chat_send`, `chat_poll`,
 `chat_stop`, `chat_undo`, `chat_site_answer` (a binder whose person turned on asking about sites) and
 `claude_binder` (why a binder cannot talk now); `proposals`, `approve`, `reject`, `accept_rule` and
 `send_suggestion` (the cards that `approve` does not take); `apply`, `undo` and `history` (what Undo names after a
-reload). A turn is polled, as the app polls it; no stream is added. The list of binders, one binder's state and
-every binder's open to-dos (`todos`) are new reads: the app takes them from disk in its own process today.
-`new_device` is answered by the door itself.
+reload). A turn is polled, as the app polls it; no stream is added. The list of binders, one binder's state,
+every binder's open to-dos (`todos`), the briefs (`briefs`), a binder's document records (`documents`) and one
+document's text (`document`) are new reads: the app takes them from disk in its own process today. `new_device` is
+answered by the door itself.
+
+- **A document is named by a reference, never by its path or its id.** The reference is made from the record's id
+  (sixteen hex digits of its SHA-256), so a page's address holds nothing of a binder's naming. The file a record
+  names is opened from the binder's folder down with no symbolic link on the way and no dot folder in its path,
+  only when its name ends as Markdown or plain text does, and only up to 1 MiB. Anything else is refused with one
+  fixed line.
 
 - **A binder is named by an id, never by a path.** The app's requests name a binder by its folder's absolute path,
   and most commands take any path. The list of binders gives each one the id Sprava already keeps for it; a
@@ -119,8 +132,8 @@ every binder's open to-dos (`todos`) are new reads: the app takes them from disk
 - A command's own error text is passed on as the app shows it; a refusal by the server itself is a fixed line.
 
 Left out of the first step, and done at the Mac or through macOS Screen Sharing meanwhile: reading a document
-(the app has no viewer of its own either), dropping a file into a binder, Health, settings, backup, the phone
-list's settings, sign-ins. One known gap: a turn in which Claude uses the binder's built-in browser needs the
+that is not text (the app has no viewer of its own either), dropping a file into a binder, Health, settings,
+backup, the phone list's settings, sign-ins. One known gap: a turn in which Claude uses the binder's built-in browser needs the
 app's window; with no window open that tool call is told so after 20 seconds and the turn goes on without it.
 
 ## 5. What leaves the Mac, and what does not
@@ -145,7 +158,7 @@ the hub, the companion relay, offsite storage and outside MCP clients get what t
 3. The listed commands through the app's routing in the runtime.
 4. Settings › Remote in the app: on and off, the name and login, the command for `tailscale serve`, devices.
 5. The pages: binders, to-dos, conversation, cards.
-6. Later, each when daily use asks for it: documents, dropping a file, Health.
+6. Later, each when daily use asks for it: documents that are not text, dropping a file, Health.
 
 ## 7. Open
 

@@ -1,5 +1,5 @@
-// The remote pages (docs/remote.md sections 3 and 4): what is open in every binder, the binders, a binder's to-dos,
-// its conversation with Claude and the cards that wait. Everything goes to the Mac as a JSON POST from this page, by `fetch`: with the door's
+// The remote pages (docs/remote.md sections 3 and 4): what is open in every binder, the briefs, the binders, a
+// binder's to-dos, its conversation with Claude, the cards that wait and its documents. Everything goes to the Mac as a JSON POST from this page, by `fetch`: with the door's
 // `no-referrer` policy a form would name its origin as `null` and be refused.
 //
 // A binder is named by the id the Mac gives it (b1, b2, ...); no folder path is ever in this page's address.
@@ -66,6 +66,177 @@ function placeChoices(contexts, picked) {
     return typeof picked === 'string' && picked && !places.includes(picked) ? places.concat(picked) : places;
 }
 
+// ---- Building the page ----
+
+function h(tag, props, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+        if (value === undefined || value === null || value === false) continue;
+        if (key === 'class') node.className = value;
+        else if (key === 'text') node.textContent = value;
+        else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+        else node.setAttribute(key, value === true ? '' : value);
+    }
+    for (const child of children.flat()) {
+        if (child === undefined || child === null || child === false) continue;
+        node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+}
+
+// ---- Text as paragraphs, headings, lists, tables and code ----
+//
+// What it reads is a reply of Claude's or a document's text, and a document comes from files a binder was sent. So
+// nothing here may take long on any text, here or in the browser that lays the result out: a line is read by plain
+// code that goes over it once; the one pattern (`inline`) is bounded by its own counts and is given no more than
+// two lines' length at a time; no line over `longestLine` is read for form at all; and a text is formed only
+// until it has taken `longestRender` or made `mostNodes` elements, the rest of it being shown as it is. Every
+// loop that makes elements asks `formSpent`. Text only: nothing in it becomes markup.
+
+// The longest line read for headings, lists, links and the rest. A longer one is shown as it is.
+const longestLine = 10000;
+// How long forming a text may take, in milliseconds, before the rest of it is shown as it is.
+const longestRender = 300;
+// The most elements one text is formed into: a table of a million cells is built fast and laid out very slowly.
+const mostNodes = 20000;
+// The most cells in one row of a table; what is past them stays in the last one.
+const mostCells = 50;
+// For the text being formed now: when it has taken its time, and the elements it may still make.
+let formUntil = 0, formLeft = 0;
+function formSpent() { return formLeft <= 0 || Date.now() > formUntil; }
+
+// A bare address without the full stops and commas after it, which end the sentence, not the address. Read from
+// the end, letter by letter.
+function bareAddress(text) {
+    let end = text.length;
+    while (end > 0 && '.,;:!?'.includes(text[end - 1])) end -= 1;
+    return text.slice(0, end);
+}
+
+// Whether a line is the row of dashes under a table's heads: nothing but dashes, colons, bars and spaces, and at
+// least one dash.
+function isTableRule(line) {
+    if (typeof line !== 'string' || !line.includes('-')) return false;
+    for (let i = 0; i < line.length; i += 1) { if (!' \t:|-'.includes(line[i])) return false; }
+    return true;
+}
+
+// What a line is, read from its start by plain code: a heading with its level, an item of a list, a rule, or null
+// for a line of a paragraph.
+function lineKind(line) {
+    const blank = (letter) => letter !== undefined && /\s/.test(letter);
+    let i = 0;
+    while (i < 7 && line[i] === '#') i += 1;
+    if (i >= 1 && i <= 6 && blank(line[i])) return { kind: 'heading', level: i, text: line.slice(i).trim() };
+    let start = 0;
+    while (start < line.length && blank(line[start])) start += 1;
+    const first = line[start];
+    if (first === '-' || first === '*' || first === '_') {
+        let end = start;
+        while (end < line.length && line[end] === first) end += 1;
+        let rest = end;
+        while (rest < line.length && blank(line[rest])) rest += 1;
+        if (end - start >= 3 && rest === line.length) return { kind: 'rule' };
+    }
+    if ((first === '-' || first === '*') && blank(line[start + 1])) return { kind: 'bullet', text: line.slice(start + 2).trim() };
+    let digits = start;
+    while (digits < line.length && digits - start < 10 && line[digits] >= '0' && line[digits] <= '9') digits += 1;
+    if (digits > start && (line[digits] === '.' || line[digits] === ')') && blank(line[digits + 1])) {
+        return { kind: 'numbered', text: line.slice(digits + 2).trim() };
+    }
+    return null;
+}
+
+function prose(text) {
+    const out = h('div', { class: 'reply' });
+    // By every line end there is, so that no line holds one.
+    const lines = String(text || '').split(/\r\n|[\n\r\u2028\u2029]/);
+    formUntil = Date.now() + longestRender;
+    formLeft = mostNodes;
+    let list = null, paragraph = [];
+    const flush = () => { if (paragraph.length) { formLeft -= 1; out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
+    for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (formSpent()) { flush(); out.append(h('p', { class: 'rest', text: lines.slice(i).join('\n') })); return out; }
+        if (line.trim() !== '') formLeft -= 1;
+        if (line.startsWith('```')) {
+            flush(); list = null;
+            const code = [];
+            for (i += 1; i < lines.length && !lines[i].startsWith('```'); i += 1) code.push(lines[i]);
+            out.append(h('pre', { text: code.join('\n') }));
+            continue;
+        }
+        if (line.length > longestLine) { flush(); list = null; out.append(h('p', { text: line })); continue; }
+        const kind = lineKind(line);
+        if (kind && kind.kind === 'heading') { flush(); list = null; out.append(h(kind.level < 3 ? 'h4' : 'h5', {}, inline(kind.text))); continue; }
+        if (kind && kind.kind === 'rule') { flush(); list = null; out.append(h('hr', {})); continue; }
+        if (line.startsWith('>')) {
+            flush(); list = null;
+            const quoted = [];
+            for (; i < lines.length && lines[i].startsWith('>'); i += 1) quoted.push(lines[i].slice(lines[i][1] === ' ' ? 2 : 1));
+            i -= 1;
+            out.append(h('blockquote', {}, inline(quoted.join('\n'))));
+            continue;
+        }
+        // A table: a row of cells, then the row of dashes under its heads.
+        if (line.trim().startsWith('|') && isTableRule(lines[i + 1])) {
+            flush(); list = null;
+            const cells = (row) => {
+                const inner = row.trim();
+                const all = inner.slice(inner.startsWith('|') ? 1 : 0, inner.endsWith('|') && inner.length > 1 ? -1 : undefined).split('|');
+                if (all.length > mostCells) all.splice(mostCells - 1, all.length, all.slice(mostCells - 1).join('|'));
+                formLeft -= all.length + 1;
+                return all.map((cell) => cell.trim());
+            };
+            const table = h('table', {}, h('tr', {}, cells(line).map((cell) => h('th', {}, inline(cell)))));
+            // The table ends at a row too long to read or when the text has had its time or its elements: the rows
+            // left are then lines like any other, and are shown as they are.
+            for (i += 2; i < lines.length && lines[i].length <= longestLine && !formSpent() && lines[i].trim().startsWith('|'); i += 1) {
+                table.append(h('tr', {}, cells(lines[i]).map((cell) => h('td', {}, inline(cell)))));
+            }
+            i -= 1;
+            out.append(h('div', { class: 'scroll' }, table));
+            continue;
+        }
+        if (kind) {
+            flush();
+            const tag = kind.kind === 'bullet' ? 'UL' : 'OL';
+            if (!list || list.tagName !== tag) { list = h(tag.toLowerCase(), {}); out.append(list); }
+            list.append(h('li', {}, inline(kind.text)));
+            continue;
+        }
+        list = null;
+        if (line.trim() === '') flush(); else paragraph.push(line);
+    }
+    flush();
+    return out;
+}
+
+function inline(text) {
+    // A paragraph, a quotation or a table's cell of any length comes here: past two lines' length, or when the
+    // text has had its time or its elements, it is shown as it is.
+    if (text.length > 2 * longestLine || formSpent()) return [text];
+    const nodes = [];
+    const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)|(^|[^\w*])\*([^*\s][^*\n]{0,2000}?)\*(?![\w*])/g;
+    let last = 0, match;
+    while ((match = pattern.exec(text)) !== null) {
+        if (match.index > last) nodes.push(text.slice(last, match.index));
+        if (match[1] !== undefined) nodes.push(h('code', { text: match[1] }));
+        else if (match[2] !== undefined) nodes.push(h('strong', { text: match[2] }));
+        // The letter before the star is part of the match, since older Safari has no look-behind: it stays text.
+        else if (match[7] !== undefined) nodes.push(match[6], h('em', { text: match[7] }));
+        else {
+            const bare = match[5] === undefined ? '' : bareAddress(match[5]);
+            if (match[5] !== undefined) pattern.lastIndex -= match[5].length - bare.length;
+            nodes.push(h('a', { href: match[4] || bare, rel: 'noreferrer noopener', target: '_blank', text: match[3] || bare }));
+        }
+        last = pattern.lastIndex;
+    }
+    if (last < text.length) nodes.push(text.slice(last));
+    formLeft -= nodes.length;
+    return nodes;
+}
+
 (() => {
     const app = document.getElementById('app');
     const pollEvery = 1500;
@@ -85,22 +256,6 @@ function placeChoices(contexts, picked) {
     class SignedOut extends Error {}
     // The request may or may not have reached the Mac.
     class NoAnswer extends Error {}
-
-    function h(tag, props, ...children) {
-        const node = document.createElement(tag);
-        for (const [key, value] of Object.entries(props || {})) {
-            if (value === undefined || value === null || value === false) continue;
-            if (key === 'class') node.className = value;
-            else if (key === 'text') node.textContent = value;
-            else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-            else node.setAttribute(key, value === true ? '' : value);
-        }
-        for (const child of children.flat()) {
-            if (child === undefined || child === null || child === false) continue;
-            node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-        }
-        return node;
-    }
 
     function post(path, body) {
         return fetch(path, {
@@ -183,7 +338,7 @@ function placeChoices(contexts, picked) {
     // The top of the two pages that are about every binder.
     function home(tab) {
         const link = (key, words) => h('a', { href: '#/' + key, class: tab === key ? 'here' : null, text: words });
-        return h('div', { class: 'head' }, h('h1', { text: 'Sprava' }), h('div', { class: 'tabs home' }, link('', 'To-dos'), link('binders', 'Binders')));
+        return h('div', { class: 'head' }, h('h1', { text: 'Sprava' }), h('div', { class: 'tabs home' }, link('', 'To-dos'), link('briefs', 'Briefs'), link('binders', 'Binders')));
     }
 
     function shelfNotes(answer) {
@@ -209,7 +364,7 @@ function placeChoices(contexts, picked) {
                 h('a', { class: 'name', href: '#/' + binder.id, text: binder.name }),
                 binder.description ? h('div', { class: 'about', text: binder.description }) : null,
                 chips.length ? h('div', { class: 'chips' }, chips) : null,
-                h('div', { class: 'parts' }, part('', 'To-dos'), part('talk', 'Talk'), part('cards', 'Cards'))));
+                h('div', { class: 'parts' }, part('', 'To-dos'), part('talk', 'Talk'), part('cards', 'Cards'), part('docs', 'Docs'))));
         });
         show(home('binders'),
             rows.length ? h('ul', { class: 'list' }, rows) : h('p', { class: 'note', text: 'No binders are on the shelf yet.' }),
@@ -249,7 +404,7 @@ function placeChoices(contexts, picked) {
         const link = (key, words) => h('a', { href: '#/' + id + (key ? '/' + key : ''), class: tab === key ? 'here' : null, text: words });
         return h('div', { class: 'bar' },
             h('div', { class: 'top' }, h('a', { href: '#/binders', text: '‹ Binders' }), h('h2', { text: name || '' })),
-            h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards')));
+            h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards'), link('docs', 'Docs')));
     }
 
     // ---- To-dos ----
@@ -478,54 +633,6 @@ function placeChoices(contexts, picked) {
     }
 
     // ---- The conversation ----
-
-    // A reply's text as paragraphs, headings, lists and code. Text only: nothing in it becomes markup.
-    function prose(text) {
-        const out = h('div', { class: 'reply' });
-        const lines = String(text || '').split('\n');
-        let list = null, paragraph = [];
-        const flush = () => { if (paragraph.length) { out.append(h('p', {}, inline(paragraph.join('\n')))); paragraph = []; } };
-        for (let i = 0; i < lines.length; i += 1) {
-            const line = lines[i];
-            if (line.startsWith('```')) {
-                flush(); list = null;
-                const code = [];
-                for (i += 1; i < lines.length && !lines[i].startsWith('```'); i += 1) code.push(lines[i]);
-                out.append(h('pre', { text: code.join('\n') }));
-                continue;
-            }
-            const heading = /^#{1,6}\s+(.*)$/.exec(line);
-            const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-            const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-            if (heading) { flush(); list = null; out.append(h('h4', {}, inline(heading[1]))); continue; }
-            if (bullet || numbered) {
-                flush();
-                const tag = bullet ? 'UL' : 'OL';
-                if (!list || list.tagName !== tag) { list = h(tag.toLowerCase(), {}); out.append(list); }
-                list.append(h('li', {}, inline((bullet || numbered)[1])));
-                continue;
-            }
-            list = null;
-            if (line.trim() === '') flush(); else paragraph.push(line);
-        }
-        flush();
-        return out;
-    }
-
-    function inline(text) {
-        const nodes = [];
-        const pattern = /`([^`\n]{1,2000})`|\*\*([^*\n]{1,2000})\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|(https?:\/\/[^\s<>)]+)/g;
-        let last = 0, match;
-        while ((match = pattern.exec(text)) !== null) {
-            if (match.index > last) nodes.push(text.slice(last, match.index));
-            if (match[1] !== undefined) nodes.push(h('code', { text: match[1] }));
-            else if (match[2] !== undefined) nodes.push(h('strong', { text: match[2] }));
-            else nodes.push(h('a', { href: match[4] || match[5], rel: 'noreferrer noopener', target: '_blank', text: match[3] || match[5] }));
-            last = pattern.lastIndex;
-        }
-        if (last < text.length) nodes.push(text.slice(last));
-        return nodes;
-    }
 
     // A reply's answer as prose; then its sources, a to-do it suggests and an email it drafted, as the app shows them.
     // A reply in any other shape than the Mac's (`replyData`) is shown as it is.
@@ -788,6 +895,95 @@ function placeChoices(contexts, picked) {
         return [quote('Summary', review.summary)];
     }
 
+    // ---- Briefs, and a binder's documents ----
+
+    function ago(text, today) {
+        const then = day(text), now = day(today);
+        if (!then || !now) return '';
+        const days = Math.round((now - then) / 86400000);
+        return days === 0 ? 'today' : days === 1 ? 'yesterday' : days === -1 ? 'tomorrow' : days > 1 ? days + ' days ago' : 'in ' + (-days) + ' days';
+    }
+    function size(bytes) { return bytes < 1024 ? bytes + ' bytes' : Math.max(1, Math.round(bytes / 1024)) + ' KB'; }
+    const hue = (id) => Number(String(id).slice(1)) % 6 || 0;
+
+    async function briefs(mine) {
+        let state;
+        try { state = await ask('briefs'); } catch (error) { if (mine === view) show(home('briefs'), failure(error)); return; }
+        if (mine !== view) return;
+        const names = new Map((state.binders || []).map((binder) => [binder.id, binder.name]));
+        const all = state.briefs || [];
+        const list = h('div', {});
+        const card = (brief) => h('a', { class: 'card brief', href: '#/' + brief.binder + '/doc/' + brief.ref },
+            h('div', { class: 'chips' },
+                h('span', { class: 'chip hue' + hue(brief.binder), text: names.get(brief.binder) || '' }),
+                brief.kind ? h('span', { class: 'chip', text: brief.kind }) : null,
+                brief.day ? h('span', { class: 'chip', text: brief.day + ' · ' + ago(brief.day, state.today) }) : null),
+            h('div', { class: 'title', text: brief.title }),
+            brief.summary ? h('p', { class: 'notes', text: brief.summary }) : null,
+            h('div', { class: 'small', text: size(brief.bytes) + (brief.written ? ' · written ' + brief.written : '') }));
+        const draw = (query) => {
+            const words = fold(query).split(/\s+/).filter(Boolean);
+            const shown = all.filter((brief) => {
+                const hay = fold([brief.title, brief.summary, brief.kind, names.get(brief.binder), brief.day].filter(Boolean).join('\n'));
+                return words.every((word) => hay.includes(word));
+            });
+            const current = shown.filter((brief) => brief.current), earlier = shown.filter((brief) => !brief.current);
+            list.replaceChildren(
+                h('h3', { text: 'Current · ' + current.length }),
+                ...(current.length ? current.map(card) : [h('p', { class: 'note', text: all.length ? 'Nothing current.' : 'No briefs yet. Ask a binder’s Claude for one, and it is listed here.' })]),
+                ...(earlier.length ? [h('h3', { text: 'Earlier · ' + earlier.length }), ...earlier.map(card)] : []));
+        };
+        const search = h('input', { type: 'text', placeholder: 'Find a brief', 'aria-label': 'Find a brief', autocomplete: 'off', oninput: (event) => draw(event.target.value) });
+        draw('');
+        show(home('briefs'), search, list,
+            state.more > 0 ? h('p', { class: 'note', text: state.more + ' older briefs are in their binders’ documents.' }) : null,
+            shelfNotes(state));
+    }
+
+    async function docs(id, mine) {
+        let state, answer;
+        try { [state, answer] = await Promise.all([ask('binder', { binder: id }), ask('documents', { binder: id })]); }
+        catch (error) { if (mine === view) show(bar(id, '', 'docs', 0), failure(error)); return; }
+        if (mine !== view) return;
+        const all = answer.documents || [];
+        const list = h('div', {});
+        const row = (one) => {
+            const inside = [h('div', { class: 'title', text: one.title }),
+                h('div', { class: 'about', text: [one.kind, one.date ? dayWords(one.date) : null, one.path].filter(Boolean).join(' · ') })];
+            // What is not text is read on the Mac for now.
+            return h('li', {}, one.text ? h('a', { class: 'row doc', href: '#/' + id + '/doc/' + one.ref }, inside) : h('div', { class: 'row doc' }, inside));
+        };
+        const draw = (query) => {
+            const words = fold(query).split(/\s+/).filter(Boolean);
+            const shown = all.filter((one) => {
+                const hay = fold([one.title, one.kind, one.path, one.date, one.id].filter(Boolean).join('\n'));
+                return words.every((word) => hay.includes(word));
+            });
+            list.replaceChildren(shown.length ? h('ul', { class: 'list' }, shown.map(row))
+                : h('p', { class: 'note', text: all.length ? 'No document matches.' : 'This binder has no documents yet.' }));
+        };
+        const search = h('input', { type: 'text', placeholder: 'Find a document', 'aria-label': 'Find a document', autocomplete: 'off', oninput: (event) => draw(event.target.value) });
+        draw('');
+        show(bar(id, state.name, 'docs', state.cards),
+            all.length ? h('div', { class: 'filters' }, search) : null,
+            all.some((one) => !one.text) ? h('p', { class: 'note', text: 'Documents that are text open here. The others are read on the Mac.' }) : null,
+            list,
+            answer.more > 0 ? h('p', { class: 'note', text: answer.more + ' older documents are not listed here.' }) : null);
+    }
+
+    async function reader(id, ref, mine) {
+        const top = (name) => h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/' + id + '/docs', text: '‹ Docs' }), h('h2', { text: name || '' })));
+        show(top(''), h('p', { class: 'note', text: 'Loading…' }));
+        let one;
+        try { one = await ask('document', { binder: id, document: ref }); } catch (error) { if (mine === view) show(top(''), failure(error)); return; }
+        if (mine !== view) return;
+        const plain = /\.(txt|text)$/i.test(one.path || '');
+        show(top(one.name),
+            h('h1', { class: 'doc', text: one.title }),
+            h('div', { class: 'small', text: [one.kind, one.date ? dayWords(one.date) : null, one.written ? 'written ' + one.written : null].filter(Boolean).join(' · ') }),
+            plain ? h('pre', { class: 'plain', text: one.body }) : prose(one.body));
+    }
+
     // ---- Signing in, and which view the address names ----
 
     // The key the Mac showed once is in the link's fragment, which a browser sends to no server. It is taken out of
@@ -807,15 +1003,18 @@ function placeChoices(contexts, picked) {
         view += 1;
         const mine = view;
         window.scrollTo(0, 0);
-        const match = /^#\/(b[1-9][0-9]{0,8})(?:\/(talk|cards))?$/.exec(location.hash);
+        const match = /^#\/(b[1-9][0-9]{0,8})(?:\/(talk|cards|docs|doc\/([0-9a-f]{16})))?$/.exec(location.hash);
         // The page of every binder's to-dos has room for a to-do's chips beside its title on a wide screen.
-        app.classList.toggle('wide', !match && location.hash !== '#/device' && location.hash !== '#/binders');
+        app.classList.toggle('wide', !match && location.hash !== '#/device' && location.hash !== '#/binders' && location.hash !== '#/briefs');
         if (location.hash === '#/device') { anotherDevice(mine); return; }
         if (location.hash === '#/binders') { binders(mine); return; }
+        if (location.hash === '#/briefs') { show(home('briefs'), h('p', { class: 'note', text: 'Loading…' })); briefs(mine); return; }
+        if (match && match[3]) { reader(match[1], match[3], mine); return; }
         if (!match) { show(home(''), h('p', { class: 'note', text: 'Loading…' })); board(mine); return; }
         show(bar(match[1], '', match[2] || '', 0), h('p', { class: 'note', text: 'Loading…' }));
         if (match[2] === 'talk') talk(match[1], mine);
         else if (match[2] === 'cards') cards(match[1], mine);
+        else if (match[2] === 'docs') docs(match[1], mine);
         else todos(match[1], mine);
     }
 
