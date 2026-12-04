@@ -14,7 +14,7 @@ import Testing
         return JSONWriter.compact(.obj(fields))
     }
     private func model(_ runtime: StandInRuntime, tailscale: Data? = nil) -> RemoteSettings {
-        RemoteSettings(client: runtime.client, tailscale: { tailscale })
+        RemoteSettings(client: runtime.client, tailscale: { tailscale }, command: "/Applications/Invented.app/Contents/MacOS/Tailscale")
     }
 
     @Test func turningItOnSendsTheNamesAsTypedAndShowsWhatTheRuntimeSaved() async {
@@ -35,7 +35,8 @@ import Testing
         #expect(sent["authority"] == .str("Mac.Invented.Example") && sent["login"] == .str("person@invented.example") && sent["port"] == .int(4781))
         #expect(remote.enabled == true && remote.listening && !remote.edited && remote.message == nil)
         #expect(remote.authority == "mac.invented.example" && remote.address == "https://mac.invented.example")
-        #expect(remote.serveCommand == "tailscale serve --bg 4781")
+        // The command's full path: the Tailscale app puts none on the shell's path.
+        #expect(remote.serveCommand == "/Applications/Invented.app/Contents/MacOS/Tailscale serve --bg 4781")
         #expect(remote.stateLine == "On. Sprava listens on this Mac only, on port 4781.")
     }
 

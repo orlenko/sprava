@@ -35,11 +35,15 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     private(set) var saved: (authority: String, login: String, port: String) = ("", "", String(RemoteSettings.defaultPort))
     let client: RuntimeClient
     private let tailscale: @Sendable () async -> Data?
+    /// The Tailscale command as Terminal can run it here: its full path, since the app from the App Store or the
+    /// site puts no `tailscale` on the shell's path.
+    private let command: String
 
     static let defaultPort = 4780
 
-    init(client: RuntimeClient = RuntimeClient(), tailscale: @escaping @Sendable () async -> Data? = RemoteSettings.tailscaleStatus) {
-        self.client = client; self.tailscale = tailscale
+    init(client: RuntimeClient = RuntimeClient(), tailscale: @escaping @Sendable () async -> Data? = RemoteSettings.tailscaleStatus,
+         command: String = RemoteSettings.tailscalePath() ?? "tailscale") {
+        self.client = client; self.tailscale = tailscale; self.command = command
         client.clearsNotRunning(self)
     }
 
@@ -54,7 +58,7 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     var edited: Bool { Self.trimmed(authority) != saved.authority || Self.trimmed(login) != saved.login || Self.trimmed(port) != saved.port }
     var complete: Bool { !Self.trimmed(authority).isEmpty && !Self.trimmed(login).isEmpty && Int(Self.trimmed(port)) != nil }
     /// The command the person runs once, which publishes the port inside their tailnet with HTTPS.
-    var serveCommand: String { "tailscale serve --bg \(saved.port)" }
+    var serveCommand: String { "\(command) serve --bg \(saved.port)" }
     var address: String { "https://\(saved.authority)" }
 
     static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -124,9 +128,13 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     /// The Tailscale command's places on a Mac: the app from the App Store or the site, then Homebrew's.
     nonisolated static let tailscalePaths = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
 
+    nonisolated static func tailscalePath() -> String? {
+        tailscalePaths.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
     /// What `tailscale status --json` prints, or nil when the command is not there, fails, or takes over ten seconds.
     nonisolated static func tailscaleStatus() async -> Data? {
-        guard let path = tailscalePaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
+        guard let path = tailscalePath() else { return nil }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process(), output = Pipe()
