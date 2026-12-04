@@ -1,4 +1,6 @@
 import Foundation
+import JavaScriptCore
+import SpravaKit
 @testable import Services
 import Testing
 
@@ -17,5 +19,47 @@ import Testing
         for word in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("] { #expect(!script.contains(word), "\(word)") }
         // Everything is asked of this door, by `fetch`, and a binder is named by its id.
         #expect(script.contains("'/api/ask'") && script.contains("'/api/sign-in'") && !script.contains("XMLHttpRequest"))
+    }
+
+    /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.
+    private func read(_ reply: String) throws -> JSONValue {
+        let script = String(decoding: try #require(RemotePages.load()["/app.js"]).body, as: UTF8.self)
+        let context = try #require(JSContext())
+        // The rest of the script needs a browser and stops here without one; `replyData` stands before it.
+        context.exceptionHandler = { _, _ in }
+        context.evaluateScript(script)
+        context.setObject(reply, forKeyedSubscript: "kept" as NSString)
+        let made = try #require(context.evaluateScript("JSON.stringify(replyData(kept))")?.toString())
+        return try JSONParser.parse(made).value
+    }
+
+    /// The runtime keeps a reply as one JSON object in text. A page showed that text whole, braces and all; it shows
+    /// the answer, and what came with it.
+    @Test func aReplyIsReadAsTheRuntimeKeepsIt() throws {
+        let source = ClaudeBinderContext.Source(id: "s1", path: "letters/invented-notice.pdf", page: 2, revision: "r1",
+                                                text: "From: clerk@invented.example\nAn invented notice.")
+        let kept = ClaudeBinderReply.normalize(#"""
+            {"answer":"Two things are due.\n\n- The inventory\n- The instalment","citations":["s1","unknown"],
+             "task":{"title":" Call the notary ","details":"About the inventory","due":"2027-01-15","priority":"high"},
+             "draft":{"to":"clerk@invented.example","subject":"The inventory","body":"An invented message."}}
+            """#, sources: [source])
+        let shown = try read(kept)
+        #expect(shown["answer"]?.stringValue == "Two things are due.\n\n- The inventory\n- The instalment")
+        #expect(shown["sources"]?.arrayValue?.compactMap(\.stringValue) == ["letters/invented-notice.pdf, page 2"])
+        #expect(shown["task"]?["title"]?.stringValue == "Call the notary" && shown["task"]?["due"]?.stringValue == "2027-01-15")
+        #expect(shown["task"]?["priority"]?.stringValue == "high" && shown["task"]?["details"]?.stringValue == "About the inventory")
+        #expect(shown["draft"]?["to"]?.stringValue == "clerk@invented.example" && shown["draft"]?["grounded"] == .bool(true))
+
+        // Plain words from the model are kept wrapped the same way, and the page reads the words out.
+        let plain = try read(ClaudeBinderReply.normalize("Your message came through.", sources: []))
+        #expect(plain["answer"]?.stringValue == "Your message came through.")
+        #expect(plain["sources"]?.arrayValue?.isEmpty == true && plain["task"] == .null && plain["draft"] == .null)
+
+        // A due day that is in no calendar is left out, since the Mac would refuse the to-do for it.
+        let noSuchDay = try read(#"{"answer":"A","task":{"title":"T","details":"","due":"2027-02-30"}}"#)
+        #expect(noSuchDay["task"]?["due"]?.stringValue == "" && noSuchDay["task"]?["priority"]?.stringValue == "normal")
+
+        // Text in another shape is shown as it is.
+        for other in ["Plain words.", "[1, 2]", #"{"note":"no answer here"}"#, #"{"answer":7}"#] { #expect(try read(other) == .null, "\(other)") }
     }
 }

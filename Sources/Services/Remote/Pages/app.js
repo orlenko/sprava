@@ -5,6 +5,41 @@
 // A binder is named by the id the Mac gives it (b1, b2, ...); no folder path is ever in this page's address.
 // Every string from the Mac is put into the page as text, never as markup.
 'use strict';
+
+// A turn's reply as the Mac keeps it: one JSON object as text, {"answer", "citations", "task", "draft"}
+// (`ClaudeBinderReply`). What a page shows of it, or null for text in any other shape. It touches nothing of the
+// page, and stands outside the rest so the tests run it on what the runtime writes.
+function replyData(raw) {
+    let data = null;
+    try { data = JSON.parse(raw); } catch (error) { return null; }
+    if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.answer !== 'string') return null;
+    const words = (value) => (typeof value === 'string' ? value : '');
+    // A day that is in the calendar, or none: the Mac refuses any other.
+    const dayOf = (text) => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+        if (!match) return '';
+        const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+        return date.getUTCMonth() === Number(match[2]) - 1 && date.getUTCDate() === Number(match[3]) ? text : '';
+    };
+    const sources = (Array.isArray(data.citations) ? data.citations : [])
+        .filter((source) => source && typeof source.path === 'string')
+        .map((source) => source.path + (Number.isInteger(source.page) ? ', page ' + source.page : ''));
+    const task = data.task && typeof data.task === 'object' ? data.task : null;
+    const draft = data.draft && typeof data.draft === 'object' ? data.draft : null;
+    return {
+        answer: data.answer,
+        sources,
+        task: task && words(task.title).trim() ? {
+            title: words(task.title).trim(), details: words(task.details),
+            due: dayOf(words(task.due)),
+            priority: ['high', 'low'].includes(task.priority) ? task.priority : 'normal',
+        } : null,
+        draft: draft && words(draft.to) ? {
+            to: draft.to, subject: words(draft.subject), body: words(draft.body), grounded: draft.recipient_in_sources === true,
+        } : null,
+    };
+}
+
 (() => {
     const app = document.getElementById('app');
     const pollEvery = 1500;
@@ -15,8 +50,12 @@
     // after every change and on every visit, and what was typed must still be there.
     const newTodos = new Map();
     const messages = new Map();
+    // The turns whose suggested to-do was added from this page, so its button is not offered twice.
+    const addedFrom = new Set();
 
     class SignedOut extends Error {}
+    // The request may or may not have reached the Mac.
+    class NoAnswer extends Error {}
 
     function h(tag, props, ...children) {
         const node = document.createElement(tag);
@@ -46,7 +85,7 @@
         try {
             response = await post('/api/ask', Object.assign({ command }, fields));
         } catch (error) {
-            throw new Error('The Mac did not answer. Check that it is awake and that Tailscale is on here.');
+            throw new NoAnswer('The Mac did not answer. Check that it is awake and that Tailscale is on here.');
         }
         if (response.status === 403) throw new SignedOut();
         if (!response.ok) throw new Error('The Mac refused this request (' + response.status + ').');
@@ -273,6 +312,54 @@
         return nodes;
     }
 
+    // A reply's answer as prose; then its sources, a to-do it suggests and an email it drafted, as the app shows them.
+    // A reply in any other shape than the Mac's (`replyData`) is shown as it is.
+    function replyParts(turn, id, earlier, say) {
+        const data = replyData(turn.reply);
+        if (!data) return [prose(turn.reply)];
+        const parts = [prose(data.answer)];
+        if (data.sources.length) {
+            parts.push(h('div', { class: 'quoted' }, h('div', { class: 'label', text: 'Sources' }), data.sources.map((line) => h('p', { text: line }))));
+        }
+        const task = data.task;
+        if (task) {
+            const button = h('button', { text: 'Add to To-dos' });
+            const done = () => { button.textContent = 'Added to To-dos'; button.disabled = true; };
+            if (addedFrom.has(turn.turn_id)) done();
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                const item = { id: '$new:1', title: task.title, notes: task.details, status: 'open', priority: task.priority, sensitivity: 'private' };
+                if (task.due) item.due = task.due; else item.no_deadline = true;
+                // Named with the binder the turn was said in, as the app does, so a folder put in its place gets nothing.
+                const fields = { binder: id, op: 'add_item', args: { item } };
+                if (typeof turn.binder_id === 'string') fields.conversation_binding = turn.binder_id;
+                try { await ask('apply', fields); addedFrom.add(turn.turn_id); done(); say(''); }
+                catch (error) {
+                    // With no answer the to-do may have been added: the button stays shut, as the app's does.
+                    if (error instanceof NoAnswer) { button.textContent = 'Not confirmed'; say('The Mac did not answer, so the to-do may or may not have been added. Check To-dos before adding another copy.'); return; }
+                    button.disabled = false;
+                    say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message);
+                }
+            });
+            parts.push(h('div', { class: 'quoted' },
+                h('div', { class: 'label', text: earlier ? 'Earlier to-do suggestion: check To-dos before adding another copy' : 'Suggested to-do' }),
+                h('p', { text: task.title }),
+                task.details ? h('p', { text: task.details }) : null,
+                h('div', { class: 'label', text: (task.due ? 'Due ' + dayWords(task.due) + ' · ' : '') + task.priority + ' priority' }),
+                h('div', { class: 'choices' }, button)));
+        }
+        const draft = data.draft;
+        if (draft) {
+            parts.push(h('div', { class: 'quoted' },
+                h('div', { class: 'label', text: 'Email draft, not sent. Sprava on the Mac places it in your mail.' }),
+                h('p', { text: 'To: ' + draft.to }),
+                h('p', { text: 'Subject: ' + draft.subject }),
+                h('p', { text: draft.body }),
+                draft.grounded ? null : h('div', { class: 'label', text: 'This address is not in the sources this reply used. Check it before sending.' })));
+        }
+        return parts;
+    }
+
     const whyOff = {
         new: 'Claude is not connected to this binder yet. Connect it in Sprava on the Mac, in the binder’s conversation.',
         disconnected: 'Claude was disconnected from this binder. Connect it again in Sprava on the Mac.',
@@ -310,9 +397,10 @@
             stop.disabled = false;
         };
 
-        function draw(node, turn) {
+        // `earlier`: a turn that was already over when this page opened, whose suggestion may have been taken.
+        function draw(node, turn, earlier) {
             const parts = [h('div', { class: 'said', text: turn.text })];
-            if (typeof turn.reply === 'string' && turn.reply) parts.push(prose(turn.reply));
+            if (typeof turn.reply === 'string' && turn.reply) parts.push(...replyParts(turn, id, earlier, say));
             if (turn.phase === 'accepted' || turn.phase === 'running') {
                 const doing = turn.activity ? turn.activity + (turn.steps > 1 ? ' · step ' + turn.steps : '') : 'Working…';
                 parts.push(h('div', { class: 'status', text: doing }));
@@ -333,7 +421,7 @@
                             const undone = await ask('chat_undo', { binder: id, turn_id: turn.turn_id });
                             const fresh = await ask('chat_poll', { binder: id, request_id: turn.request_id });
                             if (mine !== view) return;
-                            draw(node, fresh);
+                            draw(node, fresh, earlier);
                             say(undone.undone === true ? '' : 'Not everything in that turn could be undone: something it changed was changed again since. Sprava on the Mac shows what stayed.');
                         } catch (error) { if (mine === view) { say(error.message); event.target.disabled = false; } }
                     } }) : null;
@@ -356,9 +444,9 @@
                     h('button', { text: 'Refuse', onclick: answer('deny') })));
         }
 
-        function add(turn) {
+        function add(turn, earlier) {
             const node = h('div', { class: 'turn' });
-            draw(node, turn);
+            draw(node, turn, earlier);
             turns.append(node);
             return node;
         }
@@ -423,7 +511,7 @@
             (history.turns || []).length ? null : h('p', { class: 'note', text: 'Nothing was said here yet.' }),
             turns, problem, h('div', { class: 'composer' }, box, stop, send));
         let last = null, lastNode = null;
-        for (const turn of history.turns || []) { last = turn; lastNode = add(turn); }
+        for (const turn of history.turns || []) { last = turn; lastNode = add(turn, settled.includes(turn.phase)); }
         toBottom();
         // A turn that was running when this page opened goes on being watched.
         if (last && !settled.includes(last.phase)) follow(lastNode, last);
