@@ -207,6 +207,16 @@ that a browser could not start inside the session's sandbox, which an open sessi
         SPRAVA_REAL_PERSON_LINE='Call the tool of the server named notes and answer with what it returned.' \
         SPRAVA_REAL_PERSON_EXPECT=bittern ./scripts/test.sh --filter RealPersonSetupTests
 
+A fourth runs Sprava's launch through the person's account router (decisions.md D61), with nothing changed for the
+test: a session without tools, whose second turn has to remember the first, and a binder's session whose second
+turn asks the router for another account and has to remember the first. It spends a little of whichever account
+the router picks, and removes both sessions' records from the person's Claude Code folder afterwards. Run it after a change to
+the launch, an update of the router or of Claude Code:
+
+    SPRAVA_REAL_AIQ=~/.local/bin/aiq ./scripts/test.sh --filter RealRouterTurnTests
+
+It passed with aiq 0.9.2 and CLI 2.1.336 on 2026-12-04.
+
 ## Unfinished work
 
 Use invented text in an Inbox note, a binder note, a To-do draft, an item edit, a review-card edit, a filing answer,

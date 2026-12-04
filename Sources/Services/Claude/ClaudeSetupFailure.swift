@@ -30,6 +30,7 @@ public enum ClaudeSetupFailure: String, Error, Sendable, CaseIterable {
             case .managedPolicy: return .managedPolicy
             case .unsafeHome: return .privateHome
             case .invalidInput: return .tokenFormat
+            case .routerNeedsOpenSession: return .unavailable
             }
         }
         if error is ClaudeReadAccount.Refused { return .account }

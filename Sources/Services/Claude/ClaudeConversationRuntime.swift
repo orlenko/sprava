@@ -718,6 +718,8 @@ public actor ClaudeConversationRuntime {
             case .deadline: return "deadline"
             case .exitUnconfirmed: return "exit_unconfirmed"
             case .replacementRequired: return "replacement_required"
+            case .routerNoQuota: return "no_quota"
+            case .routerRefused: return "router_refused"
             }
         }
         // The account check before a turn did not pass: the person is sent to the Assistant page.

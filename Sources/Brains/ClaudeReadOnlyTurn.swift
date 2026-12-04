@@ -9,6 +9,9 @@ import SpravaKit
 package final class ClaudeReadOnlyTurn: @unchecked Sendable {
     package enum Failure: Error, Sendable, Equatable, CustomStringConvertible {
         case busy, startFailed, protocolMismatch, authentication, usageLimit, usageLimitMidTurn, engineFailed, endedWithoutResult, outputLimit, deadline, exitUnconfirmed, replacementRequired
+        /// The person's router started nothing: no account of theirs has quota now, or it has nothing to start
+        /// (no account, no CLI, a setting of its own). Its exit codes 75 and 78 (aiq's machine interface).
+        case routerNoQuota, routerRefused
         package var description: String {
             switch self {
             case .busy: "Claude is already answering in this session."
@@ -23,10 +26,15 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
             case .deadline: "Claude did not finish within the conversation deadline."
             case .exitUnconfirmed: "Claude has not confirmed that its process stopped."
             case .replacementRequired: "This conversation needs a fresh session from the saved app history."
+            case .routerNoQuota: "None of your Claude accounts has quota now."
+            case .routerRefused: "aiq could not start Claude."
             }
         }
     }
     package enum Reply: Sendable, Equatable { case text(String), interrupted }
+    /// What a router's own exit code says (aiq's machine interface): 75, nothing is available now; 78, there is
+    /// nothing to start and a person has to change something. Any other code is the CLI's own.
+    static func routerRefusal(_ code: Int32?) -> Failure? { code == 75 ? .routerNoQuota : code == 78 ? .routerRefused : nil }
     /// Nothing here is decoded from a model request. Environment is explicit; it is never inherited.
     package struct Launch: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
         let executable: URL
@@ -41,11 +49,14 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         let secret: String?
         /// Sprava's own tools, which it answers on this launch's pipe.
         let appTools: ClaudeAppTools?
+        /// Whether the executable is the person's router, which becomes the CLI or refuses with a code of its own.
+        let routed: Bool
         package init(executable: URL, arguments: [String], environment: [String: String], directory: URL, sessionID: UUID,
-                     tools: Set<String> = [], secret: String? = nil, appTools: ClaudeAppTools? = nil, onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) {
+                     tools: Set<String> = [], secret: String? = nil, appTools: ClaudeAppTools? = nil, routed: Bool = false,
+                     onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) {
             self.executable = executable; self.arguments = arguments; self.environment = environment
             self.directory = directory; self.sessionID = sessionID; self.tools = tools; self.secret = secret; self.appTools = appTools
-            self.onSpawn = onSpawn
+            self.routed = routed; self.onSpawn = onSpawn
         }
         package var description: String { "<Claude read-only launch>" }
         package var debugDescription: String { description }
@@ -160,7 +171,11 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
             if polls[2].revents & Int16(POLLOUT) != 0, offset < outgoing.count {
                 let count = outgoing.withUnsafeBytes { Darwin.write(child.input, $0.baseAddress!.advanced(by: offset), outgoing.count - offset) }
                 if count > 0 { offset += count }
-                else if count == 0 || (errno != EAGAIN && errno != EINTR) { throw Failure.engineFailed }
+                else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                    // A router that started nothing has closed the pipe a long line was still going into.
+                    if launch.routed, !frames.initialized, child.finish(), let refusal = Self.routerRefusal(child.exitCode) { throw refusal }
+                    throw Failure.engineFailed
+                }
             }
             for index in 0..<2 where polls[index].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
                 let count = buffer.withUnsafeMutableBytes { Darwin.read(polls[index].fd, $0.baseAddress, $0.count) }
@@ -187,6 +202,8 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
                     } // stderr is counted, discarded, and never turned into an error/log message.
                 } else if count == 0, index == 0, !frames.ended {
                     if supervisor.stopCause != nil { return try completeStoppedProcess() }
+                    // A router that started nothing says why by its exit code, and has printed no frame.
+                    if launch.routed, !frames.initialized, child.finish(), let refusal = Self.routerRefusal(child.exitCode) { throw refusal }
                     throw Failure.endedWithoutResult
                 } else if count == 0, index == 1 {
                     diagnosticOpen = false

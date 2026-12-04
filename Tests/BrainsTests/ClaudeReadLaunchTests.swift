@@ -25,6 +25,72 @@ import Testing
         #expect(!String(reflecting: plan).contains("invented-private-credential"))
     }
 
+    /// Through the person's router (decisions.md D61) the launch is the router's command line and then the CLI's
+    /// own arguments; it runs as the person's programs do, with their home, name and path, and holds no token.
+    @Test func aLaunchThroughTheRouterIsTheRoutersCommandWithThePersonsHomeAndNoToken() throws {
+        let folder = try home()
+        let router = ClaudeReadLaunch.Router(program: URL(fileURLWithPath: "/opt/invented/bin/aiq"), home: "/Users/invented", user: "invented",
+                                             path: "/opt/invented/bin:/usr/bin:/bin")
+        let session = UUID()
+        let plan = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/claude"), home: folder, sessionID: session,
+                                            credential: "", policy: "Canonical fixture policy only.", router: router)
+        #expect(plan.executable.path == "/opt/invented/bin/aiq" && plan.routed && plan.secret == nil)
+        #expect(Array(plan.arguments.prefix(5)) == ["run", "claude", "--mode", "interactive", "--"])
+        // No sandbox goes around the router, and the CLI's program is the router's to find.
+        #expect(!plan.arguments.contains("-f") && !plan.arguments.contains("/opt/invented/claude"))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("app-sandbox.sb").path))
+        // A session without tools still has none, and runs in its own folder, by which the CLI names its record.
+        #expect(plan.arguments.contains("--safe-mode") && plan.arguments.contains("--restricted"))
+        #expect(plan.directory.path == folder.resolvingSymlinksInPath().path)
+        #expect(router.record(of: URL(fileURLWithPath: "/invented/read-homes/1F/a b.c_d")).path == "/Users/invented/.claude/projects/-invented-read-homes-1F-a-b-c-d")
+        #expect(plan.arguments.contains("--disallowedTools") && !plan.arguments.contains("--add-dir"))
+        let environment = plan.environment
+        #expect(environment["HOME"] == "/Users/invented" && environment["USER"] == "invented" && environment["LOGNAME"] == "invented")
+        #expect(environment["PATH"] == "/opt/invented/bin:/usr/bin:/bin")
+        #expect(environment["CLAUDE_CONFIG_DIR"] == nil && environment["CLAUDE_CODE_OAUTH_TOKEN"] == nil
+                && environment["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"] == nil)
+        #expect(environment["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1" && environment["TMPDIR"] == folder.resolvingSymlinksInPath().appendingPathComponent("tmp").path)
+
+        // A binder's session: the binder is its folder, the whole disk is in reach, its sessions are kept, and
+        // the token's pipe is not named.
+        let binder = try home()
+        try AtomicFile.makePrivateFolder(binder)
+        let reach = ClaudeReadLaunch.Reach(folder: binder, proxyPort: 4000, variables: ["PATH": "/opt/person/bin:/usr/bin"])
+        let open = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/claude"), home: try home(), sessionID: session,
+                                            credential: "", policy: "Canonical fixture policy only.", reach: reach, router: router)
+        #expect(open.executable.path == "/opt/invented/bin/aiq" && open.secret == nil && open.directory.resolvingSymlinksInPath().path == binder.resolvingSymlinksInPath().path)
+        #expect(Array(open.arguments.prefix(5)) == router.arguments && open.arguments.contains("--add-dir"))
+        // After an account's limit the next turn asks the router for another account.
+        var other = router; other.next = true
+        let moved = try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/claude"), home: try home(), sessionID: session,
+                                             credential: "", policy: "Canonical fixture policy only.", reach: reach, router: other)
+        #expect(Array(moved.arguments.prefix(6)) == ["run", "claude", "--mode", "interactive", "--next", "--"])
+        #expect(open.environment["HOME"] == "/Users/invented" && open.environment["USER"] == "invented" && open.environment["PATH"] == "/opt/person/bin:/usr/bin")
+        #expect(open.environment["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"] == nil && open.environment["CLAUDE_CONFIG_DIR"] == nil)
+        #expect(open.environment[AgentContainment.variable] == session.uuidString.lowercased())
+
+        // A binder kept inside its folder cannot be started through the router, and nothing is written for it.
+        let walledHome = try home()
+        let walled = ClaudeReadLaunch.Reach(folder: binder, proxyPort: 4000, open: false)
+        #expect(throws: ClaudeReadLaunch.Refused.routerNeedsOpenSession) {
+            try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/claude"), home: walledHome, sessionID: session,
+                                      credential: "", policy: "x", reach: walled, router: router)
+        }
+        #expect(!FileManager.default.fileExists(atPath: walledHome.path))
+        // A router that names no person, or a path with a control character, starts nothing.
+        for broken in [ClaudeReadLaunch.Router(program: router.program, home: "/Users/invented", user: "", path: "/usr/bin"),
+                       ClaudeReadLaunch.Router(program: router.program, home: "/Users/invented", user: "invented", path: "/usr/bin\u{1}")] {
+            #expect(throws: ClaudeReadLaunch.Refused.invalidInput) {
+                try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/claude"), home: try home(), sessionID: session, credential: "", policy: "x", router: broken)
+            }
+        }
+        // Without a router a launch still needs its token.
+        #expect(throws: ClaudeReadLaunch.Refused.invalidInput) {
+            try ClaudeReadLaunch.plan(program: URL(fileURLWithPath: "/opt/invented/claude"), home: try home(), sessionID: session, credential: "", policy: "x")
+        }
+        #expect(!String(reflecting: router).contains("/Users/invented"))
+    }
+
     /// A launch names Opus unless it asks for Sonnet, and nothing else can reach `--model` (decisions.md D40).
     @Test func theModelIsOpusUnlessSonnetIsAskedFor() throws {
         func model(_ chosen: ClaudeReadLaunch.Model?) throws -> [String] {
