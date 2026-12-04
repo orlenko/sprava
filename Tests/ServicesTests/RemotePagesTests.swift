@@ -21,13 +21,53 @@ import Testing
         #expect(script.contains("'/api/ask'") && script.contains("'/api/sign-in'") && !script.contains("XMLHttpRequest"))
     }
 
-    /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.
-    private func read(_ reply: String) throws -> JSONValue {
+    /// The page's script, as far as it runs without a browser: the functions that stand before the rest.
+    private func script() throws -> JSContext {
         let script = String(decoding: try #require(RemotePages.load()["/app.js"]).body, as: UTF8.self)
         let context = try #require(JSContext())
-        // The rest of the script needs a browser and stops here without one; `replyData` stands before it.
         context.exceptionHandler = { _, _ in }
         context.evaluateScript(script)
+        return context
+    }
+
+    /// The page of every binder's to-dos filters as the app's To-dos page does.
+    @Test func aToDoIsFoundByItsWordsItsPriorityAndItsPlace() throws {
+        let context = try script()
+        func passes(_ item: String, binder: String = "invented-house", _ filter: String) throws -> Bool {
+            try #require(context.evaluateScript("todoMatches(\(item), \"\(binder)\", \(filter))")).toBool()
+        }
+        let item = #"{"id":"inv-5","title":"Buy filters for the Café","priority":"normal","tags":["house"],"contexts":["@errands"]}"#
+        #expect(try passes(item, "{}"))
+        // Every word, in the title, the binder's name, the id, a tag or a place; accents and capitals aside.
+        for words in ["cafe FILTERS", "invented buy", "inv-5", "#house", "@errands"] { #expect(try passes(item, #"{"query":"\#(words)"}"#), "\(words)") }
+        #expect(try !passes(item, #"{"query":"filters garden"}"#))
+        #expect(try !passes(item, #"{"high":true}"#))
+        #expect(try passes(#"{"title":"T","priority":"high"}"#, #"{"high":true}"#))
+        // A to-do with no place, or `@anywhere`, can be done at any; one with another place is hidden.
+        #expect(try passes(item, #"{"context":"@errands"}"#) && !passes(item, #"{"context":"@desk"}"#))
+        #expect(try passes(#"{"title":"T"}"#, #"{"context":"@desk"}"#))
+        #expect(try passes(#"{"title":"T","contexts":["@anywhere"]}"#, #"{"context":"@desk"}"#))
+        // Fields in another shape than the catalog's do not stop the page.
+        #expect(try passes(#"{"title":7,"tags":"x","contexts":[1]}"#, #"{"query":""}"#))
+        #expect(try !passes(#"{"title":7,"tags":"x","contexts":[1]}"#, #"{"query":"x"}"#))
+    }
+
+    /// A to-do being typed keeps the place picked for it when the last other to-do at that place is checked off:
+    /// the list was drawn again without that place, and the to-do was then added with none.
+    @Test func thePlacePickedForAToDoBeingTypedIsStillOffered() throws {
+        let context = try script()
+        func choices(_ call: String) throws -> String { try #require(context.evaluateScript("JSON.stringify(placeChoices(\(call)))")?.toString()) }
+        #expect(try choices(#"["@desk"], "@errands""#) == #"["@desk","@errands"]"#)
+        #expect(try choices(#"[], "@errands""#) == #"["@errands"]"#)
+        #expect(try choices(#"["@desk", "@errands"], "@errands""#) == #"["@desk","@errands"]"#)
+        #expect(try choices(#"["@desk", 7, ""], """#) == #"["@desk"]"#)
+        #expect(try choices("null, undefined") == "[]")
+    }
+
+    /// What the page's script makes of a reply, as JSON text; "null" when it would show the text as it is.
+    private func read(_ reply: String) throws -> JSONValue {
+        // The rest of the script needs a browser and stops there without one; `replyData` stands before it.
+        let context = try script()
         context.setObject(reply, forKeyedSubscript: "kept" as NSString)
         let made = try #require(context.evaluateScript("JSON.stringify(replyData(kept))")?.toString())
         return try JSONParser.parse(made).value

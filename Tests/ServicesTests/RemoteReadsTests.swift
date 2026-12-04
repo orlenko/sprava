@@ -7,7 +7,7 @@ import SpravaKit
 import SpravaTestSupport
 import Testing
 
-/// The two reads of the remote pages: the binders by id, and one binder's state. Invented data only.
+/// The reads of the remote pages: the binders by id, one binder's state, and every binder's to-dos. Invented data only.
 @Suite struct RemoteReadsTests {
     let support = FileManager.default.temporaryDirectory.appendingPathComponent("sprava-remote-reads-" + UUID().uuidString)
     /// 2026-10-07, noon, in UTC.
@@ -92,6 +92,50 @@ import Testing
         catalog.set("meta", .object(meta))
         try Data(JSONWriter.pretty(.object(catalog)).utf8).write(to: folder.appendingPathComponent("catalog.json"))
         #expect(RemoteReads.binder("b1", support: support, now: noon, timeZone: utc)?["description"] == .str("An invented description"))
+    }
+
+    /// Every binder's open to-dos in one list: the groups of the app's To-dos page, each item with its binder's id.
+    @Test func everyBindersToDosAreOneListByGroup() throws {
+        let first = try binder("estate-example")
+        let second = try binder("invented-garden", adopted: false)
+        // In the second binder the instalment is due on the day the appraisal is.
+        let url = second.appendingPathComponent("catalog.json")
+        let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        try Data(text.replacingOccurrences(of: "2026-11-14", with: "2026-10-15").utf8).write(to: url)
+
+        let board = RemoteReads.todos(support: support, now: noon, timeZone: utc)
+        #expect(board["today"] == .str("2026-10-07"))
+        let groups = try #require(board["groups"]?.arrayValue)
+        // Nudge and Waiting are one group; a group with nothing in it is left out.
+        #expect(groups.compactMap { $0["group"]?.stringValue } == ["next7", "waiting", "later"])
+        #expect(groups.compactMap { $0["title"]?.stringValue } == ["Next 7 days", "Waiting", "Later"])
+        func rows(_ group: Int) -> [String] {
+            (groups[group]["items"]?.arrayValue ?? []).map { entry in
+                let id = entry["item"]?["id"]?.stringValue ?? ""
+                return "\(entry["binder"]?.stringValue ?? "") \(entry["bucket"]?.stringValue ?? "") \(id.suffix(3))"
+            }
+        }
+        // The same to-do in two binders of one name (the fixture's): the binder's id decides.
+        #expect(rows(0) == ["b1 next7 007", "b2 next7 007"])
+        // By the day to follow up, so what is to nudge comes before what still waits.
+        #expect(rows(1) == ["b1 nudge 012", "b2 nudge 012", "b1 waiting 008", "b2 waiting 008"])
+        // By the day due, then priority: high before normal on the same day, across binders.
+        #expect(rows(2) == ["b1 later 009", "b2 later 009", "b2 later 010", "b1 later 010"])
+        // An item is passed whole, as the catalog holds it.
+        #expect(groups[0]["items"]?.arrayValue?.first?["item"]?["title"] == .str("File the estate inventory with the notary"))
+        // The binders a row names, by the name each catalog gives, and whether a to-do can be added to each.
+        let named = (board["binders"]?.arrayValue ?? []).map(JSONWriter.compact).sorted()
+        #expect(named == [#"{"id":"b1","name":"estate-example","writable":true}"#, #"{"id":"b2","name":"estate-example","writable":false}"#])
+        // The places open items name: not `@anywhere`, and not the place of a hidden item.
+        #expect(board["contexts"] == .array([.str("@computer"), .str("@online")]))
+        let sent = self.text(board)
+        for folder in [first, second] { #expect(!sent.contains(folder.path)) }
+        #expect(!sent.contains(support.path))
+    }
+
+    @Test func aShelfWithNothingOpenIsAnEmptyList() throws {
+        let board = RemoteReads.todos(support: support, now: noon, timeZone: utc)
+        #expect(board["groups"] == .array([]) && board["binders"] == .array([]) && board["contexts"] == .array([]))
     }
 
     @Test func anIdReachesABinderOnTheShelfOrNothing() throws {

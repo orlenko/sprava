@@ -4,9 +4,9 @@ import Foundation
 import Shelf
 import SpravaKit
 
-/// The two reads the remote pages need that the app takes from disk in its own process: the binders, and one
-/// binder's state (docs/remote.md section 4). Reads only: nothing here writes, in a binder or in Sprava's state, so
-/// both run off the single writer's queue and a page that reloads its list holds up nothing.
+/// The reads the remote pages need that the app takes from disk in its own process: the binders, one binder's
+/// state, and what is open in every binder (docs/remote.md section 4). Reads only: nothing here writes, in a binder
+/// or in Sprava's state, so they run off the single writer's queue and a page that reloads its list holds up nothing.
 ///
 /// A binder is named by the id Sprava keeps for it (`binder-ids.json`), never by a path. An id is resolved against
 /// the binders on the shelf at that moment, so a remote request reaches a binder on the shelf or nothing.
@@ -83,6 +83,89 @@ public enum RemoteReads {
         }))
         if page.hiddenCount > 0 { out.set("hidden", .int(page.hiddenCount)) }
         return out
+    }
+
+    /// The groups of the page that shows every binder's open items, in their order: the buckets of binder-v0
+    /// section 5.2 with Nudge and Waiting together, the items to chase, as the app's To-dos page has them.
+    static let groups: [(key: String, title: String, buckets: [Bucket])] = [
+        ("overdue", Bucket.overdue.title, [.overdue]), ("today", Bucket.today.title, [.today]),
+        ("next7", Bucket.next7.title, [.next7]), ("waiting", Bucket.waiting.title, [.nudge, .waiting]),
+        ("later", Bucket.later.title, [.later]), ("no_deadline", Bucket.noDeadline.title, [.noDeadline]),
+    ]
+
+    /// What is open in every binder on the shelf, in one list: each group's items across binders, each with the id
+    /// of its binder and its bucket there. `binders` names them: every binder that can be opened from a page, with
+    /// whether a to-do can be added to it. `contexts` are the places the open items name, `@anywhere` aside.
+    public static func todos(support: URL, now: Date = Date(), timeZone: TimeZone = .current) -> JSONObject {
+        let today = CalendarDate.today(in: timeZone, now: now)
+        let (rows, unlisted, note) = shelf(support: support)
+        var found: [Bucket: [Open]] = [:], binders: [JSONValue] = [], contexts = Set<String>(), hidden = 0
+        // An archived binder is listed and cannot be opened (`place`), so nothing of it could be changed here.
+        for (id, row) in rows where !row.archived {
+            let teka = row.teka, page = teka.nowPage(today: today, timeZone: timeZone)
+            binders.append(.obj([("id", .str(id)), ("name", .str(teka.name)), ("writable", .bool(teka.isAdopted && !teka.writesBlocked))]))
+            hidden += page.hiddenCount
+            for (bucket, items) in page.items {
+                // An entry of `open_items[]` that is no object has nothing a page could show or change.
+                for item in items where item.object != nil {
+                    found[bucket, default: []].append(Open(binder: id, name: teka.name, bucket: bucket, item: item))
+                    contexts.formUnion(item.contexts)
+                }
+            }
+        }
+        contexts.remove("@anywhere")
+        var out = JSONObject([("today", .str(today.description))])
+        out.set("groups", .array(groups.compactMap { group in
+            let entries = group.buckets.flatMap { found[$0] ?? [] }.sorted(by: Open.order(waiting: group.key == "waiting", dated: group.key != "no_deadline"))
+            guard !entries.isEmpty else { return nil }
+            return .obj([("group", .str(group.key)), ("title", .str(group.title)), ("items", .array(entries.map { entry in
+                .obj([("binder", .str(entry.binder)), ("bucket", .str(entry.bucket.rawValue)), ("item", entry.item.raw)])
+            }))])
+        }))
+        out.set("binders", .array(binders))
+        out.set("contexts", .array(contexts.sorted(by: Open.textLess).map { .str($0) }))
+        if hidden > 0 { out.set("hidden", .int(hidden)) }
+        if unlisted > 0 { out.set("unlisted", .int(unlisted)) }
+        if let note { out.set("note", .str(note)) }
+        return out
+    }
+
+    /// One open item among every binder's.
+    struct Open {
+        let binder: String, name: String, bucket: Bucket, item: Item
+
+        static func textLess(_ a: String, _ b: String) -> Bool {
+            Array(a.precomposedStringWithCanonicalMapping.unicodeScalars.map(\.value))
+                .lexicographicallyPrecedes(b.precomposedStringWithCanonicalMapping.unicodeScalars.map(\.value))
+        }
+
+        static func rank(_ item: Item) -> Int {
+            switch item.priority {
+            case .high?: 0
+            case .normal?: 1
+            case .low?: 2
+            case nil: 3
+            }
+        }
+
+        /// binder-v0 section 5.2's order within a bucket, across binders: by date (the oldest first; in Waiting the
+        /// day to follow up, a missing one first), then priority, title and id, then the binder's name and its id.
+        static func order(waiting: Bool, dated: Bool) -> (Open, Open) -> Bool {
+            { a, b in
+                let x = !dated ? nil : waiting ? a.item.followUpAt : a.item.due
+                let y = !dated ? nil : waiting ? b.item.followUpAt : b.item.due
+                if x != y {
+                    guard let x else { return waiting }
+                    guard let y else { return !waiting }
+                    return x < y
+                }
+                if rank(a.item) != rank(b.item) { return rank(a.item) < rank(b.item) }
+                if a.item.titleSortKey != b.item.titleSortKey { return textLess(a.item.titleSortKey, b.item.titleSortKey) }
+                if a.item.idText != b.item.idText { return textLess(a.item.idText, b.item.idText) }
+                if a.name != b.name { return textLess(a.name, b.name) }
+                return textLess(a.binder, b.binder)
+            }
+        }
     }
 
     private static func summary(_ id: String, _ row: ShelfRow, _ today: CalendarDate, _ timeZone: TimeZone) -> JSONObject {

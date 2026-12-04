@@ -1,7 +1,7 @@
 import Foundation
 import SpravaKit
 
-/// What a device that is let in may ask (docs/remote.md section 4): the two reads of `RemoteReads`, and the commands
+/// What a device that is let in may ask (docs/remote.md section 4): the reads of `RemoteReads`, and the commands
 /// the pages use, which go through the routing the app's own requests take. Every other command is refused by name,
 /// so a page reaches the conversation, the cards and the to-dos, and nothing else the runtime answers: no setting,
 /// no sign-in, no backup, none of Sprava's stored secrets.
@@ -18,8 +18,8 @@ public struct RemoteCommands: Sendable {
         // The to-dos, and what Undo names after a reload.
         "apply", "undo", "history",
     ]
-    /// The two reads answered here, off the runtime's queue.
-    public static let reads: Set<String> = ["binders", "binder"]
+    /// The reads answered here, off the runtime's queue.
+    public static let reads: Set<String> = ["binders", "binder", "todos"]
     /// A code that signs in one more device, also answered here. A device that is let in can do what the person
     /// can (docs/remote.md section 3), so it can let in another of theirs: the laptop at work, from the phone, with
     /// nobody at the Mac.
@@ -52,8 +52,8 @@ public struct RemoteCommands: Sendable {
     /// The answer to one request of a signed-in device, as the text of a JSON object.
     public func ask(_ request: JSONObject) async -> String {
         guard case .string(let command)? = request["command"] else { return Self.unknownCommand }
-        if command == "binders" {
-            var answer = RemoteReads.binders(support: support, now: now())
+        if command == "binders" || command == "todos" {
+            var answer = command == "todos" ? RemoteReads.todos(support: support, now: now()) : RemoteReads.binders(support: support, now: now())
             answer.set("ok", .bool(true))
             return JSONWriter.compact(.object(answer))
         }

@@ -1,5 +1,5 @@
-// The remote pages (docs/remote.md sections 3 and 4): the binders, a binder's to-dos, its conversation with Claude
-// and the cards that wait. Everything goes to the Mac as a JSON POST from this page, by `fetch`: with the door's
+// The remote pages (docs/remote.md sections 3 and 4): what is open in every binder, the binders, a binder's to-dos,
+// its conversation with Claude and the cards that wait. Everything goes to the Mac as a JSON POST from this page, by `fetch`: with the door's
 // `no-referrer` policy a form would name its origin as `null` and be refused.
 //
 // A binder is named by the id the Mac gives it (b1, b2, ...); no folder path is ever in this page's address.
@@ -40,6 +40,32 @@ function replyData(raw) {
     };
 }
 
+// Text as a search compares it: without accents or capitals.
+function fold(text) { return String(text).normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase(); }
+
+// Whether a to-do passes the filters of the page that lists every binder's, as the app's To-dos page applies them:
+// every word typed is in its title, its binder's name, its id, a #tag or a context; high priority only; and the
+// place the person is at. A to-do that names no place, or `@anywhere`, can be done at any.
+function todoMatches(item, binder, filter) {
+    const strings = (list) => (Array.isArray(list) ? list.filter((value) => typeof value === 'string') : []);
+    if (filter.high && item.priority !== 'high') return false;
+    const contexts = strings(item.contexts);
+    if (filter.context && contexts.length && !contexts.includes(filter.context) && !contexts.includes('@anywhere')) return false;
+    const words = fold(filter.query || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const fields = [item.title, binder, item.id].filter((value) => typeof value === 'string' || typeof value === 'number');
+    const hay = fold(fields.concat(strings(item.tags).map((tag) => '#' + tag), contexts).join('\n'));
+    return words.every((word) => hay.includes(word));
+}
+
+// The places the row that adds a to-do offers: the ones open to-dos name, and the one the person already picked for
+// the to-do being typed. That one may be on no other to-do by now (the last one there was just checked off), and it
+// is still the place the person chose.
+function placeChoices(contexts, picked) {
+    const places = (Array.isArray(contexts) ? contexts : []).filter((place) => typeof place === 'string' && place);
+    return typeof picked === 'string' && picked && !places.includes(picked) ? places.concat(picked) : places;
+}
+
 (() => {
     const app = document.getElementById('app');
     const pollEvery = 1500;
@@ -50,6 +76,9 @@ function replyData(raw) {
     // after every change and on every visit, and what was typed must still be there.
     const newTodos = new Map();
     const messages = new Map();
+    // The page of every binder's to-dos: its filters, the groups shut, and the binder a new to-do goes to.
+    const filter = { query: '', high: false, context: '' };
+    const shut = new Set();
     // The turns whose suggested to-do was added from this page, so its button is not offered twice.
     const addedFrom = new Set();
 
@@ -151,10 +180,23 @@ function replyData(raw) {
 
     const countWords = { overdue: 'overdue', today: 'today', next7: 'this week', nudge: 'to nudge' };
 
+    // The top of the two pages that are about every binder.
+    function home(tab) {
+        const link = (key, words) => h('a', { href: '#/' + key, class: tab === key ? 'here' : null, text: words });
+        return h('div', { class: 'head' }, h('h1', { text: 'Sprava' }), h('div', { class: 'tabs home' }, link('', 'To-dos'), link('binders', 'Binders')));
+    }
+
+    function shelfNotes(answer) {
+        return [answer.unlisted > 0 ? h('p', { class: 'note', text: answer.unlisted === 1
+            ? 'One binder was just added on the Mac and will be listed within a few minutes.'
+            : answer.unlisted + ' binders were just added on the Mac and will be listed within a few minutes.' }) : null,
+        answer.note ? h('p', { class: 'problem', text: answer.note }) : null];
+    }
+
     async function binders(mine) {
-        show(h('h1', { text: 'Sprava' }), h('p', { class: 'note', text: 'Loading…' }));
+        show(home('binders'), h('p', { class: 'note', text: 'Loading…' }));
         let answer;
-        try { answer = await ask('binders'); } catch (error) { if (mine === view) show(h('h1', { text: 'Sprava' }), failure(error)); return; }
+        try { answer = await ask('binders'); } catch (error) { if (mine === view) show(home('binders'), failure(error)); return; }
         if (mine !== view) return;
         const rows = (answer.binders || []).map((binder) => {
             const counts = binder.counts || {};
@@ -162,17 +204,16 @@ function replyData(raw) {
                 .map((key) => h('span', { class: 'chip' + (key === 'overdue' ? ' late' : ''), text: counts[key] + ' ' + countWords[key] }));
             if (binder.cards > 0) chips.push(h('span', { class: 'chip cards', text: binder.cards + (binder.cards === 1 ? ' card' : ' cards') }));
             if (binder.archived) chips.push(h('span', { class: 'chip', text: 'archived' }));
-            return h('li', {}, h('a', { class: 'row', href: '#/' + binder.id },
-                h('div', { class: 'name', text: binder.name }),
+            const part = (key, words) => h('a', { href: '#/' + binder.id + (key ? '/' + key : ''), text: words });
+            return h('li', {}, h('div', { class: 'row' },
+                h('a', { class: 'name', href: '#/' + binder.id, text: binder.name }),
                 binder.description ? h('div', { class: 'about', text: binder.description }) : null,
-                chips.length ? h('div', { class: 'chips' }, chips) : null));
+                chips.length ? h('div', { class: 'chips' }, chips) : null,
+                h('div', { class: 'parts' }, part('', 'To-dos'), part('talk', 'Talk'), part('cards', 'Cards'))));
         });
-        show(h('h1', { text: 'Sprava' }),
+        show(home('binders'),
             rows.length ? h('ul', { class: 'list' }, rows) : h('p', { class: 'note', text: 'No binders are on the shelf yet.' }),
-            answer.unlisted > 0 ? h('p', { class: 'note', text: answer.unlisted === 1
-                ? 'One binder was just added on the Mac and will be listed within a few minutes.'
-                : answer.unlisted + ' binders were just added on the Mac and will be listed within a few minutes.' }) : null,
-            answer.note ? h('p', { class: 'problem', text: answer.note }) : null,
+            shelfNotes(answer),
             h('p', { class: 'foot' }, h('a', { href: '#/device', text: 'Sign in another device' })));
     }
 
@@ -182,7 +223,7 @@ function replyData(raw) {
         const name = h('input', { type: 'text', placeholder: 'Its name, such as Work laptop', 'aria-label': 'Device name', autocomplete: 'off', maxlength: '64' });
         const button = h('button', { class: 'main', type: 'submit', text: 'Make a Code' });
         const out = h('div', {});
-        show(h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/', text: '‹ Binders' }), h('h2', { text: 'Another device' }))),
+        show(h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/binders', text: '‹ Binders' }), h('h2', { text: 'Another device' }))),
             h('p', { class: 'note', text: 'For a device of yours that is in your tailnet under your own login. It will be able to do what this one can.' }),
             h('form', { class: 'add', onsubmit: async (event) => {
                 event.preventDefault();
@@ -207,59 +248,71 @@ function replyData(raw) {
     function bar(id, name, tab, cards) {
         const link = (key, words) => h('a', { href: '#/' + id + (key ? '/' + key : ''), class: tab === key ? 'here' : null, text: words });
         return h('div', { class: 'bar' },
-            h('div', { class: 'top' }, h('a', { href: '#/', text: '‹ Binders' }), h('h2', { text: name || '' })),
+            h('div', { class: 'top' }, h('a', { href: '#/binders', text: '‹ Binders' }), h('h2', { text: name || '' })),
             h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards')));
     }
 
     // ---- To-dos ----
+
+    // One change to a binder's to-dos, then the view drawn again with what happened and its Undo. `sent` is what
+    // the form held when a to-do was added, so only that to-do leaves the form; words typed since stay.
+    function changer(id, form, mine, reload) {
+        return async (op, args, words, sent) => {
+            try {
+                const done = await ask('apply', { binder: id, op, args });
+                const typed = newTodos.get(form);
+                if (sent && typed && typed.title === sent.title && typed.due === sent.due) newTodos.set(form, Object.assign({}, typed, { title: '', due: '', priority: 'normal', context: '' }));
+                if (mine !== view) return;
+                const line = done.next_due ? words + ' Next: ' + dayWords(done.next_due) + '.' : words;
+                await reload(done.op ? { line, op: done.op, binder: id } : { line });
+            } catch (error) {
+                if (mine === view) await reload({ line: error instanceof SignedOut ? 'This device is no longer signed in.' : error.message, problem: true });
+            }
+        };
+    }
+
+    function flashLine(flash, mine, reload) {
+        return h('div', { class: 'flash' + (flash.problem ? ' problem' : '') }, h('span', { text: flash.line }),
+            flash.op ? h('button', { class: 'quiet', text: 'Undo', onclick: async (event) => {
+                event.target.disabled = true;
+                try { await ask('undo', { binder: flash.binder, op_id: flash.op }); if (mine === view) await reload({ line: 'Undone.' }); }
+                catch (error) { if (mine === view) await reload({ line: error.message, problem: true }); }
+            } }) : null);
+    }
+
+    // The row a to-do is added with. `more` are the fields the page of every binder adds: the priority, the place
+    // and the binder it goes to.
+    function addForm(form, more, add) {
+        const typed = newTodos.get(form) || { title: '', due: '' };
+        const title = h('input', { type: 'text', placeholder: 'Add a to-do', 'aria-label': 'New to-do', autocomplete: 'off' });
+        const due = h('input', { type: 'date', 'aria-label': 'Due date' });
+        const keep = () => newTodos.set(form, Object.assign({}, newTodos.get(form), { title: title.value, due: due.value }));
+        for (const field of [title, due]) { field.addEventListener('input', keep); field.addEventListener('change', keep); }
+        title.value = typed.title || '';
+        due.value = typed.due || '';
+        return h('form', { class: 'add', onsubmit: (event) => {
+            event.preventDefault();
+            const words = title.value.trim();
+            if (!words) return;
+            const item = { id: '$new:1', title: words, status: 'open', priority: 'normal' };
+            if (due.value) item.due = due.value; else item.no_deadline = true;
+            event.target.querySelector('button').disabled = true;
+            keep();
+            add(item, { title: title.value, due: due.value });
+        } }, title, due, more, h('button', { class: 'main', type: 'submit', text: 'Add' }));
+    }
 
     async function todos(id, mine, flash) {
         let state;
         try { state = await ask('binder', { binder: id }); } catch (error) { if (mine === view) show(bar(id, '', '', 0), failure(error)); return; }
         if (mine !== view) return;
         const reload = (line) => todos(id, mine, line);
-        const change = async (op, args, words, sent) => {
-            try {
-                const done = await ask('apply', { binder: id, op, args });
-                // Only the to-do that was added leaves the form; words typed since stay.
-                const typed = newTodos.get(id);
-                if (sent && typed && typed.title === sent.title && typed.due === sent.due) newTodos.delete(id);
-                if (mine !== view) return;
-                const line = done.next_due ? words + ' Next: ' + dayWords(done.next_due) + '.' : words;
-                await reload(done.op ? { line, op: done.op } : { line });
-            } catch (error) {
-                if (mine === view) await reload({ line: error instanceof SignedOut ? 'This device is no longer signed in.' : error.message, problem: true });
-            }
-        };
+        const change = changer(id, id, mine, reload);
 
         const parts = [bar(id, state.name, '', state.cards)];
         if (!state.writable) parts.push(h('p', { class: 'note', text: 'This binder cannot be changed from here: ' + (state.state || 'it is read-only') + '.' }));
-        if (flash) {
-            parts.push(h('div', { class: 'flash' + (flash.problem ? ' problem' : '') }, h('span', { text: flash.line }),
-                flash.op ? h('button', { class: 'quiet', text: 'Undo', onclick: async (event) => {
-                    event.target.disabled = true;
-                    try { await ask('undo', { binder: id, op_id: flash.op }); if (mine === view) await reload({ line: 'Undone.' }); }
-                    catch (error) { if (mine === view) await reload({ line: error.message, problem: true }); }
-                } }) : null));
-        }
-        if (state.writable) {
-            const typed = newTodos.get(id) || { title: '', due: '' };
-            const keep = () => newTodos.set(id, { title: title.value, due: due.value });
-            const title = h('input', { type: 'text', placeholder: 'Add a to-do', 'aria-label': 'New to-do', autocomplete: 'off', oninput: keep });
-            const due = h('input', { type: 'date', 'aria-label': 'Due date', oninput: keep, onchange: keep });
-            title.value = typed.title;
-            due.value = typed.due;
-            parts.push(h('form', { class: 'add', onsubmit: (event) => {
-                event.preventDefault();
-                const words = title.value.trim();
-                if (!words) return;
-                const item = { id: '$new:1', title: words, status: 'open', priority: 'normal' };
-                if (due.value) item.due = due.value; else item.no_deadline = true;
-                event.target.querySelector('button').disabled = true;
-                keep();
-                change('add_item', { item }, 'Added: ' + words + '.', { title: title.value, due: due.value });
-            } }, title, due, h('button', { class: 'main', type: 'submit', text: 'Add' })));
-        }
+        if (flash) parts.push(flashLine(flash, mine, reload));
+        if (state.writable) parts.push(addForm(id, [], (item, sent) => change('add_item', { item }, 'Added: ' + item.title + '.', sent)));
         for (const bucket of state.buckets || []) {
             parts.push(h('h3', { text: bucket.title + ' · ' + bucket.items.length }));
             parts.push(h('ul', { class: 'list' }, bucket.items.map((item) => todoRow(item, bucket.bucket, state.writable, change))));
@@ -274,13 +327,19 @@ function replyData(raw) {
         show(parts);
     }
 
-    function todoRow(item, bucket, writable, change) {
-        const meta = [];
-        if (item.due) meta.push(dayWords(item.due));
-        if (item.waiting_on) meta.push('waiting on ' + item.waiting_on);
-        if (item.follow_up_at && (bucket === 'waiting' || bucket === 'nudge')) meta.push('follow up ' + dayWords(item.follow_up_at));
-        if (item.priority === 'high' || item.priority === 'urgent') meta.push(item.priority);
-        if (item.recurrence) meta.push('repeats');
+    // `where`, on the page of every binder: the binder a to-do is in, as a link to it.
+    function todoRow(item, bucket, writable, change, where) {
+        const chip = (words, late) => h('span', { class: 'chip' + (late ? ' late' : ''), text: words });
+        const chips = [];
+        if (item.due) chips.push(chip(bucket === 'today' ? 'today' : dayWords(item.due), bucket === 'overdue'));
+        if (item.waiting_on) chips.push(chip('waiting on ' + item.waiting_on));
+        if (item.follow_up_at && (bucket === 'waiting' || bucket === 'nudge')) chips.push(chip('follow up ' + dayWords(item.follow_up_at), bucket === 'nudge'));
+        if (item.priority === 'high' || item.priority === 'urgent') chips.push(chip(item.priority, true));
+        if (item.recurrence) chips.push(chip('repeats'));
+        for (const place of Array.isArray(item.contexts) ? item.contexts : []) {
+            if (typeof place === 'string' && place !== '@anywhere') chips.push(chip(place));
+        }
+        if (where) chips.push(h('a', { class: 'chip hue' + where.hue, href: '#/' + where.id, text: where.name }));
         const closing = () => {
             const args = { id: item.id, closed_at: nowUTC(), source: 'user' };
             if (item.recurrence && item.due) args.occurrence_due = item.due;
@@ -289,6 +348,7 @@ function replyData(raw) {
         const more = h('div', { class: 'more', hidden: true },
             item.details ? h('p', { text: item.details }) : null,
             item.notes && typeof item.notes === 'string' ? h('p', { text: item.notes }) : null,
+            where && (typeof item.id === 'string' || typeof item.id === 'number') ? h('p', { text: String(item.id) }) : null,
             writable ? h('button', { text: 'Cancel to-do', onclick: (event) => {
                 event.target.disabled = true;
                 change('drop', closing(), 'Cancelled: ' + item.title + '.');
@@ -299,14 +359,122 @@ function replyData(raw) {
                     event.currentTarget.disabled = true;
                     change('complete', closing(), 'Done: ' + item.title + '.');
                 } }, h('span', {})) : h('span', { class: 'check' }),
-                h('button', { class: 'body', 'aria-expanded': 'false', onclick: (event) => {
-                    more.hidden = !more.hidden;
-                    event.currentTarget.setAttribute('aria-expanded', String(!more.hidden));
-                } },
-                    h('div', { class: 'title', text: item.title || '(no title)' }),
-                    meta.length ? h('div', { class: 'meta' + (bucket === 'overdue' ? ' late' : ''), text: meta.join(' · ') }) : null)),
+                h('div', { class: 'main' },
+                    h('button', { class: 'body', 'aria-expanded': 'false', onclick: (event) => {
+                        more.hidden = !more.hidden;
+                        event.currentTarget.setAttribute('aria-expanded', String(!more.hidden));
+                    } }, h('div', { class: 'title', text: item.title || '(no title)' })),
+                    chips.length ? h('div', { class: 'chips' }, chips) : null)),
             more);
         return row;
+    }
+
+    // ---- What is open in every binder ----
+
+    const groupWords = { overdue: 'overdue', today: 'today', next7: 'this week', waiting: 'waiting' };
+    // The binder a new to-do went to last, kept on this device. A browser that keeps nothing still works.
+    function lastBinder(set) {
+        try {
+            if (set !== undefined) localStorage.setItem('sprava.binder', set);
+            return localStorage.getItem('sprava.binder') || '';
+        } catch (error) { return ''; }
+    }
+
+    async function board(mine, flash) {
+        let state;
+        try { state = await ask('todos'); } catch (error) { if (mine === view) show(home(''), failure(error)); return; }
+        if (mine !== view) return;
+        const reload = (line) => board(mine, line);
+        // A binder keeps its colour whatever the order of the shelf: it comes from the number in its id.
+        const names = new Map((state.binders || []).map((binder) => [binder.id, { id: binder.id, name: binder.name, writable: binder.writable === true, hue: Number(String(binder.id).slice(1)) % 6 || 0 }]));
+        const groups = state.groups || [];
+        const open = groups.reduce((sum, group) => sum + group.items.length, 0);
+        if (filter.context && !(state.contexts || []).includes(filter.context)) filter.context = '';
+
+        const counts = [h('span', { class: 'chip', text: open + ' open' })];
+        for (const group of groups) {
+            if (groupWords[group.group]) counts.push(h('span', { class: 'chip' + (group.group === 'overdue' ? ' late' : ''), text: group.items.length + ' ' + groupWords[group.group] }));
+        }
+
+        const list = h('div', {});
+        const draw = () => {
+            const filtering = Boolean(filter.query.trim() || filter.high || filter.context);
+            const parts = [];
+            let shown = 0;
+            for (const group of groups) {
+                const rows = group.items.filter((entry) => entry && entry.item && typeof entry.item === 'object' && names.has(entry.binder)
+                    && todoMatches(entry.item, names.get(entry.binder).name, filter));
+                if (!rows.length) continue;
+                shown += rows.length;
+                // A search looks inside every group, shut or not.
+                const closed = shut.has(group.group) && !filtering;
+                parts.push(h('button', { class: 'group' + (group.group === 'overdue' ? ' late' : ''), 'aria-expanded': String(!closed), onclick: () => {
+                    if (shut.has(group.group)) shut.delete(group.group); else shut.add(group.group);
+                    draw();
+                } }, h('span', { class: 'caret', text: closed ? '▸' : '▾' }), h('span', { text: group.title }),
+                    h('span', { class: 'count', text: filtering && rows.length !== group.items.length ? rows.length + ' of ' + group.items.length : String(rows.length) })));
+                if (closed) continue;
+                parts.push(h('ul', { class: 'list' }, rows.map((entry) => {
+                    const where = names.get(entry.binder);
+                    return todoRow(entry.item, entry.bucket, where.writable, changer(where.id, '*', mine, reload), where);
+                })));
+            }
+            if (!open) parts.push(h('p', { class: 'note', text: 'Nothing is open. To-dos from every binder show here.' }));
+            else if (!shown) parts.push(h('p', { class: 'note', text: 'No to-do matches.' }));
+            list.replaceChildren(...parts);
+            collapse.textContent = shut.size ? 'Expand all' : 'Collapse all';
+        };
+        const collapse = h('button', { class: 'pick', type: 'button', onclick: () => {
+            if (shut.size) shut.clear(); else for (const group of groups) shut.add(group.group);
+            draw();
+        } });
+
+        const places = (state.contexts || []).filter((place) => typeof place === 'string');
+        const pick = (place, words) => h('button', { class: 'pick', type: 'button', 'aria-pressed': String(filter.context === place), text: words, onclick: (event) => {
+            filter.context = place;
+            for (const button of event.currentTarget.parentNode.querySelectorAll('button')) button.setAttribute('aria-pressed', 'false');
+            event.currentTarget.setAttribute('aria-pressed', 'true');
+            draw();
+        } });
+
+        const writable = [...names.values()].filter((binder) => binder.writable);
+        let form = null;
+        if (writable.length) {
+            const typed = newTodos.get('*') || {};
+            const kept = typed.binder || lastBinder();
+            const chosen = writable.find((binder) => binder.id === kept) || writable.find((binder) => fold(binder.name) === 'general') || writable[0];
+            const option = (value, words, selected) => h('option', { value, selected, text: words });
+            const priority = h('select', { 'aria-label': 'Priority' }, ['normal', 'high', 'low'].map((word) => option(word, word, (typed.priority || 'normal') === word)));
+            const offered = placeChoices(places, typed.context);
+            const place = offered.length ? h('select', { 'aria-label': 'Place' }, option('', 'anywhere', !typed.context), offered.map((word) => option(word, word, typed.context === word))) : null;
+            const binder = h('select', { 'aria-label': 'Binder' }, writable.map((one) => option(one.id, one.name, one.id === chosen.id)));
+            const keep = () => newTodos.set('*', Object.assign({}, newTodos.get('*'), { priority: priority.value, context: place ? place.value : '', binder: binder.value }));
+            for (const field of [priority, place, binder]) { if (field) field.addEventListener('change', keep); }
+            form = addForm('*', [priority, place, binder], (item, sent) => {
+                item.priority = priority.value;
+                if (place && place.value) item.contexts = [place.value];
+                lastBinder(binder.value);
+                changer(binder.value, '*', mine, reload)('add_item', { item }, 'Added to ' + names.get(binder.value).name + ': ' + item.title + '.', sent);
+            });
+        }
+
+        const search = h('input', { type: 'text', placeholder: 'Search title, tag, binder or id', 'aria-label': 'Search', autocomplete: 'off',
+            oninput: (event) => { filter.query = event.target.value; draw(); } });
+        search.value = filter.query;
+        const high = h('button', { class: 'pick', type: 'button', 'aria-pressed': String(filter.high), text: 'High only', onclick: (event) => {
+            filter.high = !filter.high;
+            event.currentTarget.setAttribute('aria-pressed', String(filter.high));
+            draw();
+        } });
+        draw();
+        show(home(''),
+            h('div', { class: 'counts' }, counts),
+            places.length ? h('div', { class: 'picks' }, h('span', { class: 'label', text: 'Where am I' }), pick('', 'Everywhere'), places.map((place) => pick(place, place))) : null,
+            form,
+            h('div', { class: 'filters' }, search, high, collapse),
+            list,
+            shelfNotes(state),
+            flash ? h('div', { class: 'toast' }, flashLine(flash, mine, reload)) : null);
     }
 
     // ---- The conversation ----
@@ -639,9 +807,12 @@ function replyData(raw) {
         view += 1;
         const mine = view;
         window.scrollTo(0, 0);
-        if (location.hash === '#/device') { anotherDevice(mine); return; }
         const match = /^#\/(b[1-9][0-9]{0,8})(?:\/(talk|cards))?$/.exec(location.hash);
-        if (!match) { binders(mine); return; }
+        // The page of every binder's to-dos has room for a to-do's chips beside its title on a wide screen.
+        app.classList.toggle('wide', !match && location.hash !== '#/device' && location.hash !== '#/binders');
+        if (location.hash === '#/device') { anotherDevice(mine); return; }
+        if (location.hash === '#/binders') { binders(mine); return; }
+        if (!match) { show(home(''), h('p', { class: 'note', text: 'Loading…' })); board(mine); return; }
         show(bar(match[1], '', match[2] || '', 0), h('p', { class: 'note', text: 'Loading…' }));
         if (match[2] === 'talk') talk(match[1], mine);
         else if (match[2] === 'cards') cards(match[1], mine);
