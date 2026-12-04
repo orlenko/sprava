@@ -97,13 +97,33 @@ function replyData(raw) {
     function show(...nodes) { app.replaceChildren(...nodes.flat().filter(Boolean)); }
 
     function failure(error) {
-        if (error instanceof SignedOut) {
-            return h('div', {},
-                h('h1', { text: 'Sprava' }),
-                h('p', { class: 'problem', text: 'This device is not signed in.' }),
-                h('p', { class: 'note', text: 'On the Mac, open Sprava, then Settings › Remote, and scan the code it shows for a new device.' }));
-        }
+        if (error instanceof SignedOut) return signInForm();
         return h('p', { class: 'problem', text: error.message || 'Something went wrong.' });
+    }
+
+    // A device that is not signed in: the code Sprava shows for a new device is typed here. A device with a camera
+    // scans the same code as a link instead.
+    function signInForm(problem) {
+        const code = h('input', { type: 'text', class: 'code', placeholder: 'ABCDE-FGHJK', 'aria-label': 'Sign-in code',
+            autocomplete: 'off', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', maxlength: '24' });
+        const line = h('p', { class: 'problem', text: problem || '', hidden: !problem });
+        const button = h('button', { class: 'main', type: 'submit', text: 'Sign In' });
+        return h('div', {},
+            h('p', { text: 'This device is not signed in.' }),
+            h('p', { class: 'note', text: 'Get a code for it: in Sprava on the Mac, Settings › Remote › Sign In a Device; or on a device that is signed in, at the foot of its list of binders. Type the code here.' }),
+            h('form', { class: 'add', onsubmit: async (event) => {
+                event.preventDefault();
+                if (!code.value.trim()) return;
+                button.disabled = true;
+                let response;
+                try { response = await post('/api/sign-in', { key: code.value }); } catch (error) { response = null; }
+                if (response && response.status === 204) { route(); return; }
+                button.disabled = false;
+                line.hidden = false;
+                line.textContent = response ? 'That code did not work. A code signs in one device, once, within ten minutes.'
+                    : 'The Mac did not answer. Check that it is awake and that Tailscale is on here.';
+            } }, code, button),
+            line);
     }
 
     // ---- Dates ----
@@ -152,7 +172,34 @@ function replyData(raw) {
             answer.unlisted > 0 ? h('p', { class: 'note', text: answer.unlisted === 1
                 ? 'One binder was just added on the Mac and will be listed within a few minutes.'
                 : answer.unlisted + ' binders were just added on the Mac and will be listed within a few minutes.' }) : null,
-            answer.note ? h('p', { class: 'problem', text: answer.note }) : null);
+            answer.note ? h('p', { class: 'problem', text: answer.note }) : null,
+            h('p', { class: 'foot' }, h('a', { href: '#/device', text: 'Sign in another device' })));
+    }
+
+    // ---- A code for one more device ----
+
+    function anotherDevice(mine) {
+        const name = h('input', { type: 'text', placeholder: 'Its name, such as Work laptop', 'aria-label': 'Device name', autocomplete: 'off', maxlength: '64' });
+        const button = h('button', { class: 'main', type: 'submit', text: 'Make a Code' });
+        const out = h('div', {});
+        show(h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/', text: '‹ Binders' }), h('h2', { text: 'Another device' }))),
+            h('p', { class: 'note', text: 'For a device of yours that is in your tailnet under your own login. It will be able to do what this one can.' }),
+            h('form', { class: 'add', onsubmit: async (event) => {
+                event.preventDefault();
+                button.disabled = true;
+                try {
+                    const made = await ask('new_device', { name: name.value });
+                    if (mine !== view) return;
+                    out.replaceChildren(
+                        h('p', { class: 'bigcode', text: made.code }),
+                        h('p', { text: 'On that device, with Tailscale on, open https://' + location.host + '/ and type this code. It works once, within ten minutes.' }));
+                } catch (error) {
+                    if (mine !== view) return;
+                    out.replaceChildren(failure(error));
+                }
+                button.disabled = false;
+            } }, name, button),
+            out);
     }
 
     // ---- One binder: the bar every tab shares ----
@@ -578,15 +625,13 @@ function replyData(raw) {
     // The key the Mac showed once is in the link's fragment, which a browser sends to no server. It is taken out of
     // the address at once, then spent in one POST.
     async function signIn() {
-        const match = /^#key=([A-Za-z0-9_-]{20,200})$/.exec(location.hash);
+        const match = /^#key=([A-Za-z0-9_-]{8,200})$/.exec(location.hash);
         if (!match) return true;
         history.replaceState(null, '', location.pathname);
         let response;
         try { response = await post('/api/sign-in', { key: match[1] }); } catch (error) { response = null; }
         if (response && response.status === 204) return true;
-        show(h('h1', { text: 'Sprava' }),
-            h('p', { class: 'problem', text: response ? 'This link no longer works. A link signs in one device, once, within ten minutes.' : 'The Mac did not answer.' }),
-            h('p', { class: 'note', text: 'On the Mac, open Sprava, then Settings › Remote, and make a new one.' }));
+        show(h('h1', { text: 'Sprava' }), signInForm(response ? 'This link no longer works. A link signs in one device, once, within ten minutes.' : 'The Mac did not answer.'));
         return false;
     }
 
@@ -594,6 +639,7 @@ function replyData(raw) {
         view += 1;
         const mine = view;
         window.scrollTo(0, 0);
+        if (location.hash === '#/device') { anotherDevice(mine); return; }
         const match = /^#\/(b[1-9][0-9]{0,8})(?:\/(talk|cards))?$/.exec(location.hash);
         if (!match) { binders(mine); return; }
         show(bar(match[1], '', match[2] || '', 0), h('p', { class: 'note', text: 'Loading…' }));

@@ -103,6 +103,8 @@ import Testing
         let link = try #require(made["link"]?.stringValue)
         let prefix = "https://\(host)/#key="
         #expect(link.hasPrefix(prefix) && made["expires"]?.stringValue != nil)
+        // The same key as a code to type, for a device that cannot scan the link.
+        #expect(made["code"]?.stringValue == RemoteDevices.shown(String(link.dropFirst(prefix.count))))
         let signedIn = try #require(await post(port, "/api/sign-in", #"{"key":"\#(link.dropFirst(prefix.count))"}"#))
         #expect(signedIn.hasPrefix("HTTP/1.1 204 "))
         let cookie = try #require(signedIn.components(separatedBy: "\(RemoteGate.cookieName)=").dropFirst().first?.components(separatedBy: ";").first)

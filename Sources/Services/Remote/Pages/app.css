@@ -119,5 +119,8 @@ form.add input[type="date"] { flex: 0 1 160px; }
 .quoted .choices { display: flex; gap: 8px; margin-top: 8px; }
 .turn .quoted { margin: 10px 0 0; }
 .card .choices { display: flex; gap: 8px; margin-top: 10px; }
+input.code { letter-spacing: 0.08em; text-transform: uppercase; }
+.bigcode { font: 600 30px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; margin: 18px 0 10px; user-select: all; }
+.foot { margin: 26px 0 0; font-size: 15px; }
 details { margin-top: 22px; }
 details summary { color: var(--muted); cursor: pointer; padding: 10px 0; }

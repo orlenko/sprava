@@ -59,7 +59,13 @@ body, and must pass all of these; a request that fails one gets a bare refusal t
 3. **The device.** Settings › Remote shows a link with a one-time key, also as a QR code. The key is in the
    link's fragment, which a browser never sends to a server and which no preview or prefetch can use up: the page
    reads it, removes it from the address bar, and sends it in a `POST` that passes checks 1, 2 and 4. A key works
-   once and for ten minutes, and Sprava keeps only its hash. The answer sets a cookie (`__Host-` prefixed,
+   once and for ten minutes, and Sprava keeps only its hash. The key is a code of ten letters and digits (50
+   random bits), shown beside the QR code too: a device with no camera opens the page, which asks a device
+   without a cookie for the code, and its person types it. A guess must pass checks 1, 2 and 4 first, so it comes
+   from the person's own tailnet identity or from another account on the Mac, and ten minutes at the listener's
+   16 connections do not find one code in 2^50. A device that is signed in can ask for a key for one more
+   (`new_device`), so the laptop at work is signed in from the phone with nobody at the Mac: that device can
+   already do what the person can. The answer sets a cookie (`__Host-` prefixed,
    `HttpOnly`, `Secure`, `SameSite=Strict`, 128 random bits), valid until the person removes that device in
    Settings; Sprava keeps only its SHA-256, so its state holds nothing that signs a device in. The header of
    item 2 alone is not enough, because another account on the Mac can reach the loopback port and write that
@@ -84,14 +90,15 @@ A page that works at phone width, with:
 - the list of binders;
 - a binder's to-dos by bucket: check off, drop, add;
 - its conversation: read what was said, write, watch a turn run, stop it, undo it;
-- the cards that wait: read, approve, reject.
+- the cards that wait: read, approve, reject;
+- a code that signs in one more device of the person's.
 
 The conversation and the cards use the commands the app already sends: `chat_history`, `chat_send`, `chat_poll`,
 `chat_stop`, `chat_undo`, `chat_site_answer` (a binder whose person turned on asking about sites) and
 `claude_binder` (why a binder cannot talk now); `proposals`, `approve`, `reject`, `accept_rule` and
 `send_suggestion` (the cards that `approve` does not take); `apply`, `undo` and `history` (what Undo names after a
 reload). A turn is polled, as the app polls it; no stream is added. The list of binders and one binder's state are
-new reads: the app takes them from disk in its own process today.
+new reads: the app takes them from disk in its own process today. `new_device` is answered by the door itself.
 
 - **A binder is named by an id, never by a path.** The app's requests name a binder by its folder's absolute path,
   and most commands take any path. The list of binders gives each one the id Sprava already keeps for it; a

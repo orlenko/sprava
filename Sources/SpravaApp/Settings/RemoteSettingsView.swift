@@ -121,6 +121,13 @@ struct RemoteSettingsView: View {
                 Image(nsImage: image).interpolation(.none).resizable().frame(width: 220, height: 220)
                     .accessibilityLabel("Sign-in code")
             }
+            if let code = model.code {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No camera on that device? Open \(model.address) there and type this code:")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(code).font(.system(.title2, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                }
+            }
             HStack {
                 Button("Copy Link") { _ = ProtectedClipboard.copy(link) }
                     .help("For another computer of yours. The copy clears itself after a minute.")

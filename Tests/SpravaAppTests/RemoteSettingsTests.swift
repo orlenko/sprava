@@ -151,7 +151,7 @@ import Testing
         runtime.answers["remote_status"] = { [self] _ in
             status(enabled: true, listening: true, authority: "mac.invented.example", login: "person@invented.example", devices: listed)
         }
-        runtime.answers["remote_new_key"] = { _ in #"{"ok":true,"link":"https://mac.invented.example/#key=invented","expires":"2026-10-07T12:10:00Z"}"# }
+        runtime.answers["remote_new_key"] = { _ in #"{"ok":true,"link":"https://mac.invented.example/#key=invented","code":"INVEN-TED23","expires":"2026-10-07T12:10:00Z"}"# }
         runtime.answers["remote_remove_device"] = { [self] _ in
             status(enabled: true, listening: true, authority: "mac.invented.example", login: "person@invented.example")
         }
@@ -161,11 +161,11 @@ import Testing
         remote.deviceName = " Invented phone "
         await remote.newLink()
         #expect(runtime.sent.last?["name"] == .str("Invented phone"))
-        #expect(remote.link == "https://mac.invented.example/#key=invented")
+        #expect(remote.link == "https://mac.invented.example/#key=invented" && remote.code == "INVEN-TED23")
 
         listed = [device]
         await remote.closeLink()
-        #expect(remote.link == nil && remote.deviceName.isEmpty)
+        #expect(remote.link == nil && remote.code == nil && remote.deviceName.isEmpty)
         #expect(remote.devices.map(\.name) == ["Invented phone"] && remote.devices[0].lastUsed != nil)
 
         await remote.remove(remote.devices[0])

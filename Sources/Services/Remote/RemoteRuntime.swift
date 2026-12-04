@@ -186,7 +186,9 @@ public final class RemoteRuntime: @unchecked Sendable {
             }
             let key = try devices.newKey(name: name.trimmingCharacters(in: .whitespacesAndNewlines), now: now)
             // The key is in the link's fragment, which a browser never sends to a server (docs/remote.md section 3).
+            // A device with no camera is given the same key as a code to type.
             return JSONObject([(key: "link", value: .str("https://\(gate.authority)/#key=\(key)")),
+                               (key: "code", value: .str(RemoteDevices.shown(key))),
                                (key: "expires", value: .str(ISOTime.string(now.addingTimeInterval(RemoteDevices.keyLife))))])
         case "remote_remove_device":
             guard case .string(let id)? = request["id"] else { throw Failure("malformed request") }

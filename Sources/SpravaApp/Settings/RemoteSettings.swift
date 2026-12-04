@@ -25,7 +25,9 @@ final class RemoteSettings: ObservableObject, RuntimePage {
     @Published private(set) var problem: String?
     @Published private(set) var devices: [Device] = []
     /// The link for a new device, while the person shows it to that device.
-    @Published private(set) var link: String?
+    @Published private(set) var link: String? { didSet { if link == nil { code = nil } } }
+    /// The same key as a code to type, for a device with no camera to scan the link with.
+    @Published private(set) var code: String?
     @Published private(set) var busy = false
     @Published var message: String? { didSet { readFoundNoRuntime = false } }
     /// The device the person asked to remove, awaiting their confirmation.
@@ -174,6 +176,7 @@ final class RemoteSettings: ObservableObject, RuntimePage {
         do {
             let reply = try await client.global("remote_new_key", [("name", .str(name.isEmpty ? "A device" : name))], timeout: 15)
             link = reply["link"]?.stringValue
+            code = link == nil ? nil : reply["code"]?.stringValue
             message = link == nil ? "The link could not be made. Try again in a moment." : nil
         } catch { message = PhoneSettings.plain(error, "The link could not be made. Try again in a moment.") }
     }

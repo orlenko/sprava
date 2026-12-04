@@ -126,6 +126,32 @@ import Testing
         #expect(try s.devices.list().count == 1)
     }
 
+    /// A device with no camera cannot scan the link, so its person types the key. It is short, of letters that do
+    /// not read as one another, and is taken as it is shown or as it is typed.
+    @Test func aKeyIsACodeThatCanBeTypedAsItIsShown() async throws {
+        let s = try setup()
+        let key = try s.devices.newKey(name: "Invented laptop", now: now)
+        #expect(key.count == RemoteDevices.codeLength && key.allSatisfy { RemoteDevices.codeLetters.contains($0) })
+        #expect(Set((0..<200).map { _ in RemoteDevices.code() }).count == 200)
+        let shown = RemoteDevices.shown(key)
+        #expect(shown.count == 11 && shown.dropFirst(5).first == "-" && RemoteDevices.typed(shown) == key)
+        // One letter off is another code; then the code as a person types it: small letters, spaces, the hyphen.
+        let other = String(key.dropLast()) + (key.last == "A" ? "B" : "A")
+        #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(other)"}"#), now: now) == .refusal(403))
+        let typed = " " + shown.lowercased().replacingOccurrences(of: "-", with: " - ") + " "
+        #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(typed)"}"#), now: now).status == 204)
+        #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(key)"}"#), now: now) == .refusal(403))
+        #expect(try s.devices.list().map(\.name) == ["Invented laptop"])
+        // Nothing typed is no code, whatever the record holds.
+        _ = try s.devices.newKey(name: "Another", now: now)
+        for nothing in ["", "-", "0101 io"] {
+            #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(nothing)"}"#), now: now) == .refusal(403))
+        }
+        // After ten minutes it is no longer taken.
+        let late = try s.devices.newKey(name: "Late", now: now)
+        #expect(await s.door.answer(request("POST", RemoteDoor.signInPath, body: #"{"key":"\#(late)"}"#), now: now.addingTimeInterval(RemoteDevices.keyLife)) == .refusal(403))
+    }
+
     @Test func aRemovedDeviceIsRefusedAtOnce() async throws {
         let s = try setup()
         let phone = try await signIn(s), laptop = try await signIn(s, name: "Invented laptop")
