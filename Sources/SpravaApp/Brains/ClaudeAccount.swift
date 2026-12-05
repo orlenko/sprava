@@ -19,7 +19,7 @@ final class ClaudeAccountModel: ObservableObject {
     @Published private(set) var message: String?
     /// How the message reads, and which control it answers, so it appears next to that control.
     enum MessageKind { case progress, done, warning, failure }
-    enum MessagePlace { case setup, account, chooser }
+    enum MessagePlace { case setup, account, chooser, router }
     @Published private(set) var messageKind = MessageKind.progress
     @Published private(set) var messagePlace = MessagePlace.setup
     private func say(_ text: String?, _ kind: MessageKind, at place: MessagePlace = .setup) { message = text; messageKind = kind; messagePlace = place }
@@ -35,6 +35,12 @@ final class ClaudeAccountModel: ObservableObject {
     @Published var newToken = ""
     @Published var chooser = ""
     private var savedChooser = ""
+    /// The person's account router (decisions.md D61): where it is when Sprava starts Claude through it, and where
+    /// one was found on this Mac. `routerPath` is the field, for a router kept somewhere else.
+    @Published private(set) var router: String?
+    @Published private(set) var routerFound: String?
+    @Published var routerPath = ""
+    @Published var showsRouter = false
     let client: RuntimeClient
     let authenticate: () async throws -> Void
     init(client: RuntimeClient = RuntimeClient(), authenticate: @escaping () async throws -> Void = {
@@ -60,6 +66,44 @@ final class ClaudeAccountModel: ObservableObject {
         let stored = status["chooser"]?.stringValue ?? ""
         if chooser == savedChooser { chooser = stored }
         savedChooser = stored
+        router = status["router"]?.stringValue
+        routerFound = status["router_found"]?.stringValue
+        if routerPath.isEmpty { routerPath = router ?? routerFound ?? "" }
+    }
+
+    /// Starts Claude through the person's router from now on. One data-free turn goes through it first.
+    func useRouter() async {
+        guard !busy else { return }
+        let program = routerPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard program.hasPrefix("/") else { say("Give the full path of aiq, such as ~/.local/bin/aiq written out from the top folder.", .warning, at: .router); return }
+        busy = true; defer { busy = false }
+        say("Asking aiq to start Claude…", .progress, at: .router)
+        do {
+            try await authenticate()
+            let answer = try await client.global("claude_router_set", [("program", .str(program))], timeout: 270)
+            await load()
+            NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil)
+            if router == nil { say("aiq answered, but Sprava's background part did not confirm the change. Choose Check Again.", .warning, at: .router) }
+            else if answer["at_limit"] == .bool(true) { say("aiq is in use. Every account it keeps is at its usage limit now, so Claude answers once one resets.", .warning, at: .router) }
+            else { say("aiq is in use. It picks the account for each conversation.", .done, at: .router) }
+        } catch let failure as RuntimeClient.Failure {
+            if let issue = failure.code.flatMap(ClaudeSetupFailure.init(rawValue:)) { say(issue.message, .failure, at: .router) }
+            else if failure.kind == .timedOut { say(ClaudeSetupFailure.timeout.message, .failure, at: .router) }
+            else if failure.kind == .notRunning { say(failure.message, .failure, at: .router) }
+            else { say("aiq was not turned on. Wait for any reply to finish, then try again.", .failure, at: .router) }
+        } catch { say("The change was cancelled or could not be authorized.", .failure, at: .router) }
+    }
+
+    /// Goes back to Sprava's own tokens. With none saved, Claude is not set up until one is pasted.
+    func stopRouter() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        do {
+            _ = try await client.global("claude_router_set", [("program", .str(""))], timeout: 30)
+            await load()
+            NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil)
+            say(enabled ? "Sprava uses its own token again." : "aiq is no longer in use. Connect an account with a token, or turn aiq on again.", .done, at: enabled ? .router : .setup)
+        } catch { say("aiq is still in use. Wait for any reply to finish, then try again.", .failure, at: .router) }
     }
 
     /// What is wrong with a name typed for an account; nil when it can be used.
@@ -161,7 +205,13 @@ final class ClaudeAccountModel: ObservableObject {
     }
     func disconnect() async {
         guard !busy else { return }; busy = true; defer { busy = false }
-        do { _ = try await client.global("claude_disconnect", timeout: 30); enabled = false; NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil); say("Claude is disconnected; saved app conversations remain.", .done) }
+        do {
+            _ = try await client.global("claude_disconnect", timeout: 30)
+            // Disconnect forgets the router too: the page reads the state again, so it offers aiq and does not show it in use.
+            enabled = false; router = nil
+            await load()
+            NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil); say("Claude is disconnected; saved app conversations remain.", .done)
+        }
         catch { say("Claude could not be disconnected. Check the connection before trying again.", .failure, at: .account) }
     }
 }
@@ -181,7 +231,8 @@ struct ClaudeAccountView: View {
                 Label("Connected. Talk with Claude on each binder's page, where you choose what it may read.", systemImage: "checkmark.circle.fill")
                     .labelStyle(ClaudeStatusLabelStyle(color: .green))
             }
-            ClaudeTokensView(model: model)
+            if model.router == nil { ClaudeTokensView(model: model) }
+            ClaudeRouterView(model: model)
             Button("Disconnect") { Task { await model.disconnect() } }.disabled(model.busy)
         }
         .padding(.vertical, 4)
@@ -191,6 +242,8 @@ struct ClaudeAccountView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect your Claude subscription. Then talk with Claude on each binder's page, where you choose what it may read.")
                 .fixedSize(horizontal: false, vertical: true)
+            // A person who keeps their accounts in aiq is offered it first; everyone else never sees it.
+            if model.routerFound != nil { ClaudeRouterView(model: model); Text("Or connect one account with a token").font(.headline) }
             VStack(alignment: .leading, spacing: 6) {
                 Text("1. Get a token").font(.headline)
                 Text("Copy this command and run it in Terminal. It opens your browser, so if you have several Claude accounts, use the browser profile signed in to the one you want.")
@@ -281,6 +334,45 @@ private struct ClaudeStatusLabelStyle: LabelStyle {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             configuration.icon.foregroundStyle(color)
             configuration.title.fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The person's account router, `aiq` (decisions.md D61): in use, offered when one is on this Mac, or behind a row
+/// for a person who connected with a token and keeps their accounts there too.
+struct ClaudeRouterView: View {
+    @ObservedObject var model: ClaudeAccountModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let router = model.router {
+                Text("Accounts").font(.headline)
+                Label("aiq picks the account for each conversation.", systemImage: "arrow.triangle.branch").labelStyle(ClaudeStatusLabelStyle(color: .secondary))
+                Text(verbatim: router).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(model.tokens.isEmpty ? "Sprava holds no token. Your accounts, their sign-ins and their quota are aiq's. A binder's conversations are kept with your Claude Code sessions, where `claude --resume` in the binder's folder finds them."
+                                          : "Sprava's own \(model.tokens.count == 1 ? "token is" : "tokens are") kept for when aiq is turned off. A binder's conversations are kept with your Claude Code sessions, where `claude --resume` in the binder's folder finds them.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let message = model.message, model.messagePlace == .router { ClaudeStatusLine(text: message, kind: model.messageKind) }
+                Button("Stop Using aiq") { Task { await model.stopRouter() } }.disabled(model.busy)
+            } else if model.enabled {
+                ClaudeExpandingRow(title: "Let aiq pick the account", open: $model.showsRouter)
+                if model.showsRouter { offer }
+            } else {
+                Text("Use aiq").font(.headline)
+                offer
+            }
+        }
+    }
+
+    private var offer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("aiq keeps your Claude accounts and starts Claude on one that has quota. With it Sprava holds no token and never chooses an account: when one runs out, the conversation continues on another. Turning it on sends one short check through aiq, with no binder data.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Path of aiq", text: $model.routerPath).textFieldStyle(.roundedBorder).font(.system(.caption, design: .monospaced)).disabled(model.busy)
+            HStack(spacing: 10) {
+                Button("Use aiq") { Task { await model.useRouter() } }.disabled(model.busy || model.routerPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if model.busy, model.messagePlace == .router { ProgressView().controlSize(.small) }
+            }
+            if let message = model.message, model.messagePlace == .router { ClaudeStatusLine(text: message, kind: model.messageKind) }
         }
     }
 }

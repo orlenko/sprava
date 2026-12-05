@@ -460,6 +460,7 @@ final class BinderChat: ObservableObject {
         case "authentication": named.map { "Claude rejected the token for \($0). Save a new one in Assistant." } ?? "Claude rejected the sign-in. Check the connection in Assistant."
         case "usage_limit": "\(named.map { "The Claude account \($0)" } ?? "This Claude account") has reached a usage limit. Add another account in Assistant, or try again after it resets."
         case "no_quota": "None of your Claude accounts has quota left right now. Try again after one resets."
+        case "router_refused": "aiq could not start Claude. Run `aiq doctor` in a terminal to see why, or look at the Assistant page."
         case "token_missing": named.map { "Sprava has no token for \($0). Add one in Assistant." } ?? "Sprava has no token for that Claude account. Add one in Assistant."
         case "engine": "This request could not be finished, which can mean a service problem or a file too large for it. Try again, or ask for less at once."
         case "ended_early": "The reply stopped before it finished. Try again."
