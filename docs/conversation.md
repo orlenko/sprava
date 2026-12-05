@@ -638,7 +638,17 @@ asks the router to read its accounts' quota and starts the turn again asking for
 most; "no account has quota" and "the router has nothing to start" are each said in a line of their own. A routed
 session is not checked for the CLI's signature or sign-in, runs as the person's own programs do, and keeps its
 record in the person's Claude Code folder: a binder's where `claude --resume` in its folder finds it, and the
-record of a session without tools, which ran in a folder of Sprava's own, is removed with that folder. New conversation files the transcript in the binder as a private document before ending the session (decisions.md D35). A binder with file changes allowed continues one native session and reads what it needs itself (decisions.md D33). Without that consent,
+record of a session without tools, which ran in a folder of Sprava's own, is removed with that folder.
+With the router on, a binder's conversation can run on Codex (decisions.md D62): a message names it (`model:
+"codex"`, beside the four words for Claude's models), and the turn is one run of the Codex CLI through the router,
+in the binder's folder with every permission, with Sprava's instructions in Codex's words and Sprava's own tools
+served on a socket for the turn. A binder's Codex session is kept apart from its Claude session: changing from one
+to the other starts a new session, which is given what was said. Codex names its thread itself, so Sprava keeps
+the thread's id beside its own session id (`brains/codex-threads.json`, two ids a row); a later turn continues the
+thread, on another account after a limit. Codex has no session without tools: with no router, or in a binder
+connected without file changes, a message that names Codex is refused in a line that says which, and no turn is
+made. The site question of a binder that asks about sites does not hold a Codex session.
+New conversation files the transcript in the binder as a private document before ending the session (decisions.md D35). A binder with file changes allowed continues one native session and reads what it needs itself (decisions.md D33). Without that consent,
 each native turn starts fresh with the current scoped source pack and bounded authenticated app history.
 The saved app conversation persists; native session memory is never its authority. Failed/interrupted context
 is rebuilt from that same app history, never an imported/Terminal transcript. Stop during indexing prevents the model

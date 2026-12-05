@@ -221,7 +221,9 @@ through the driver the app uses. Both passed with aiq 0.9.2 and CLI 2.1.336 on 2
 `RealRouterCodexTests`, with the same switch, runs a Codex session through the router (decisions.md D62): its
 first turn has to take Sprava's instructions and call a tool Sprava serves, its second asks the router for another
 account and has to remember the first. It removes the thread's record from the person's Codex folder afterwards.
-Passed with aiq 0.9.2 and codex-cli 0.174.0 on 2026-12-04.
+`RealRouterCodexDriverTests`, with the same switch, runs one turn through the driver the runtime uses, with Sprava's
+instructions for a Codex session as they are: the reply has to be the one object Sprava reads, and its content has
+to come from a to-do tool served as Sprava's are. All passed with aiq 0.9.2 and codex-cli 0.174.0 on 2026-12-04.
 
 ## Unfinished work
 
