@@ -12,7 +12,11 @@ import SpravaKit
 /// One app-authenticated, explicitly consented conversation per physical binder. Its file tools stop at the binder's
 /// folder, and the only operations it can reach are the to-do tools of a person's own turn (`ClaudeTodoTools`).
 public actor ClaudeConversationRuntime {
-    public enum Refused: Error, Sendable { case notConnected, busy, unavailable, invalidRequest, stopped, tooLarge, noQuota, tokenMissing }
+    public enum Refused: Error, Sendable {
+        case notConnected, busy, unavailable, invalidRequest, stopped, tooLarge, noQuota, tokenMissing
+        /// Codex is started through the person's router, in a binder whose files it may change (decisions.md D62).
+        case codexNeedsRouter, codexNeedsFiles
+    }
     struct Driver: Sendable {
         let run: @Sendable (String, Bool) async throws -> String?
         let stop: @Sendable () -> Void
@@ -139,14 +143,19 @@ public actor ClaudeConversationRuntime {
     /// Production registration is explicit in the runtime. Initializing this owner opens only Sprava
     /// state; it does not read Keychain, launch a model, discover binders or enable a backend by itself.
     public static func production(support: URL) throws -> ClaudeConversationRuntime {
-        let models = ClaudeModelChoices()
+        let models = ClaudeModelChoices(), threads = CodexThreads(support: support)
         return try Self(support: support, secrets: ClaudeSubscriptionSecrets.keychain, models: models,
                  makeDriver: { program, credential, connection, session, policy, binder, appTools, onSpawn in
+            // A binder whose person chose Codex runs there, through the router (decisions.md D62).
+            if let binder, models.choice(for: connection) == .codex, case .router(let next) = credential {
+                return try await CodexNativeConversation.driver(program: program, next: next, session: session, threads: threads, policy: policy,
+                                                                binder: binder, appTools: appTools, onSpawn: onSpawn)
+            }
             // A binder's conversation runs on the model its person chose. A session with no binder is Sprava's own
             // check of the sign-in, which stays on the usual one.
-            try await ClaudeNativeConversation.driver(program: program, support: support, credential: credential, connection: connection,
-                                                      session: session, policy: policy, binder: binder, appTools: appTools,
-                                                      model: binder == nil ? ClaudeModelChoices.usual : models.model(for: connection), onSpawn: onSpawn)
+            return try await ClaudeNativeConversation.driver(program: program, support: support, credential: credential, connection: connection,
+                                                             session: session, policy: policy, binder: binder, appTools: appTools,
+                                                             model: binder == nil ? ClaudeModelChoices.usual : models.model(for: connection), onSpawn: onSpawn)
         }, context: { folder, documents, intake, query, cancelled in
             try ClaudeBinderContext.build(folder: folder, support: support, documents: documents, intake: intake,
                                           query: query, reader: HelperDocumentReader(binder: folder, reader: .located()), cancelled: cancelled)
@@ -262,6 +271,8 @@ public actor ClaudeConversationRuntime {
         } catch let issue as ClaudeSetupFailure { return Self.failure(issue.message, code: issue.rawValue) }
         catch Refused.notConnected { return Self.failure("Set up Claude in Settings › Assistant, then connect this binder.") }
         catch Refused.busy { return Self.failure("Claude is busy. Keep this draft and try again when it finishes.") }
+        catch Refused.codexNeedsRouter { return Self.failure("Codex is started through aiq. Choose “Use aiq” in Settings › Assistant, or pick one of Claude’s models for this binder.", code: "codex_needs_router") }
+        catch Refused.codexNeedsFiles { return Self.failure("Codex works only in a binder it may change files in. Connect this binder with file changes allowed, or pick one of Claude’s models.", code: "codex_needs_files") }
         catch Refused.invalidRequest { return Self.failure("The conversation request is invalid.") }
         catch { return Self.failure("Claude could not complete this request. Check the connection and saved conversation before retrying.") }
     }
@@ -468,8 +479,8 @@ public actor ClaudeConversationRuntime {
         }
         if command == "chat_send" {
             guard let text = request["text"]?.stringValue, request["attachments"] == nil || request["attachments"] == .array([]) else { throw Refused.invalidRequest }
-            // `model`: fable, opus, sonnet or haiku, as the person chose for this binder; none is Opus. Anything else
-            // is refused before a turn is made, so nothing but those four words reaches the launch.
+            // `model`: fable, opus, sonnet or haiku, or codex, as the person chose for this binder; none is Opus.
+            // Anything else is refused before a turn is made, so nothing but those words reaches the launch.
             guard request["model"] == nil || request["model"]?.stringValue != nil else { throw Refused.invalidRequest }
             let model = try ClaudeModelChoices.named(request["model"]?.stringValue)
             let record = try await send(scope: scope, requestID: requestID, text: text, model: model)
@@ -550,14 +561,27 @@ public actor ClaudeConversationRuntime {
         }
     }
 
-    private func send(scope: ClaudeReadConnections.Connection, requestID: UUID, text: String, model: ClaudeReadLaunch.Model? = nil) async throws -> ConversationTurnStore.Record {
+    private func send(scope: ClaudeReadConnections.Connection, requestID: UUID, text: String, model: ClaudeModelChoices.Choice? = nil) async throws -> ConversationTurnStore.Record {
         if let previous = try receipts.record(conversationID: scope.id, requestID: requestID) {
             guard previous.text.unicodeScalars.elementsEqual(text.unicodeScalars) else { throw Refused.invalidRequest }; return previous
         }
         // One turn in a binder at a time; other binders' turns run beside it (decisions.md D52).
         guard active[scope.id] == nil, !preparing.contains(scope.id), !configuring else { throw Refused.busy }
-        guard let account = try connectedAccount() else { throw Refused.notConnected }
+        guard var account = try connectedAccount() else { throw Refused.notConnected }
         _ = try currentFolder(scope)
+        // A message that names no model, as one from the remote page or a conversation's closing turn, goes to the
+        // session that is there when that is a Codex one. Replacing it would also end what its commands left running.
+        // Only while Codex can still be started there: with the router off, such a message goes to Claude.
+        let model = model ?? ((try? state.current(connection: scope.id))?.hash == CodexNativeConversation.hash && (try? routerProgram()) != nil
+                              && (try? connections.allowsFileChanges(scope)) == true ? .codex : nil)
+        // Codex is started by the router, with its tools: there is no Codex session without them (decisions.md D62).
+        // Its session is kept apart from a Claude one, so a binder that changes from one to the other starts a new
+        // session from the saved conversation.
+        if model == .codex {
+            guard let router = try routerProgram() else { throw Refused.codexNeedsRouter }
+            guard (try? connections.allowsFileChanges(scope)) == true else { throw Refused.codexNeedsFiles }
+            account = .init(program: router, hash: CodexNativeConversation.hash)
+        }
         // The model this turn's session starts on. A session picked up again takes the model of the message that
         // picks it up, as a terminal session does after /model.
         models.choose(model, for: scope.id)
@@ -621,7 +645,11 @@ public actor ClaudeConversationRuntime {
             guard !signal.stopped else { throw Refused.stopped }
             _ = try currentFolder(scope)
             let history = try receipts.history(conversationID: scope.id).filter { $0.requestID != record.requestID }
-            let policy = try reach != nil ? ClaudeConversationPolicy.session(todos: todos != nil, person: personInstructions())
+            // What the turn's record could not be made for runs without tools, and Codex has no such session.
+            let codex = account.hash == CodexNativeConversation.hash
+            guard !codex || reach != nil else { throw Refused.codexNeedsFiles }
+            let policy = try reach != nil ? (codex ? ClaudeConversationPolicy.codexSession(todos: todos != nil)
+                                                   : ClaudeConversationPolicy.session(todos: todos != nil, person: personInstructions()))
                 : ClaudeConversationPolicy.make(context: context, history: session.resumed ? [] : history, tools: false, todos: todos != nil)
             let corrections = ClaudeFilingCorrections.line(corrected, since: history.last?.createdAt)
             let line = reach != nil ? ClaudeConversationPolicy.message(record.text, revision: revision, history: session.resumed ? [] : history.map { ($0.text, $0.reply) },
@@ -748,6 +776,7 @@ public actor ClaudeConversationRuntime {
         if error as? Refused == .tokenMissing { return "token_missing" }
         if error as? Refused == .unavailable { return "binder_unavailable" }
         if error as? Refused == .tooLarge { return "too_large" }
+        if error as? Refused == .codexNeedsFiles { return "codex_needs_files" }
         return "other"
     }
 
@@ -757,6 +786,7 @@ public actor ClaudeConversationRuntime {
     /// can still end: a person out of quota can start anew, and only the Notes go without that update.
     private func closingNotes(scope: ClaudeReadConnections.Connection, requestID: UUID) async throws {
         guard try connections.allowsFileChanges(scope), try state.allSessions().contains(where: { $0.connection == scope.id && $0.resumed }) else { return }
+        // The closing turn names no model, so a Codex session is closed by Codex (`send`).
         guard (try? await send(scope: scope, requestID: requestID, text: Self.closingLine)) != nil, let turn = active[scope.id] else { return }
         let limit = Task { [signal = turn.signal, id = scope.id] in
             try await Task.sleep(for: Self.closingTimeLimit)
