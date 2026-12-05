@@ -17,8 +17,9 @@ enum ClaudeLaunchCredential: Sendable, Equatable {
 enum ClaudeAccountRouter {
     /// The key of the accounts store's setting that holds the router's path; absent, Sprava uses its own tokens.
     static let setting = "router"
-    /// The name a routed launch goes by where a token's name would stand. It is never shown as an account's name.
-    static let name = "router"
+    /// The name a routed launch goes by where a token's name would stand. It is never shown as an account's name,
+    /// and no account can be called so: a name has no brackets (`ClaudeAccountName`).
+    static let name = "(router)"
     /// How many times one turn is started when the account it lands on is at its limit.
     static let attempts = 3
     /// Where commands are looked for when the person's shell could not be asked.
