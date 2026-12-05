@@ -688,6 +688,23 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D62 decided (2026-12-04, the author: "Let's go to the codex step").** A binder's session can run on Codex,
+  started through the person's router as Claude is (D61): each turn is one run of
+  `aiq run codex --mode interactive -- exec --json … -` in the binder's folder, with the person's line on its
+  standard input, and a later turn continues the thread the first one started (`exec resume <thread>`). Why: the
+  person's pool holds Codex accounts too, and a binder should be able to use them. A Codex session is an open
+  session and nothing less (D52, D58): no sandbox and no question, as the person's own Codex in that folder with
+  every permission, with their own Codex setup. Sprava's instructions for the session go in as the CLI's developer
+  instructions. Sprava's own tools reach Codex the way Codex takes any tool, from a program it starts: a relay
+  (`nc -U`) to a socket Sprava serves in a folder only the person can enter, answered by the same code that answers
+  Claude on its pipe, and only while a turn runs. The router's accounts share one store of threads, so a turn after
+  a limit continues on another account. Stop ends the CLI, since a run like this has no word for stopping a turn.
+  What a failure means is read from the start of the CLI's message (a limit, a sign-in, anything else) and the
+  message is not kept. Codex cannot run with no tools at all, so the sessions without tools (reading a document
+  that arrived, the question before a connection is turned on) stay on Claude. A site rule the person turned on
+  for a binder does not hold a Codex session. Not chosen: the CLI's app server (a second protocol to keep up
+  with, for what one run per turn already does); the router's `auto` provider (it starts the CLI its own way, and
+  does not continue a thread).
 - **D61 decided (2026-12-04, the author: "Sprava does not care what AI it connects to, and aiq takes care of quota
   and subscription juggling").** The person can have their own account router, `aiq`, start Claude Code for Sprava:
   every Claude launch is then `aiq run claude --mode interactive -- <the same arguments>`, the router picks the

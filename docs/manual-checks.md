@@ -218,6 +218,11 @@ the launch, an update of the router or of Claude Code:
 `RealRouterDriverTests`, with the same switch, asks the one question Sprava asks before it turns the router on,
 through the driver the app uses. Both passed with aiq 0.9.2 and CLI 2.1.336 on 2026-12-04.
 
+`RealRouterCodexTests`, with the same switch, runs a Codex session through the router (decisions.md D62): its
+first turn has to take Sprava's instructions and call a tool Sprava serves, its second asks the router for another
+account and has to remember the first. It removes the thread's record from the person's Codex folder afterwards.
+Passed with aiq 0.9.2 and codex-cli 0.174.0 on 2026-12-04.
+
 ## Unfinished work
 
 Use invented text in an Inbox note, a binder note, a To-do draft, an item edit, a review-card edit, a filing answer,
