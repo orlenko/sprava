@@ -18,6 +18,7 @@ import Testing
                                                 ("router_found", .str("/invented/bin/aiq")),
                                                 ("tokens", .array((0..<tokens).map { .obj([("name", .str("invented-\($0)"))]) }))]))
             }
+            if request["command"] == .str("claude_disconnect") { router = nil; tokens = 0; return #"{"ok":true}"# }
             guard request["command"] == .str("claude_router_set"), let program = request["program"]?.stringValue else { return #"{"ok":false,"error":"x"}"# }
             asked.append(program)
             if let refuse { return JSONWriter.compact(.obj([("ok", .bool(false)), ("code", .str(refuse)), ("error", .str("invented provider words"))])) }
@@ -51,6 +52,15 @@ import Testing
         #expect(model.message?.contains("usage limit") == true)
         await model.stopRouter()
         #expect(model.router == nil && model.enabled && model.message == "Sprava uses its own token again.")
+    }
+
+    @Test func disconnectingForgetsTheRouterAndOffersItAgain() async throws {
+        let runtime = Runtime(); runtime.router = "/invented/bin/aiq"; runtime.tokens = 1
+        let model = ClaudeAccountModel(client: RuntimeClient(answer: { try runtime.answer($0) }), authenticate: {})
+        await model.load()
+        #expect(model.router == "/invented/bin/aiq" && model.enabled)
+        await model.disconnect()
+        #expect(model.router == nil && !model.enabled && model.routerFound == "/invented/bin/aiq" && model.tokens.isEmpty)
     }
 
     @Test func aRefusalIsSaidInFixedWordsAndNothingChanges() async throws {

@@ -205,7 +205,13 @@ final class ClaudeAccountModel: ObservableObject {
     }
     func disconnect() async {
         guard !busy else { return }; busy = true; defer { busy = false }
-        do { _ = try await client.global("claude_disconnect", timeout: 30); enabled = false; NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil); say("Claude is disconnected; saved app conversations remain.", .done) }
+        do {
+            _ = try await client.global("claude_disconnect", timeout: 30)
+            // Disconnect forgets the router too: the page reads the state again, so it offers aiq and does not show it in use.
+            enabled = false; router = nil
+            await load()
+            NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil); say("Claude is disconnected; saved app conversations remain.", .done)
+        }
         catch { say("Claude could not be disconnected. Check the connection before trying again.", .failure, at: .account) }
     }
 }
