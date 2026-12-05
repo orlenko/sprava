@@ -25,7 +25,19 @@ import Testing
         #expect(choice.model(for: "invented-b") == "opus")
         choice.choose("opus", for: "invented-a")
         #expect(choice.model(for: "invented-a") == "opus" && choice.defaults.object(forKey: "claude.model.invented-a") == nil)
-        #expect(BinderModelChoice.all.map(\.id) == ["fable", "opus", "sonnet", "haiku"] && BinderModelChoice.name("haiku") == "Haiku")
+        #expect(BinderModelChoice.claude.map(\.id) == ["fable", "opus", "sonnet", "haiku"] && BinderModelChoice.name("haiku") == "Haiku")
+    }
+
+    /// Codex is a choice beside Claude's models (decisions.md D62), kept and sent the same way.
+    @Test func aBinderCanRunOnCodex() {
+        let (choice, clean) = choices(); defer { clean() }
+        choice.choose("codex", for: "invented-a")
+        #expect(choice.model(for: "invented-a") == "codex" && choice.model(for: "invented-b") == "opus")
+        #expect(BinderModelChoice.all.map(\.id) == ["fable", "opus", "sonnet", "haiku", "codex"] && BinderModelChoice.name("codex") == "Codex")
+        let request = ChatSendRequest(binderID: "invented-a", requestID: UUID(), text: "Invented words.")
+        #expect(ClaudeBinderConversation.sendFields(request, model: choice.model(for: "invented-a")).last?.1 == .str("codex"))
+        choice.choose("sonnet", for: "invented-a")
+        #expect(choice.model(for: "invented-a") == "sonnet")
     }
 
     @Test func aMessageCarriesTheChosenModel() {

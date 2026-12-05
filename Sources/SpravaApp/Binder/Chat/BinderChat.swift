@@ -440,17 +440,32 @@ final class BinderChat: ObservableObject {
     }
 
     static func words(_ error: Error) -> String {
-        switch error as? ChatCommandFailure {
+        // A refusal the runtime gave a code says what to do in a fixed line of its own, such as why Codex cannot start.
+        if let refused = error as? RuntimeClient.Failure, refused.kind == .refused, refused.code != nil { return refused.message }
+        return switch error as? ChatCommandFailure {
         case .invalidRequest?: "This line cannot be sent as it is."
         case .busy?: "The binder is still busy with another reply. Try again in a moment."
         case .unavailable?, nil: "Sprava's background part did not answer. Try again in a moment."
         case .cancelled?: "Sending was cancelled."
-        case .turnFailed(let reason, let account)?: words(turnFailure: reason, account: account)
+        case .turnFailed(let reason, let account, let engine)?: words(turnFailure: reason, account: account, engine: engine)
+        }
+    }
+
+    /// The same for a turn that ran on Codex, where the line for Claude would name the wrong thing. Nil for the rest.
+    static func codexWords(turnFailure reason: String?) -> String? {
+        switch reason {
+        case "authentication": "Codex rejected the sign-in of the account aiq picked. Run `aiq doctor` in a terminal, or sign that account in again."
+        case "usage_limit": "The Codex account aiq picked has reached a usage limit. Try again after it resets, or pick one of Claude's models for this binder."
+        case "no_quota": "None of your Codex accounts has quota left right now. Try again after one resets, or pick one of Claude's models for this binder."
+        case "router_refused": "aiq could not start Codex. Run `aiq doctor` in a terminal to see why, or pick one of Claude's models for this binder."
+        case "codex_needs_files": "Codex works only in a binder it may change files in, and this turn could not record the binder's files first. Try again, or pick one of Claude's models."
+        default: nil
         }
     }
 
     /// Why Claude's turn did not finish. A code the runtime sends and this build does not know gets the general line.
-    static func words(turnFailure reason: String?, account: String? = nil) -> String {
+    static func words(turnFailure reason: String?, account: String? = nil, engine: String? = nil) -> String {
+        if engine == BinderModelChoice.codex.id, let words = codexWords(turnFailure: reason) { return words }
         let named = account.map { "“\($0)”" }
         return switch reason {
         case "busy": "Sprava is still busy with another reply. Try again in a moment."

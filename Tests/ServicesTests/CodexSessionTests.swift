@@ -111,6 +111,18 @@ import Testing
         #expect(now.credentials.last == "invented-token" && now.resumes.last == false && now.policies.last?.contains("You are this binder's Claude") == true)
     }
 
+    @Test func aFailedCodexTurnSaysItRanOnCodex() async throws {
+        let f = try Fixture(); try await f.connect()
+        _ = try await router(f)
+        f.engine.lock.withLock { f.engine.failNext = [ClaudeReadOnlyTurn.Failure.routerNoQuota] }
+        let codex = try await send(f, "To Codex.", model: "codex")
+        #expect(codex["phase"] == .str("failed") && codex["reason"] == .str("no_quota") && codex["engine"] == .str("codex"))
+        // A Claude turn's failure names no engine, as before.
+        f.engine.lock.withLock { f.engine.failNext = [ClaudeReadOnlyTurn.Failure.routerNoQuota] }
+        let claude = try await send(f, "To Claude.", model: "opus")
+        #expect(claude["phase"] == .str("failed") && claude["reason"] == .str("no_quota") && claude["engine"] == nil)
+    }
+
     @Test func aMessageNamesCodexByOneWord() throws {
         #expect(try ClaudeModelChoices.named("codex") == .codex && (try ClaudeModelChoices.named("haiku")) == .claude(.haiku) && (try ClaudeModelChoices.named(nil)) == nil)
         for bad in ["Codex", "codex --yolo", "gpt-invented", ""] {

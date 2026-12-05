@@ -324,7 +324,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                             self.forgetPending(turn, in: folder)
                             if let change = Self.change(value, turn: turn.turnID) { continuation.yield(.binderChanged(change)); self.changed() }
                             if let refused = Self.refusedSites(value) { continuation.yield(.refusedSites(refused)) }
-                            continuation.yield(.failed(.turnFailed(value["reason"]?.stringValue, account: value["account"]?.stringValue))); return
+                            continuation.yield(.failed(.turnFailed(value["reason"]?.stringValue, account: value["account"]?.stringValue, engine: value["engine"]?.stringValue))); return
                         case "accepted", "running":
                             let line = Self.activityLine(doing: value["activity"]?.stringValue,
                                                          steps: value["steps"]?.numberValue?.safeInteger.map { Int(clamping: $0) } ?? 0,

@@ -60,6 +60,8 @@ public actor ClaudeConversationRuntime {
     private let chooser: @Sendable (String) -> ClaudeAccountChooser.Outcome
     /// Which account a failed turn used, for the app to name it; for as long as this process runs, like `failureReasons`.
     private var failureAccounts: [UUID: String] = [:]
+    /// The failed turns that ran on Codex, so the app says "Codex" where it would say "Claude"; kept as `failureReasons` is.
+    private var failuresOnCodex: Set<UUID> = []
     /// The name a choosing command gave, or a token that was not found, when a turn stops for it.
     private var failedAccountName: String?
     /// Binders whose session has grown long enough to suggest a new conversation; for as long as this process runs.
@@ -709,12 +711,15 @@ public actor ClaudeConversationRuntime {
                     await run(scope: scope, record: record, session: next, lease: nextLease, account: account, tried: tried.union([used]), signal: signal)
                     return
                 }
-                noteFailure(of: record.requestID, error, account: Self.accountName(used))
+                noteFailure(of: record.requestID, error, account: Self.accountName(used), codex: account.hash == CodexNativeConversation.hash)
                 _ = try? receipts.finish(conversationID: scope.id, requestID: record.requestID, phase: .failed)
                 active.removeValue(forKey: scope.id)
                 return
             }
-            if !signal.stopped { noteFailure(of: record.requestID, error, account: Self.accountName(used) ?? failedAccountName); failedAccountName = nil }
+            if !signal.stopped {
+                noteFailure(of: record.requestID, error, account: Self.accountName(used) ?? failedAccountName, codex: account.hash == CodexNativeConversation.hash)
+                failedAccountName = nil
+            }
             if (try? connections.allowsFileChanges(scope)) == true { await recordTurn(record, scope: scope, history: turnHistory) }
             noteSites(record, gate: gate, driver: driver)
             if !counted { await noteCounts(scope: scope, gate: gate, driver: driver) }
@@ -729,11 +734,12 @@ public actor ClaudeConversationRuntime {
     }
 
     /// Keeps why a turn failed for the app to say, and logs it. A closed set of codes: no words of the turn reach the log.
-    private func noteFailure(of request: UUID, _ error: Error, account: String? = nil) {
+    private func noteFailure(of request: UUID, _ error: Error, account: String? = nil, codex: Bool = false) {
         let reason = Self.failureCode(error)
-        if failureReasons.count >= 64 { failureReasons.removeAll(); failureAccounts.removeAll() }
+        if failureReasons.count >= 64 { failureReasons.removeAll(); failureAccounts.removeAll(); failuresOnCodex.removeAll() }
         failureReasons[request] = reason
         failureAccounts[request] = account
+        if codex { failuresOnCodex.insert(request) }
         // "other" and "setup" alone say nothing to look at later: the kind of error names no file or text of the person's.
         let kind = ["other", "setup"].contains(reason) ? " kind=\(Self.errorKind(error))" : ""
         AtomicFile.appendLine("\(ISOTime.string(Date())) claude turn outcome=failed reason=\(reason)\(kind)",
@@ -1039,6 +1045,7 @@ public actor ClaudeConversationRuntime {
         if r.phase == .failed, let reason = failureReasons[r.requestID] { fields.append(("reason", .str(reason))) }
         if longConversations.contains(r.conversationID) { fields.append(("conversation_long", .bool(true))) }
         if r.phase == .failed, let account = failureAccounts[r.requestID] { fields.append(("account", .str(account))) }
+        if r.phase == .failed, failuresOnCodex.contains(r.requestID) { fields.append(("engine", .str(ClaudeModelChoices.Choice.codexName))) }
         let history = TurnHistory(support: support, binder: r.conversationID)
         let entry = try? history.entry(forTurn: r.turnID), todos = try? history.todoChanges(forTurn: r.turnID), notes = try? history.notesChange(forTurn: r.turnID)
         let documents = try? history.documentChanges(forTurn: r.turnID), rules = try? history.rulesChange(forTurn: r.turnID)
