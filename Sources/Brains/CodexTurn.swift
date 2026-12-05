@@ -26,14 +26,13 @@ package final class CodexTurn: @unchecked Sendable {
     private var stopped = false
     private var quarantined = false
     private var thread: String?
-    private var socket: AgentToolSocket?
     private var context: (used: Int, window: Int?)?
     private var activity: ClaudeTurnActivity?
     private var searched = 0
     private var started: [String] = []
 
     /// `thread` is the thread an earlier turn of this session started, when the caller kept it; `onThread` is told
-    /// the thread a first turn starts, to keep. `appTools` are Sprava's own tools, served for the session's life.
+    /// the thread a first turn starts, to keep. `appTools` are Sprava's own tools, served while a turn runs.
     package init(router: ClaudeReadLaunch.Router, sessionID: UUID, thread: String? = nil, policy: String, folder: URL, variables: [String: String] = [:],
                  model: String? = nil, appTools: ClaudeAppTools? = nil, limits: TurnSupervisorLimits, lingering: Duration = .seconds(10),
                  onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }, onThread: @escaping @Sendable (String) -> Void = { _ in }) throws {
@@ -42,8 +41,6 @@ package final class CodexTurn: @unchecked Sendable {
         // Refused here, before a turn is promised, when the launch could not be made at all.
         _ = try CodexLaunch.plan(router: router, sessionID: sessionID, thread: thread, policy: policy, folder: folder, variables: variables, model: model)
     }
-    deinit { socket?.close() }
-
     /// `resume` continues the thread of this session's earlier turn; with none known the session has to start again
     /// from the saved conversation.
     package func run(_ text: String, resume: Bool) async throws -> Reply {
@@ -66,8 +63,6 @@ package final class CodexTurn: @unchecked Sendable {
     }
 
     package func stop() { lock.withLock { if active != nil { stopped = true } } }
-    /// The session is over for the caller: Sprava's tools stop answering.
-    package func end() { lock.withLock { let was = socket; socket = nil; return was }?.close() }
     package var processExitConfirmed: Bool { lock.withLock { active == nil && !quarantined } }
     package var lastContext: (used: Int, window: Int?)? { lock.withLock { context } }
     package var currentActivity: ClaudeTurnActivity? { lock.withLock { activity } }
@@ -78,16 +73,15 @@ package final class CodexTurn: @unchecked Sendable {
     private func isStopped(_ id: UUID) -> Bool { lock.withLock { active == id && stopped } }
 
     private func perform(_ text: String, thread: String?, id: UUID) throws -> Reply {
-        // Sprava's tools answer while this turn runs and is not stopped. The socket lives as long as the session.
-        let served: String?
+        // Sprava's tools answer while this turn runs and is not stopped, on a socket that ends with the turn.
+        let socket: AgentToolSocket?
         do {
-            served = try appTools.map { tools in
-                try lock.withLock {
-                    if socket == nil { socket = try AgentToolSocket(tools: tools, open: { [weak self] in self?.lock.withLock { self?.active != nil && self?.stopped == false } ?? false }) }
-                    return socket!.path
-                }
+            socket = try appTools.map { tools in
+                try AgentToolSocket(tools: tools, open: { [weak self] in self?.lock.withLock { self?.active == id && self?.stopped == false } ?? false })
             }
         } catch { throw Failure.startFailed }
+        defer { socket?.close() }
+        let served = socket?.path
         let launch: ClaudeReadOnlyTurn.Launch
         do {
             launch = try CodexLaunch.plan(router: router, sessionID: sessionID, thread: thread, policy: policy, folder: folder, variables: variables,
@@ -122,15 +116,18 @@ package final class CodexTurn: @unchecked Sendable {
             if events.thread == nil, child.finish(), let refusal = ClaudeReadOnlyTurn.routerRefusal(child.exitCode) { return refusal }
             return events.failure ?? .endedWithoutResult
         }
-        // When the CLI said the turn completed. It ends by itself then; one that does not is ended, and the reply stands.
-        var completedAt: Duration?, ending = false
+        // When the CLI said the turn was over. It ends by itself then; one that does not is ended, and what it said stands.
+        var endedAt: Duration?, ending = false
+        var pending: [TurnSupervisorPolicy.Intent] = []
         while outputOpen {
             let elapsed = began.duration(to: clock.now)
-            if let completedAt, events.reply != nil {
-                if elapsed - completedAt >= lingering + .seconds(5) { child.signal(SIGKILL); break }
-                if elapsed - completedAt >= lingering, !ending { ending = true; child.signal(SIGTERM) }
+            if let endedAt {
+                if elapsed - endedAt >= lingering + .seconds(5) { child.signal(SIGKILL); break }
+                if elapsed - endedAt >= lingering, !ending { ending = true; child.signal(SIGTERM) }
             }
-            for intent in completedAt != nil && events.reply != nil ? [] : isStopped(id) ? supervisor.stop(at: elapsed) : supervisor.tick(at: elapsed) {
+            let intents = endedAt != nil ? [] : pending + (isStopped(id) ? supervisor.stop(at: elapsed) : supervisor.tick(at: elapsed))
+            pending = []
+            for intent in intents {
                 switch intent {
                 // The CLI has no word for "stop this turn" on a run like this one: it is asked to end, then made to.
                 case .interrupt, .terminate: child.signal(SIGTERM)
@@ -171,8 +168,9 @@ package final class CodexTurn: @unchecked Sendable {
                             }
                             lock.withLock { activity = events.activity }
                             let now = began.duration(to: clock.now)
-                            if events.completed, completedAt == nil { completedAt = now }
-                            _ = supervisor.event(at: now)
+                            if events.ended, endedAt == nil { endedAt = now }
+                            // A deadline found as an event arrives is acted on at the loop's next pass.
+                            pending += supervisor.event(at: now)
                         }
                     } catch let failure as Failure { throw failure }
                     catch { throw Failure.protocolMismatch }
@@ -185,19 +183,19 @@ package final class CodexTurn: @unchecked Sendable {
                 }
             }
         }
-        if supervisor.stopCause != nil { return try completeStoppedProcess() }
-        if !ending { do { try decoder.finish() } catch { throw Failure.protocolMismatch } }
         if let used = events.contextTokens { lock.withLock { context = (used, nil) } }
         lock.withLock { searched = events.activity.searches; started = events.activity.ran }
         guard child.finish() else { lock.withLock { quarantined = true }; throw Failure.exitUnconfirmed }
-        guard events.completed else {
-            if isStopped(id) { return .interrupted }
-            throw earlyEnd()
+        // A reply the CLI finished is the person's, also when Stop came just after it or the CLI had to be ended.
+        if events.completed, let reply = events.reply, ending || supervisor.stopCause != nil || child.successfulExit {
+            replied = true
+            return .text(reply)
         }
-        // A reply the CLI finished is the person's, also when Stop came after it or the CLI had to be ended.
-        guard ending || child.successfulExit, let reply = events.reply else { throw events.failure ?? Failure.engineFailed }
-        supervisor.turnFinished(at: began.duration(to: clock.now), succeeded: true)
-        replied = true
-        return .text(reply)
+        if supervisor.stopCause != nil { return try completeStoppedProcess() }
+        if isStopped(id) { return .interrupted }
+        if events.failed { throw events.failure ?? Failure.engineFailed }
+        do { try decoder.finish() } catch { throw Failure.protocolMismatch }
+        guard events.completed else { throw earlyEnd() }
+        throw events.failure ?? Failure.engineFailed
     }
 }

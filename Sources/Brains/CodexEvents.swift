@@ -13,16 +13,19 @@ struct CodexEvents {
     /// The last thing the agent said; what it says before a tool call is replaced by what it says after.
     private(set) var reply: String?
     private(set) var completed = false
-    /// Why the turn failed, when the CLI said: by the words of its message, never kept.
-    private(set) var failure: ClaudeReadOnlyTurn.Failure?
+    /// Why the turn failed, when the CLI said: by the words of its message, never kept. A limit is one before
+    /// anything ran only if nothing ran by the turn's end, whenever the CLI spoke of it.
+    var failure: ClaudeReadOnlyTurn.Failure? { said == .usageLimit && worked ? .usageLimitMidTurn : said }
+    private var said: ClaudeReadOnlyTurn.Failure?
     /// Whether a command, a file change or a tool call began: a turn refused after that may have changed something.
     private(set) var worked = false
     private(set) var contextTokens: Int?
     private(set) var activity = ClaudeTurnActivity()
 
+    /// The CLI said the turn failed.
+    private(set) var failed = false
     /// The CLI said the turn is over, well or not: nothing after this is the turn's.
     var ended: Bool { completed || failed }
-    private var failed = false
 
     mutating func receive(_ event: JSONObject) throws {
         switch event["type"]?.stringValue {
@@ -47,10 +50,10 @@ struct CodexEvents {
             contextTokens = (event["usage"]?["input_tokens"]?.numberValue?.safeInteger).map { Int(clamping: $0) }
             completed = true
         case "turn.failed":
-            failure = Self.classify(event["error"]?["message"]?.stringValue ?? "", worked: worked); failed = true
+            said = Self.classify(event["error"]?["message"]?.stringValue ?? ""); failed = true
         case "error":
             // The CLI's own failure, which a `turn.failed` or the process's end follows. Kept until then.
-            failure = Self.classify(event["message"]?.stringValue ?? "", worked: worked)
+            said = Self.classify(event["message"]?.stringValue ?? "")
         default: break
         }
     }
@@ -70,9 +73,9 @@ struct CodexEvents {
         .compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
     /// What a failure's message means. Only its start is read, and nothing of it is kept or logged.
-    static func classify(_ message: String, worked: Bool) -> ClaudeReadOnlyTurn.Failure {
+    static func classify(_ message: String) -> ClaudeReadOnlyTurn.Failure {
         let start = String(message.prefix(4_000)), range = NSRange(start.startIndex..., in: start)
-        if limits.contains(where: { $0.firstMatch(in: start, range: range) != nil }) { return worked ? .usageLimitMidTurn : .usageLimit }
+        if limits.contains(where: { $0.firstMatch(in: start, range: range) != nil }) { return .usageLimit }
         if signIn.contains(where: { $0.firstMatch(in: start, range: range) != nil }) { return .authentication }
         return .engineFailed
     }

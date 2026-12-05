@@ -45,7 +45,6 @@ struct RealRouterCodexTests {
         let policy = "This is a check of an app. It carries no data. Do only what the line asks, look at no files, and end every reply with the word HERON."
         let first = try CodexTurn(router: router, sessionID: UUID(), policy: policy, folder: folder, variables: ["PATH": router.path], model: "gpt-6-luna",
                                   appTools: tools, limits: limits, onThread: { id in started.withLock { $0 = id } })
-        defer { first.end() }
         guard case .text(let reply) = try await first.run("Call the tool named bird of the server named sprava and answer with the word it returns.", resume: false) else {
             Issue.record("the turn was interrupted"); return
         }

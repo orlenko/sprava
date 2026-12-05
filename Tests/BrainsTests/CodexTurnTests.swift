@@ -62,6 +62,7 @@ import Testing
             say '{"type":"turn.completed","usage":{"input_tokens":1234,"cached_input_tokens":1000,"output_tokens":5}}' ;;
         tool)
             sock=$(/usr/bin/sed -n 's/^<mcp_servers\.sprava\.args=\["-U","\(.*\)"\]>$/\1/p' "$dir/args")
+            /usr/bin/stat -f '%Lp' "$(/usr/bin/dirname "$sock")" > "$dir/mode"
             printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bird","arguments":{"size":"small"}}}' | /usr/bin/nc -U "$sock" > "$dir/answer"
             say "$started"
             say '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Asked."}}'
@@ -76,6 +77,20 @@ import Testing
             say '{"type":"item.started","item":{"id":"item_0","type":"file_change","changes":[{"path":"notes/a.md","kind":"update"}],"status":"in_progress"}}'
             say '{"type":"turn.failed","error":{"message":"usage limit reached"}}'
             exit 1 ;;
+        limit-then-work)
+            say "$started"
+            say '{"type":"error","message":"usage limit reached"}'
+            say '{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/ls","status":"in_progress"}}'
+            exit 1 ;;
+        fails-and-lingers)
+            say "$started"
+            say '{"type":"turn.failed","error":{"message":"an invented failure"}}'
+            /bin/sleep 600 ;;
+        late-stop)
+            # A CLI that writes its reply as the signal to end arrives.
+            trap 'say "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"Finished as Stop came.\"}}"; say "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10}}"; exit 0' TERM
+            say "$started"; echo ready > "$dir/ready"
+            while :; do /bin/sleep 0.05; done ;;
         signin)
             say "$started"
             say '{"type":"turn.failed","error":{"message":"401 Unauthorized: sign in again"}}'
@@ -169,10 +184,8 @@ import Testing
         #expect(arguments.contains(#"mcp_servers.sprava.command="/usr/bin/nc""#))
         let socket = try #require(arguments.first { $0.hasPrefix("mcp_servers.sprava.args=") }.map { String($0.dropFirst(#"mcp_servers.sprava.args=["-U",""#.count).dropLast(2)) })
         #expect(socket.utf8.count < 104)
-        var status = stat()
-        #expect(stat((socket as NSString).deletingLastPathComponent, &status) == 0 && status.st_mode & 0o777 == 0o700)
-        // The session's end takes the socket and its folder away.
-        turn.end()
+        #expect(fixture.read("mode") == "700\n")
+        // The turn's end takes the socket and its folder away.
         #expect(!FileManager.default.fileExists(atPath: (socket as NSString).deletingLastPathComponent))
     }
 
@@ -187,6 +200,8 @@ import Testing
         // A limit before anything ran can be tried again on another account; one after a change cannot.
         #expect(await failure("limit") == .usageLimit)
         #expect(await failure("limit-after-work") == .usageLimitMidTurn)
+        // Also when the CLI spoke of the limit first and work followed.
+        #expect(await failure("limit-then-work") == .usageLimitMidTurn)
         #expect(await failure("signin") == .authentication)
         #expect(await failure("broken") == .engineFailed)
         #expect(await failure("silent") == .endedWithoutResult)
@@ -213,6 +228,19 @@ import Testing
         let turn = try fixture.turn("lingers", lingering: .milliseconds(300))
         #expect(try await turn.run("An invented line.", resume: false) == .text("Done, and still here."))
         #expect(turn.processExitConfirmed)
+        // A failure the CLI stated is that failure, not a deadline, when the CLI stays.
+        let failing = try fixture.turn("fails-and-lingers", lingering: .milliseconds(300))
+        await #expect(throws: CodexTurn.Failure.engineFailed) { _ = try await failing.run("An invented line.", resume: false) }
+    }
+
+    @Test func aReplyFinishedAsStopCameIsKept() async throws {
+        let fixture = try Fixture()
+        let turn = try fixture.turn("late-stop")
+        async let running = turn.run("An invented line.", resume: false)
+        try await fixture.wait(for: "ready")
+        turn.stop()
+        let reply = try await running
+        #expect(reply == .text("Finished as Stop came.") && turn.processExitConfirmed)
     }
 }
 
@@ -248,13 +276,13 @@ import Testing
     }
 
     @Test func aFailureIsReadByItsWords() {
-        #expect(CodexEvents.classify("You've hit your usage limit. Upgrade to continue.", worked: false) == .usageLimit)
-        #expect(CodexEvents.classify("Rate_limit_exceeded", worked: true) == .usageLimitMidTurn)
-        #expect(CodexEvents.classify("Quota exceeded for this account", worked: false) == .usageLimit)
-        #expect(CodexEvents.classify("Not logged in. Run codex login.", worked: false) == .authentication)
-        #expect(CodexEvents.classify("stream disconnected before completion", worked: false) == .engineFailed)
+        #expect(CodexEvents.classify("You've hit your usage limit. Upgrade to continue.") == .usageLimit)
+        #expect(CodexEvents.classify("Rate_limit_exceeded") == .usageLimit)
+        #expect(CodexEvents.classify("Quota exceeded for this account") == .usageLimit)
+        #expect(CodexEvents.classify("Not logged in. Run codex login.") == .authentication)
+        #expect(CodexEvents.classify("stream disconnected before completion") == .engineFailed)
         // Only a message's start is read.
-        #expect(CodexEvents.classify(String(repeating: "x", count: 5_000) + " usage limit", worked: false) == .engineFailed)
+        #expect(CodexEvents.classify(String(repeating: "x", count: 5_000) + " usage limit") == .engineFailed)
     }
 
     @Test func aLaunchIsRefusedWhenItCouldNotBeSaidAsArguments() throws {

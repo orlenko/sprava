@@ -697,10 +697,11 @@ Each line names what replaced the entry; its old text is in git history.
   every permission, with their own Codex setup. Sprava's instructions for the session go in as the CLI's developer
   instructions. Sprava's own tools reach Codex the way Codex takes any tool, from a program it starts: a relay
   (`nc -U`) to a socket Sprava serves in a folder only the person can enter, answered by the same code that answers
-  Claude on its pipe, and only while a turn runs. The router's accounts share one store of threads, so a turn after
+  Claude on its pipe, and only while a turn runs (a socket is made for a turn and removed with it). The router's accounts share one store of threads, so a turn after
   a limit continues on another account. Stop ends the CLI, since a run like this has no word for stopping a turn.
   What a failure means is read from the start of the CLI's message (a limit, a sign-in, anything else) and the
-  message is not kept. Codex cannot run with no tools at all, so the sessions without tools (reading a document
+  message is not kept. The instructions go in an argument, which other accounts on the Mac can read while the CLI
+  runs, so they are Sprava's own fixed words; what the person wrote for their Codex sessions the CLI reads itself. Codex cannot run with no tools at all, so the sessions without tools (reading a document
   that arrived, the question before a connection is turned on) stay on Claude. A site rule the person turned on
   for a binder does not hold a Codex session. Not chosen: the CLI's app server (a second protocol to keep up
   with, for what one run per turn already does); the router's `auto` provider (it starts the CLI its own way, and

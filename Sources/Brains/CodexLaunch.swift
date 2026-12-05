@@ -37,7 +37,9 @@ package enum CodexLaunch {
     }
 
     /// `thread` continues that thread; nil starts one. `policy` is Sprava's instructions for the session, given
-    /// as the CLI's developer instructions beside its own. `socket` is where Sprava's tools answer (`AgentToolSocket`).
+    /// as the CLI's developer instructions beside its own. They go in an argument, which other accounts on the Mac
+    /// can read while the CLI runs: the caller gives Sprava's own fixed words here and nothing of the person's or
+    /// of a document. What the person wrote for their Codex sessions the CLI reads itself, from its own files. `socket` is where Sprava's tools answer (`AgentToolSocket`).
     /// `variables` is what the person's shell exports, as a binder's commands get it (decisions.md D50).
     static func plan(router: ClaudeReadLaunch.Router, sessionID: UUID, thread: String?, policy: String, folder: URL, variables: [String: String] = [:],
                      model: String? = nil, appTools: ClaudeAppTools? = nil, socket: String? = nil,

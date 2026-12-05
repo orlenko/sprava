@@ -8,6 +8,7 @@ import SpravaKit
 ///
 /// The socket is in a folder only the person can enter, under a short path (a socket's path has 103 bytes at
 /// most), and only a process of the person's is answered. A tool runs only while `open` says the turn is under way.
+/// One socket serves one turn: its owner closes it when the turn ends.
 package final class AgentToolSocket: @unchecked Sendable {
     package enum Refused: Error { case unavailable }
     package let path: String
@@ -19,6 +20,8 @@ package final class AgentToolSocket: @unchecked Sendable {
     private let open: @Sendable () -> Bool
     /// The longest line read from an agent: a tool's arguments, not a document.
     static let maximumLineBytes = 2 * 1024 * 1024
+    /// How long an answer waits for a relay that takes nothing.
+    static let writeWaitMilliseconds = 30_000
 
     package init(tools: ClaudeAppTools, base: String = NSTemporaryDirectory(), open: @escaping @Sendable () -> Bool) throws {
         self.tools = tools; self.open = open
@@ -60,7 +63,9 @@ package final class AgentToolSocket: @unchecked Sendable {
             guard fd >= 0 else { continue }
             // Only a process of the person's own: the folder already keeps others out, and this says so again.
             var user: uid_t = 0, group: gid_t = 0
-            guard getpeereid(fd, &user, &group) == 0, user == getuid(), fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else { Darwin.close(fd); continue }
+            let flags = fcntl(fd, F_GETFL)
+            guard getpeereid(fd, &user, &group) == 0, user == getuid(), fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETNOSIGPIPE, 1) == 0,
+                  flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { Darwin.close(fd); continue }
             Thread.detachNewThread { [self] in serve(fd) }
         }
     }
@@ -74,6 +79,7 @@ package final class AgentToolSocket: @unchecked Sendable {
             if ready == 0 { continue }
             guard ready > 0 else { if errno == EINTR { continue }; return }
             let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count < 0, errno == EAGAIN || errno == EINTR { continue }
             guard count > 0 else { return }
             pending.append(contentsOf: buffer.prefix(count))
             while let end = pending.firstIndex(of: 0x0A) {
@@ -85,10 +91,17 @@ package final class AgentToolSocket: @unchecked Sendable {
                 // A notification is not answered.
                 guard message["id"] != nil else { continue }
                 let answer = Data((JSONWriter.compact(tools.answer(message, open: open() && !isClosed)) + "\n").utf8)
-                var sent = 0
+                // A relay that stops reading is dropped: at the session's end, or after a while with nothing taken.
+                var sent = 0, waited = 0
                 while sent < answer.count {
+                    var ready = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    guard Darwin.poll(&ready, 1, 200) > 0 else {
+                        waited += 200
+                        guard !isClosed, waited < Self.writeWaitMilliseconds else { return }
+                        continue
+                    }
                     let wrote = answer.withUnsafeBytes { write(fd, $0.baseAddress!.advanced(by: sent), answer.count - sent) }
-                    if wrote > 0 { sent += wrote } else if errno != EINTR && errno != EAGAIN { return }
+                    if wrote > 0 { sent += wrote; waited = 0 } else if errno != EINTR && errno != EAGAIN { return }
                 }
             }
             guard pending.count <= Self.maximumLineBytes else { return }
