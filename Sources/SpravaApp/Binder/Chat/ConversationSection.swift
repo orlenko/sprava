@@ -21,14 +21,18 @@ struct ConversationSection: View {
                 if let hide { Button("Hide") { hide() } }
                 if model.folder == row.folder, let binder = model.scopeID {
                     Menu(BinderModelChoice.name(model.sessionModel(for: binder))) {
-                        ForEach(BinderModelChoice.all, id: \.id) { choice in
+                        ForEach(BinderModelChoice.claude, id: \.id) { choice in
                             Button { model.chooseSessionModel(choice.id, for: binder) } label: {
                                 if choice.id == model.sessionModel(for: binder) { Label(choice.name, systemImage: "checkmark") } else { Text(choice.name) }
                             }
                         }
+                        Divider()
+                        Button { model.chooseSessionModel(BinderModelChoice.codex.id, for: binder) } label: {
+                            if model.sessionModel(for: binder) == BinderModelChoice.codex.id { Label(BinderModelChoice.codex.name, systemImage: "checkmark") } else { Text(BinderModelChoice.codex.name) }
+                        }
                     }
                     .fixedSize()
-                    .help("The Claude model this binder's conversation runs on, from the next message")
+                    .help("What this binder's conversation runs on, from the next message: one of Claude's models, or Codex, which aiq starts")
                     Button { BinderBrowser.of(binder: binder, name: row.folder.lastPathComponent).show(front: true) } label: { Image(systemName: "globe") }
                         .help("This binder's browser: Claude reads pages here, and you sign in or pass a site's check")
                 }

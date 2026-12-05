@@ -356,5 +356,18 @@ import Testing
             #expect(!BinderChat.words(failure).contains("could not be reached"))
         }
         #expect(!BinderChat.words(ChatCommandFailure.turnFailed("invented-code")).contains("invented-code"))
+        // A turn that ran on Codex is not blamed on a Claude account, and sends nobody to add one.
+        for reason in ["usage_limit", "no_quota", "router_refused", "authentication", "codex_needs_files"] {
+            let words = BinderChat.words(ChatCommandFailure.turnFailed(reason, engine: "codex"))
+            #expect(words.contains("Codex") && !words.contains("Claude account") && !words.contains("Add another account"), "\(reason)")
+        }
+        // The rest read the same for either, and a Claude turn's lines are as they were.
+        #expect(BinderChat.words(ChatCommandFailure.turnFailed("deadline", engine: "codex")) == BinderChat.words(ChatCommandFailure.turnFailed("deadline")))
+        #expect(BinderChat.words(ChatCommandFailure.turnFailed("usage_limit", engine: nil)).contains("Claude account"))
+        // A message the runtime refused with a code is shown with the runtime's own fixed line; one without is not.
+        let refused = RuntimeClient.Failure(message: "Codex is started through aiq. An invented line.", code: "codex_needs_router")
+        #expect(BinderChat.words(refused) == "Codex is started through aiq. An invented line.")
+        #expect(BinderChat.words(RuntimeClient.Failure(message: "an invented refusal")).contains("did not answer"))
+        #expect(BinderChat.words(RuntimeClient.Failure(message: RuntimeClient.Failure.notRunningLine, kind: .notRunning, code: "x")).contains("did not answer"))
     }
 }
