@@ -215,6 +215,9 @@ extension BinderChatTests {
     @Test func aFailureAfterChangesSaysToLookAndPromisesNoUndo() throws {
         var entry = BinderChat.Entry(id: UUID(), speaker: .binder, text: "", state: .failed("It stopped."))
         let problem = ReplyProblem(.turnFailed("engine"))
+        // What the Assistant page cannot set right does not send the person there.
+        #expect(ReplyProblem(.turnFailed("codex_needs_files", engine: "codex")).actions == [.editAndSend])
+        #expect(ReplyProblem(.turnFailed("router_refused", engine: "codex")).actions == [.openAssistant, .editAndSend])
         #expect(!problem.words(for: entry).detail.contains("made changes"))
         entry.changesCut = true
         let detail = problem.words(for: entry).detail

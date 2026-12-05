@@ -23,7 +23,9 @@ struct ReplyProblem: Equatable {
         case .turnFailed(let reason, _, _):
             switch reason {
             case "exit_unconfirmed": self.init(level: .broken, actions: [.restart])
-            case "authentication", "token_missing", "setup", "router_refused", "codex_needs_files": self.init(level: .broken, actions: [.openAssistant, .editAndSend])
+            // A Codex turn that could not record the binder's files first has nothing to set right on the Assistant page.
+            case "codex_needs_files": self.init(level: .needsYou, actions: [.editAndSend])
+            case "authentication", "token_missing", "setup", "router_refused": self.init(level: .broken, actions: [.openAssistant, .editAndSend])
             case "usage_limit", "no_quota", "protocol": self.init(level: .needsYou, actions: [.openAssistant, .editAndSend])
             case "binder_unavailable": self.init(level: .needsYou, actions: [])
             default: self.init(level: .needsYou, actions: [.editAndSend])
