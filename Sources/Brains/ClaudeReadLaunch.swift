@@ -83,17 +83,33 @@ package enum ClaudeReadLaunch {
         /// that keeps a folder on its account until that one runs low, which keeps a conversation's prompt cache;
         /// its other mode runs the CLI as a child and may start it again, which a turn fed through a pipe cannot be.
         var arguments: [String] { ["run", "claude", "--mode", "interactive"] + (next ? ["--next"] : []) + ["--"] }
-        /// Where the CLI keeps the sessions it ran in a folder: in the person's Claude Code folder, under a name made
-        /// of the folder's path with every character but ASCII letters and digits turned into a dash. A binder's
-        /// sessions are the person's to keep, as their terminal sessions there are. A session without tools runs
-        /// in a folder of Sprava's own, and its record is Sprava's to remove with that folder.
-        package func record(of directory: URL) -> URL {
-            // By UTF-16 unit, as the CLI does it.
+        /// The longest name the CLI gives a folder's record. A longer one is cut there and ends with a dash and a few
+        /// letters the CLI makes from the whole path (seen with CLI 2.1.336: 200, then a dash and six letters).
+        static let recordNameLimit = 200
+        /// The name of a folder's record: the folder's path with every UTF-16 unit but ASCII letters and digits
+        /// turned into a dash, as the CLI does it. `whole` is false when the CLI cuts it: then `start` is how the
+        /// record's name begins, up to and with the dash before the CLI's own letters.
+        package static func recordName(of directory: URL) -> (start: String, whole: Bool) {
             let name = String(directory.path.utf16.map { unit -> Character in
                 let scalar = Unicode.Scalar(unit).flatMap { $0.isASCII ? $0 : nil }
                 return scalar.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" } ?? "-"
             })
-            return URL(fileURLWithPath: home).appendingPathComponent(".claude/projects").appendingPathComponent(name)
+            return name.count <= recordNameLimit ? (name, true) : (String(name.prefix(recordNameLimit)) + "-", false)
+        }
+        /// Where the CLI keeps the sessions it ran in a folder, when it has: in the person's Claude Code folder,
+        /// under `recordName`. A binder's sessions are the person's to keep, as their terminal sessions there are.
+        /// A session without tools runs in a folder of Sprava's own, and its record is Sprava's to remove with
+        /// that folder. A name the CLI cut is found by its start, so two folders whose paths begin alike for 200
+        /// characters are not told apart: the caller decides whether that start is its own.
+        package func records(of directory: URL) -> [URL] {
+            let projects = URL(fileURLWithPath: home).appendingPathComponent(".claude/projects"), name = Self.recordName(of: directory)
+            let names = name.whole ? [name.start] : ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []).filter {
+                $0.hasPrefix(name.start) && $0.count <= name.start.count + 16 && !$0.dropFirst(name.start.count).contains("-")
+            }
+            return names.map { projects.appendingPathComponent($0) }.filter {
+                var info = stat()
+                return lstat($0.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            }
         }
         /// The program's path only: a description can end up in an error or a log.
         package var description: String { "Router(\(program.lastPathComponent))" }

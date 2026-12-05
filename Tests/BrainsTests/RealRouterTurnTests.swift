@@ -34,10 +34,7 @@ struct RealRouterTurnTests {
     }
 
     func clean(_ folders: [URL]) {
-        for folder in folders {
-            let record = router.record(of: folder)
-            if record.lastPathComponent.contains(mark) { try? FileManager.default.removeItem(at: record) }
-        }
+        for record in folders.flatMap({ router.records(of: $0) }) where record.lastPathComponent.contains(mark) { try? FileManager.default.removeItem(at: record) }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -51,7 +48,7 @@ struct RealRouterTurnTests {
         guard case .text(let reply) = try await turn.run("Remember the word bittern. Answer with the one word: kept", resume: false) else { Issue.record("the turn was interrupted"); return }
         #expect(reply.lowercased().contains("kept") && turn.processExitConfirmed)
         // Its record is where Sprava will look to remove it with the session's folder.
-        #expect(FileManager.default.fileExists(atPath: router.record(of: launch.directory).path))
+        #expect(router.records(of: launch.directory).count == 1)
         guard case .text(let again) = try await turn.run("Which word did I ask you to remember? Answer with the one word.", resume: true) else {
             Issue.record("the second turn was interrupted"); return
         }
@@ -95,7 +92,7 @@ struct RealRouterTurnTests {
         }
         #expect(first.lowercased().contains("kept"))
         // The session is kept where the person's own sessions are, by the binder's folder.
-        #expect(FileManager.default.fileExists(atPath: router.record(of: binder).path))
+        #expect(router.records(of: binder).count == 1)
         // As after an account's limit: the router is asked for another account, and the session goes on there.
         var other = router; other.next = true
         guard case .text(let second) = try await turn(other).run("Which word did I ask you to remember? Answer with the one word.", resume: true) else {

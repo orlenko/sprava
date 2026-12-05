@@ -42,7 +42,23 @@ import Testing
         // A session without tools still has none, and runs in its own folder, by which the CLI names its record.
         #expect(plan.arguments.contains("--safe-mode") && plan.arguments.contains("--restricted"))
         #expect(plan.directory.path == folder.resolvingSymlinksInPath().path)
-        #expect(router.record(of: URL(fileURLWithPath: "/invented/read-homes/1F/a b.c_d")).path == "/Users/invented/.claude/projects/-invented-read-homes-1F-a-b-c-d")
+        #expect(ClaudeReadLaunch.Router.recordName(of: URL(fileURLWithPath: "/invented/read-homes/1F/a b.c_d")) == ("-invented-read-homes-1F-a-b-c-d", true))
+        // A long path's name is cut by the CLI, which ends it with letters of its own: only its start is known.
+        let long = ClaudeReadLaunch.Router.recordName(of: URL(fileURLWithPath: "/invented/" + String(repeating: "a", count: 250)))
+        #expect(long.start == "-invented-" + String(repeating: "a", count: 190) + "-" && !long.whole)
+        // Records are found in the person's Claude Code folder: a whole name exactly, a cut one by its start.
+        let person = try home()
+        try AtomicFile.makePrivateFolder(person)
+        let found = ClaudeReadLaunch.Router(program: router.program, home: person.path, user: "invented", path: "/usr/bin")
+        let projects = person.appendingPathComponent(".claude/projects")
+        let short = URL(fileURLWithPath: "/invented/short"), cut = URL(fileURLWithPath: "/invented/" + String(repeating: "b", count: 250))
+        #expect(found.records(of: short).isEmpty && found.records(of: cut).isEmpty)
+        for name in ["-invented-short", "-invented-shorter", "-invented-" + String(repeating: "b", count: 190) + "-rtyjdu",
+                     "-invented-" + String(repeating: "b", count: 190) + "-more-dashes", "-invented-" + String(repeating: "b", count: 190)] {
+            try FileManager.default.createDirectory(at: projects.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        #expect(found.records(of: short).map(\.lastPathComponent) == ["-invented-short"])
+        #expect(found.records(of: cut).map(\.lastPathComponent) == ["-invented-" + String(repeating: "b", count: 190) + "-rtyjdu"])
         #expect(plan.arguments.contains("--disallowedTools") && !plan.arguments.contains("--add-dir"))
         let environment = plan.environment
         #expect(environment["HOME"] == "/Users/invented" && environment["USER"] == "invented" && environment["LOGNAME"] == "invented")
