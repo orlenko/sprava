@@ -82,7 +82,9 @@ package enum ClaudeReadLaunch {
         /// The first words of every launch through the router. `interactive` is the router's word for a launch
         /// that keeps a folder on its account until that one runs low, which keeps a conversation's prompt cache;
         /// its other mode runs the CLI as a child and may start it again, which a turn fed through a pipe cannot be.
-        var arguments: [String] { ["run", "claude", "--mode", "interactive"] + (next ? ["--next"] : []) + ["--"] }
+        var arguments: [String] { arguments(for: "claude") }
+        /// The same for another of the router's providers (`codex`): the CLI the router starts differs, nothing else.
+        func arguments(for provider: String) -> [String] { ["run", provider, "--mode", "interactive"] + (next ? ["--next"] : []) + ["--"] }
         /// The longest name the CLI gives a folder's record. A longer one is cut there and ends with a dash and a few
         /// letters the CLI makes from the whole path (seen with CLI 2.1.336: 200, then a dash and six letters).
         static let recordNameLimit = 200

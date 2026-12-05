@@ -105,7 +105,7 @@ Sprava's part. Sprava has no tier A.
     `Sources/Services/XPCPeer.swift`, `Sources/Services/Remote/**`, `Sources/sprava-mcp/**`, `Sources/Brains/{MCPSocket,MCPServer*,MCPTools}.swift`,
     `Sources/Companion/{CompanionKeychain,OwnerVault,PairingKeys,OwnerRelay,RelayStream,SealedObject,Wire,OwnerPublication,IndexPublication,OutcomesPublication,ViewProjection,OwnerPairingDelivery,BinderSharing,SelfRevocation}.swift`,
     `companion/relay/src/**`, `companion/web/src/{relay-client,pairing-*}.ts`;
-  - agent sandbox: `Sources/Brains/{AgentContainment,AgentEgressProxy,AgentSessionAdmission,ClaudeReadLaunch,LLMHelper}.swift`,
+  - agent sandbox: `Sources/Brains/{AgentContainment,AgentEgressProxy,AgentSessionAdmission,AgentToolSocket,ClaudeReadLaunch,CodexLaunch,CodexTurn,LLMHelper}.swift`,
     `Sources/Services/Claude/ClaudeNativeConversation.swift`, `Sources/AgentSandboxProbe/**`, `Sources/Extract/ExtractHelper.swift`.
 - **Triggers**, also tier B: the change parses model output into actions or to-dos the person relies on; or it
   changes behavior across a restart, an update or a change of signing identity.
