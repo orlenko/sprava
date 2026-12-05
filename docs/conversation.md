@@ -643,7 +643,9 @@ With the router on, a binder's conversation can run on Codex (decisions.md D62):
 "codex"`, beside the four words for Claude's models), and the turn is one run of the Codex CLI through the router,
 in the binder's folder with every permission, with Sprava's instructions in Codex's words and Sprava's own tools
 served on a socket for the turn. A binder's Codex session is kept apart from its Claude session: changing from one
-to the other starts a new session, which is given what was said. Codex names its thread itself, so Sprava keeps
+to the other starts a new session, which is given what was said, and ends what the earlier session's commands
+left running, as a new conversation does. A message that names no model (one from the remote page, a conversation's
+closing turn) goes to the Codex session when that is the one there. Codex names its thread itself, so Sprava keeps
 the thread's id beside its own session id (`brains/codex-threads.json`, two ids a row); a later turn continues the
 thread, on another account after a limit. Codex has no session without tools: with no router, or in a binder
 connected without file changes, a message that names Codex is refused in a line that says which, and no turn is

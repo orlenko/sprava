@@ -569,6 +569,11 @@ public actor ClaudeConversationRuntime {
         guard active[scope.id] == nil, !preparing.contains(scope.id), !configuring else { throw Refused.busy }
         guard var account = try connectedAccount() else { throw Refused.notConnected }
         _ = try currentFolder(scope)
+        // A message that names no model, as one from the remote page or a conversation's closing turn, goes to the
+        // session that is there when that is a Codex one. Replacing it would also end what its commands left running.
+        // Only while Codex can still be started there: with the router off, such a message goes to Claude.
+        let model = model ?? ((try? state.current(connection: scope.id))?.hash == CodexNativeConversation.hash && (try? routerProgram()) != nil
+                              && (try? connections.allowsFileChanges(scope)) == true ? .codex : nil)
         // Codex is started by the router, with its tools: there is no Codex session without them (decisions.md D62).
         // Its session is kept apart from a Claude one, so a binder that changes from one to the other starts a new
         // session from the saved conversation.
@@ -781,9 +786,8 @@ public actor ClaudeConversationRuntime {
     /// can still end: a person out of quota can start anew, and only the Notes go without that update.
     private func closingNotes(scope: ClaudeReadConnections.Connection, requestID: UUID) async throws {
         guard try connections.allowsFileChanges(scope), try state.allSessions().contains(where: { $0.connection == scope.id && $0.resumed }) else { return }
-        // The closing turn belongs to the session that is there: a Codex session is closed by Codex.
-        let codex = (try? state.current(connection: scope.id))?.hash == CodexNativeConversation.hash
-        guard (try? await send(scope: scope, requestID: requestID, text: Self.closingLine, model: codex ? .codex : nil)) != nil, let turn = active[scope.id] else { return }
+        // The closing turn names no model, so a Codex session is closed by Codex (`send`).
+        guard (try? await send(scope: scope, requestID: requestID, text: Self.closingLine)) != nil, let turn = active[scope.id] else { return }
         let limit = Task { [signal = turn.signal, id = scope.id] in
             try await Task.sleep(for: Self.closingTimeLimit)
             signal.stop(); self.stopDriver(id)

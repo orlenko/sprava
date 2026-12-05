@@ -51,11 +51,20 @@ import Testing
         now = launches(f)
         #expect(now.sessions.last == codex && now.resumes.last == true && now.lines.last?.contains("First, to Claude.") == false)
 
+        // A message that names no model, as the remote page's do, stays with the Codex session that is there.
+        #expect(try await send(f, "From the phone.", model: nil)["phase"] == .str("replied"))
+        now = launches(f)
+        #expect(now.sessions.last == codex && now.resumes.last == true && now.policies.last?.contains("running as Codex") == true)
+
         // Back to Claude: a new session again, told what was said meanwhile.
         #expect(try await send(f, "Back to Claude.", model: "sonnet")["phase"] == .str("replied"))
         now = launches(f)
         #expect(now.sessions.last != codex && now.sessions.last != claude && now.resumes.last == false && now.lines.last?.contains("Again to Codex.") == true)
-        #expect(try await f.request("chat_history")["turns"]?.arrayValue?.count == 4)
+        #expect(try await f.request("chat_history")["turns"]?.arrayValue?.count == 5)
+        // With a Claude session there, a message that names no model is Opus, as before.
+        #expect(try await send(f, "No model named.", model: nil)["phase"] == .str("replied"))
+        let id = try #require(try ClaudeReadConnections(at: f.root.appendingPathComponent("support/brains/read-scopes.sqlite")).savedID(for: f.folder))
+        #expect(f.runtime.models.choice(for: id) == .claude(.opus) && launches(f).policies.last?.contains("You are this binder's Claude") == true)
     }
 
     @Test func codexIsRefusedInWordsWhenItCannotStart() async throws {
@@ -89,6 +98,17 @@ import Testing
         #expect(Array(now.credentials.suffix(2)) == ["router", "router-next"] && Array(now.sessions.suffix(2)) == [session, session])
         #expect(Array(now.resumes.suffix(2)) == [true, true] && now.policies.last?.contains("running as Codex") == true)
         #expect(f.engine.lock.withLock { f.engine.polls } == polls + 1)
+    }
+
+    @Test func aMessageThatNamesNoModelGoesToClaudeOnceTheRouterIsOff() async throws {
+        let f = try Fixture(); try await f.connect()
+        _ = try await router(f)
+        #expect(try await send(f, "To Codex.", model: "codex")["phase"] == .str("replied"))
+        _ = try await f.runtime.handle(.init([(key: "command", value: .str("claude_router_set")), (key: "program", value: .str(""))]))
+        // The Codex session cannot be started any more: the message is not held back for it.
+        #expect(try await send(f, "From the phone.", model: nil)["phase"] == .str("replied"))
+        let now = launches(f)
+        #expect(now.credentials.last == "invented-token" && now.resumes.last == false && now.policies.last?.contains("You are this binder's Claude") == true)
     }
 
     @Test func aMessageNamesCodexByOneWord() throws {
