@@ -68,6 +68,11 @@ the fact; "Sprava's whole purpose is to maintain binders with their notes, knowl
 
 - **The conversation**: the transcript and a composer (text, attach, Send, Stop). The whole area takes drops,
   and the composer takes a typed or pasted path. A turn's steps show as short activity lines.
+  While a reply runs, Send (Command-Return) queues the message instead, as a terminal session does: queued
+  messages show above the box and go one at a time, each when the reply before it has finished. Each has Send
+  Now (Stop the reply, then send it), Edit and Remove. After a reply that was stopped or failed, or a queued
+  message the binder refused, nothing goes by itself: what is still queued returns to the box. The queue is
+  the Mac app's, kept in memory; the remote page does not queue.
 - **Sprava's messages**: answers (9.2), reports with Undo, questions (5.5), one-tap confirmations (6.1) and
   the back office's disagreement cards (7.1).
 - **Task cards** (10) beside the conversation: progress, Stop, Open in Terminal, the draft.

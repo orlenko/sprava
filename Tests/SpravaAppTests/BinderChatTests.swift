@@ -18,6 +18,8 @@ import Testing
         private var _stopped: [UUID] = []
         private var streams: [UUID: AsyncStream<ChatReplyEvent>.Continuation] = [:]
         var refuse: ChatCommandFailure?
+        /// How many of the next sends are answered "busy", as a binder does just after a reply.
+        var busyFor = 0
 
         var received: [ChatSendRequest] { lock.withLock { _received } }
         var stopped: [UUID] { lock.withLock { _stopped } }
@@ -29,6 +31,7 @@ import Testing
         func send(_ request: ChatSendRequest) throws -> ChatTurn {
             try lock.withLock {
                 _received.append(request)
+                if busyFor > 0 { busyFor -= 1; throw ChatCommandFailure.busy }
                 if let refuse { throw refuse }
                 let (stream, continuation) = AsyncStream<ChatReplyEvent>.makeStream()
                 let turn = UUID()

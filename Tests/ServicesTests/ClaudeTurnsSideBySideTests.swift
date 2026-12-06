@@ -32,6 +32,10 @@ import Testing
         #expect(Set(f.engine.lock.withLock { f.engine.sessions }).count >= 2)
         // A binder still has one turn at a time.
         await #expect(throws: ClaudeConversationRuntime.Refused.busy) { _ = try await f.send(UUID(), "And the invoices.") }
+        // The app is told so by a code, which is what a message queued behind a reply waits on.
+        let refused = try #require(try JSONParser.parse(await f.runtime.respond(JSONWriter.compact(.obj([
+            ("command", .str("chat_send")), ("binder", .str(f.folder.path)), ("request_id", .str(UUID().uuidString)), ("text", .str("And the invoices."))])))).value.objectValue)
+        #expect(refused["ok"] == .bool(false) && refused["code"] == .str("busy"))
 
         f.engine.lock.withLock { f.engine.hold = false }
         #expect(try await f.completed(first)["phase"] == .str("replied"))
