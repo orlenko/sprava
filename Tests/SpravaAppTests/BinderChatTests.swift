@@ -367,10 +367,8 @@ import Testing
         // The rest read the same for either, and a Claude turn's lines are as they were.
         #expect(BinderChat.words(ChatCommandFailure.turnFailed("deadline", engine: "codex")) == BinderChat.words(ChatCommandFailure.turnFailed("deadline")))
         #expect(BinderChat.words(ChatCommandFailure.turnFailed("usage_limit", engine: nil)).contains("Claude account"))
-        // A message the runtime refused with a code is shown with the runtime's own fixed line; one without is not.
-        let refused = RuntimeClient.Failure(message: "Codex is started through aiq. An invented line.", code: "codex_needs_router")
-        #expect(BinderChat.words(refused) == "Codex is started through aiq. An invented line.")
+        // A message the runtime refused with a fixed line of its own is shown with that line.
+        #expect(BinderChat.words(ChatCommandFailure.refused("Codex is started through aiq. An invented line.")) == "Codex is started through aiq. An invented line.")
         #expect(BinderChat.words(RuntimeClient.Failure(message: "an invented refusal")).contains("did not answer"))
-        #expect(BinderChat.words(RuntimeClient.Failure(message: RuntimeClient.Failure.notRunningLine, kind: .notRunning, code: "x")).contains("did not answer"))
     }
 }

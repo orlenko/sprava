@@ -15,6 +15,8 @@ public struct ChatSendRequest: Sendable, Equatable {
 
 public enum ChatCommandFailure: Error, Sendable, Equatable {
     case invalidRequest, busy, unavailable, cancelled
+    /// The binder's back office refused the line and said why in a fixed line of its own, which the page shows.
+    case refused(String)
     /// The turn started and failed; the runtime's reason code, or nil when it no longer knows one.
     /// Why a turn failed, and the Claude account it used, which is the person's own name for it. `engine` is
     /// "codex" when the turn ran on Codex, and nil for Claude.

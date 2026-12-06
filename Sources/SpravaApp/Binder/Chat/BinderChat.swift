@@ -302,10 +302,7 @@ final class BinderChat: ObservableObject {
         }
     }
 
-    static func isBusy(_ error: Error) -> Bool {
-        if let refused = error as? RuntimeClient.Failure { return refused.kind == .refused && refused.code == "busy" }
-        return error as? ChatCommandFailure == .busy
-    }
+    static func isBusy(_ error: Error) -> Bool { error as? ChatCommandFailure == .busy }
 
     // MARK: - Queued messages
 
@@ -555,9 +552,9 @@ final class BinderChat: ObservableObject {
     }
 
     static func words(_ error: Error) -> String {
-        // A refusal the runtime gave a code says what to do in a fixed line of its own, such as why Codex cannot start.
-        if let refused = error as? RuntimeClient.Failure, refused.kind == .refused, refused.code != nil { return refused.message }
-        return switch error as? ChatCommandFailure {
+        switch error as? ChatCommandFailure {
+        // The runtime's own fixed line, such as why Codex cannot start.
+        case .refused(let line)?: line
         case .invalidRequest?: "This line cannot be sent as it is."
         case .busy?: "The binder is still busy with another reply. Try again in a moment."
         case .unavailable?, nil: "Sprava's background part did not answer. Try again in a moment."
