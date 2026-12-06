@@ -18,6 +18,8 @@ import Testing
         private var _stopped: [UUID] = []
         private var streams: [UUID: AsyncStream<ChatReplyEvent>.Continuation] = [:]
         var refuse: ChatCommandFailure?
+        /// How many of the next sends are answered "busy", as a binder does just after a reply.
+        var busyFor = 0
 
         var received: [ChatSendRequest] { lock.withLock { _received } }
         var stopped: [UUID] { lock.withLock { _stopped } }
@@ -29,6 +31,7 @@ import Testing
         func send(_ request: ChatSendRequest) throws -> ChatTurn {
             try lock.withLock {
                 _received.append(request)
+                if busyFor > 0 { busyFor -= 1; throw ChatCommandFailure.busy }
                 if let refuse { throw refuse }
                 let (stream, continuation) = AsyncStream<ChatReplyEvent>.makeStream()
                 let turn = UUID()
@@ -364,10 +367,8 @@ import Testing
         // The rest read the same for either, and a Claude turn's lines are as they were.
         #expect(BinderChat.words(ChatCommandFailure.turnFailed("deadline", engine: "codex")) == BinderChat.words(ChatCommandFailure.turnFailed("deadline")))
         #expect(BinderChat.words(ChatCommandFailure.turnFailed("usage_limit", engine: nil)).contains("Claude account"))
-        // A message the runtime refused with a code is shown with the runtime's own fixed line; one without is not.
-        let refused = RuntimeClient.Failure(message: "Codex is started through aiq. An invented line.", code: "codex_needs_router")
-        #expect(BinderChat.words(refused) == "Codex is started through aiq. An invented line.")
+        // A message the runtime refused with a fixed line of its own is shown with that line.
+        #expect(BinderChat.words(ChatCommandFailure.refused("Codex is started through aiq. An invented line.")) == "Codex is started through aiq. An invented line.")
         #expect(BinderChat.words(RuntimeClient.Failure(message: "an invented refusal")).contains("did not answer"))
-        #expect(BinderChat.words(RuntimeClient.Failure(message: RuntimeClient.Failure.notRunningLine, kind: .notRunning, code: "x")).contains("did not answer"))
     }
 }

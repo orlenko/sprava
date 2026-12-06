@@ -49,9 +49,18 @@ final class BinderChat: ObservableObject {
         var changesCut = false
     }
 
+    /// A message written while a reply was running: it goes when that reply has finished (conversation.md §3.1).
+    struct Queued: Identifiable, Equatable {
+        let id: UUID
+        let text: String
+    }
+
     /// One binder's conversation as the page keeps it.
     struct Thread {
         var draft = ""
+        var queued: [Queued] = []
+        /// The person asked for a queued message now: it goes when the reply being stopped has ended, however it ends.
+        var sendAfterStop = false
         var entries: [Entry] = []
         var turn: UUID?
         var stopping = false
@@ -112,7 +121,7 @@ final class BinderChat: ObservableObject {
     var historyNote: String? { shown.historyNote }
     var draftState: DraftState {
         DraftState(hasChanges: threads.values.contains { thread in
-            !thread.draft.isEmpty || thread.entries.contains { $0.speaker == .person && $0.isNotSent }
+            !thread.draft.isEmpty || !thread.queued.isEmpty || thread.entries.contains { $0.speaker == .person && $0.isNotSent }
         }, saving: threads.values.contains { $0.entries.contains { $0.state == .sending } })
     }
     var isReplying: Bool { shown.turn != nil }
@@ -142,10 +151,11 @@ final class BinderChat: ObservableObject {
         threads[key, default: Thread()].draft = draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + lines.joined(separator: "\n") + "\n"
         threads[key]?.restored = nil   // no longer only the line put back
     }
-    var canSend: Bool {
-        isAvailable && !isReplying && !shown.entries.contains { $0.state == .sending }
-            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    var canSend: Bool { isAvailable && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// The messages waiting for the running reply to finish, first to go first.
+    var queued: [Queued] { shown.queued }
+    /// True while Send queues the message instead of sending it: a reply is running, or a line is on its way.
+    var queuesNext: Bool { isReplying || shown.entries.contains { $0.state == .sending } }
     func isUndone(_ change: ChatBinderChange) -> Bool { change.undo.map { shown.undone.contains($0.batchID) } ?? false }
 
     /// Shows `folder`'s conversation, reading its saved history the first time.
@@ -179,6 +189,7 @@ final class BinderChat: ObservableObject {
         let key = key(folder.standardizedFileURL)
         threads[key]?.entries.removeAll()
         threads[key]?.restored = nil
+        giveBackQueued(in: key, because: nil)
         threads[key]?.historyRevision = UUID()
         threads[key]?.history = .unread
         threads[key]?.turn = nil
@@ -206,10 +217,18 @@ final class BinderChat: ObservableObject {
     // MARK: - Sending
 
     /// Sends the draft of the binder shown. The draft leaves the composer at once and comes back if the line is not
-    /// accepted while the composer is still empty, so nothing the person typed is lost.
+    /// accepted while the composer is still empty, so nothing the person typed is lost. While a reply is running the
+    /// draft is queued instead, as a terminal session does with a line typed while it works.
     func send() async {
         guard let folder, canSend, let commands, let binder = binderID(folder) else { return }
         let key = key(folder)
+        guard !queuesNext else {
+            threads[key]?.queued.append(Queued(id: UUID(), text: draft))
+            threads[key]?.draft = ""
+            threads[key]?.restored = nil
+            threads[key]?.message = nil
+            return
+        }
         // Sending again a line that was not accepted is its Retry: the same request id, never a second turn.
         if let failed = shown.entries.last(where: { $0.speaker == .person && $0.isNotSent }),
            failed.requestID != nil, shown.restored == failed.requestID {
@@ -236,10 +255,28 @@ final class BinderChat: ObservableObject {
         await deliver(entry, binder: binder, key: key, folder: folder, through: commands)
     }
 
-    private func deliver(_ entry: Entry, binder: String, key: String, folder: URL, through commands: ChatCommands) async {
-        guard let requestID = entry.requestID else { return }
+    /// How often, and how long apart, a queued message is offered again to a binder that answers "busy": the reply
+    /// before it is reported finished a moment before the binder is free for the next.
+    static let busyTries = 8
+    var busyPause = Duration.milliseconds(300)
+
+    /// Whether the line was accepted. `tries` is how often a "busy" answer is asked again, under the same request id.
+    @discardableResult
+    private func deliver(_ entry: Entry, binder: String, key: String, folder: URL, through commands: ChatCommands,
+                         tries: Int = 0) async -> Bool {
+        guard let requestID = entry.requestID else { return false }
         do {
-            let turn = try await commands.send(ChatSendRequest(binderID: binder, requestID: requestID, text: entry.text))
+            var left = tries
+            var accepted: ChatTurn?
+            while accepted == nil {
+                do {
+                    accepted = try await commands.send(ChatSendRequest(binderID: binder, requestID: requestID, text: entry.text))
+                } catch where left > 0 && Self.isBusy(error) {
+                    left -= 1
+                    try? await Task.sleep(for: busyPause)
+                }
+            }
+            guard let turn = accepted else { return false }
             update(entry.id, in: key) { $0.state = .sent }
             // A line put back in the composer when it was not accepted leaves it once it is, unless typed over since.
             if threads[key]?.restored == entry.requestID {
@@ -250,18 +287,86 @@ final class BinderChat: ObservableObject {
             threads[key]?.entries.append(reply)
             threads[key]?.turn = turn.turnID
             Task { await self.follow(turn, reply: reply.id, key: key, folder: folder) }
+            return true
         } catch {
             update(entry.id, in: key) { $0.state = .notSent(Self.words(error)) }
-            if threads[key]?.draft.isEmpty == true {
+            if threads[key]?.queued.isEmpty == false {
+                // The refused line keeps its Retry in the conversation; what waited behind it goes back to the box,
+                // so a binder that refuses is asked once and nothing waits for a reply that will not come.
+                giveBackQueued(in: key, because: Self.queuedNotSent)
+            } else if threads[key]?.draft.isEmpty == true {
                 threads[key]?.draft = entry.text
                 threads[key]?.restored = entry.requestID
             }
+            return false
         }
+    }
+
+    static func isBusy(_ error: Error) -> Bool { error as? ChatCommandFailure == .busy }
+
+    // MARK: - Queued messages
+
+    static let queuedCameBack = "The reply did not finish, so your queued messages are back in the box below."
+    static let queuedNotSent = "A queued message was not sent, so the ones after it are back in the box below."
+
+    /// Sends the first queued message once nothing is running.
+    private func sendNextQueued(in key: String, folder: URL) async {
+        guard let thread = threads[key], thread.turn == nil, let next = thread.queued.first,
+              !thread.entries.contains(where: { $0.state == .sending }) else { return }
+        guard let commands, let binder = binderID(folder) else { giveBackQueued(in: key, because: Self.queuedNotSent); return }
+        threads[key]?.queued.removeFirst()
+        // Time-ordered at the moment it goes, so it follows the ids of the reply before it.
+        let requestID = UUID(uuidString: UUIDv7.make()) ?? UUID()
+        let entry = Entry(id: requestID, speaker: .person, text: next.text, state: .sending, requestID: requestID)
+        threads[key]?.entries.append(entry)
+        await deliver(entry, binder: binder, key: key, folder: folder, through: commands, tries: Self.busyTries)
+    }
+
+    /// Puts every queued message back in the composer, in order and ahead of what is being typed: nothing goes by
+    /// itself after a reply that stopped or failed, and nothing the person wrote is dropped.
+    private func giveBackQueued(in key: String, because why: String?) {
+        guard let lines = threads[key]?.queued, !lines.isEmpty else { return }
+        let draft = threads[key]?.draft ?? ""
+        threads[key]?.queued = []
+        threads[key]?.draft = (lines.map(\.text) + (draft.isEmpty ? [] : [draft])).joined(separator: "\n\n")
+        threads[key]?.restored = nil
+        if let why { threads[key]?.message = why }
+    }
+
+    /// Stops the running reply and sends this queued message as soon as the reply has ended.
+    func sendNow(_ line: Queued) async {
+        guard let folder, let shownKey, let index = shown.queued.firstIndex(of: line) else { return }
+        threads[shownKey]?.queued.remove(at: index)
+        threads[shownKey]?.queued.insert(line, at: 0)
+        guard shown.turn != nil else { await sendNextQueued(in: shownKey, folder: folder); return }
+        threads[shownKey]?.sendAfterStop = true
+        guard !shown.stopping else { return }   // Stop was already asked for: the line goes when the reply ends
+        await stop()
+        // A Stop that was refused leaves the reply running, and the line waits for it as before.
+        if threads[shownKey]?.turn != nil, threads[shownKey]?.stopping != true { threads[shownKey]?.sendAfterStop = false }
+    }
+
+    /// Takes a queued message back into the composer to change it. Never over text already there.
+    func edit(_ line: Queued) {
+        guard let shownKey, shown.queued.contains(line) else { return }
+        guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            threads[shownKey]?.message = Self.boxHoldsText
+            return
+        }
+        threads[shownKey]?.queued.removeAll { $0.id == line.id }
+        threads[shownKey]?.draft = line.text
+        threads[shownKey]?.restored = nil
+        threads[shownKey]?.message = nil
+    }
+
+    func remove(_ line: Queued) {
+        guard let shownKey else { return }
+        threads[shownKey]?.queued.removeAll { $0.id == line.id }
     }
 
     /// Reads a turn's events into its reply until the turn says it finished or failed.
     private func follow(_ turn: ChatTurn, reply: UUID, key: String, folder: URL) async {
-        var ended = false
+        var ended = false, replied = false
         for await event in turn.events {
             switch event {
             case .textDelta(let piece):
@@ -290,7 +395,7 @@ final class BinderChat: ObservableObject {
                 update(reply, in: key) { $0.refusedSites = Self.bounded(sites) }
             case .finished(let how):
                 update(reply, in: key) { $0.state = how == .replied ? .replied : .stopped }
-                ended = true
+                ended = true; replied = how == .replied
             case .failed(let failure):
                 update(reply, in: key) { $0.state = .failed(Self.words(failure)); $0.problem = ReplyProblem(failure) }
                 ended = true
@@ -302,6 +407,13 @@ final class BinderChat: ObservableObject {
         if threads[key]?.turn == turn.turnID {
             threads[key]?.turn = nil
             threads[key]?.stopping = false
+            let asked = threads[key]?.sendAfterStop == true
+            threads[key]?.sendAfterStop = false
+            if replied || asked {
+                await sendNextQueued(in: key, folder: folder)
+            } else {
+                giveBackQueued(in: key, because: Self.queuedCameBack)
+            }
         }
     }
 
@@ -440,9 +552,9 @@ final class BinderChat: ObservableObject {
     }
 
     static func words(_ error: Error) -> String {
-        // A refusal the runtime gave a code says what to do in a fixed line of its own, such as why Codex cannot start.
-        if let refused = error as? RuntimeClient.Failure, refused.kind == .refused, refused.code != nil { return refused.message }
-        return switch error as? ChatCommandFailure {
+        switch error as? ChatCommandFailure {
+        // The runtime's own fixed line, such as why Codex cannot start.
+        case .refused(let line)?: line
         case .invalidRequest?: "This line cannot be sent as it is."
         case .busy?: "The binder is still busy with another reply. Try again in a moment."
         case .unavailable?, nil: "Sprava's background part did not answer. Try again in a moment."

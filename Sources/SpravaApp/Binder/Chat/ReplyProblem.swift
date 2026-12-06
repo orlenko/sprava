@@ -30,7 +30,7 @@ struct ReplyProblem: Equatable {
             case "binder_unavailable": self.init(level: .needsYou, actions: [])
             default: self.init(level: .needsYou, actions: [.editAndSend])
             }
-        case .invalidRequest, .busy, .cancelled: self.init(level: .needsYou, actions: [.editAndSend])
+        case .invalidRequest, .busy, .cancelled, .refused: self.init(level: .needsYou, actions: [.editAndSend])
         }
     }
 

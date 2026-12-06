@@ -248,7 +248,14 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
 
     private func send(_ request: ChatSendRequest) async throws -> ChatTurn {
         guard let folder = scopes.first(where: { $0.value == request.binderID })?.key else { throw ChatCommandFailure.unavailable }
-        let accepted = try await client.command("chat_send", binder: folder, Self.sendFields(request, model: models.model(for: request.binderID)), timeout: 45)
+        let accepted: JSONObject
+        do {
+            accepted = try await client.command("chat_send", binder: folder, Self.sendFields(request, model: models.model(for: request.binderID)), timeout: 45)
+        } catch let refused as RuntimeClient.Failure where refused.kind == .refused && refused.code != nil {
+            // A refusal the runtime gave a code: "busy" is asked again for a queued message, and any other says what
+            // to do in the runtime's own fixed line, such as why Codex cannot start. Without this the page knew neither.
+            throw refused.code == "busy" ? ChatCommandFailure.busy : ChatCommandFailure.refused(refused.message)
+        }
         guard accepted["binder_id"] == .str(request.binderID), accepted["request_id"] == .str(request.requestID.uuidString),
               let turn = accepted["turn_id"]?.stringValue.flatMap(UUID.init(uuidString:)) else { throw ChatCommandFailure.unavailable }
         let saved = SavedTurn(binderID: request.binderID, requestID: request.requestID, turnID: turn)

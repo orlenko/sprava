@@ -27,18 +27,19 @@ struct ChatView: View {
     /// What the conversation shows. A transcript only with turns in it, so an empty one takes no room; the hint only
     /// where there is someone to ask.
     struct Parts: Equatable { var transcript: Bool; var hint: Bool; var composer: Bool }
-    static func parts(turns: Int, draft: String, connected: Bool) -> Parts {
-        Parts(transcript: turns > 0, hint: connected && turns == 0, composer: connected || !draft.isEmpty)
+    /// A queued message is in the composer's care as a draft is, so the composer stays while one waits.
+    static func parts(turns: Int, draft: String, connected: Bool, queued: Bool = false) -> Parts {
+        Parts(transcript: turns > 0, hint: connected && turns == 0, composer: connected || !draft.isEmpty || queued)
     }
 
     /// Whether a binder that is not connected shows its conversation at all: saved turns, a note about them (it
     /// could not be read, say), a message, or an unsent line. Nothing when there is truly nothing.
     static func showsWhileDisconnected(_ chat: BinderChat) -> Bool {
-        !chat.entries.isEmpty || chat.historyNote != nil || chat.message != nil || !chat.draft.isEmpty
+        !chat.entries.isEmpty || chat.historyNote != nil || chat.message != nil || !chat.draft.isEmpty || !chat.queued.isEmpty
     }
 
     var body: some View {
-        let parts = Self.parts(turns: chat.entries.count, draft: chat.draft, connected: connected)
+        let parts = Self.parts(turns: chat.entries.count, draft: chat.draft, connected: connected, queued: !chat.queued.isEmpty)
         VStack(alignment: .leading, spacing: 8) {
             if let note = chat.historyNote { Text(note).font(.caption).foregroundStyle(.secondary) }
             if parts.transcript {
@@ -217,6 +218,7 @@ private struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !chat.queued.isEmpty { QueuedLines(chat: chat) }
             DraftEditor(text: Binding(get: { chat.draft }, set: { chat.draft = $0 }))
                 .frame(height: measure.height(chat.draft))
                 .background(MessageBox())
@@ -232,11 +234,40 @@ private struct Composer: View {
                         .keyboardShortcut(.escape, modifiers: [])
                         .disabled(chat.isStopping)
                 }
-                Button("Send") { Task { await chat.send() } }
+                Button(chat.queuesNext ? "Queue" : "Send") { Task { await chat.send() } }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!chat.canSend)
+                    .help(chat.queuesNext ? QueuedLines.sendHelp : "")
             }
         }
+    }
+}
+
+/// The messages written while a reply runs, above the box they were typed in: each can go now, be changed or be removed.
+private struct QueuedLines: View {
+    @ObservedObject var chat: BinderChat
+
+    static let heading = "Queued. Sent when this reply finishes."
+    static let sendHelp = "Sent when this reply finishes"
+    static let sendNowHelp = "Stop the reply and send this now"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Self.heading).font(.caption).foregroundStyle(.secondary)
+            ForEach(chat.queued) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: line.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.callout).lineLimit(2).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Send Now") { Task { await chat.sendNow(line) } }.help(Self.sendNowHelp)
+                    Button("Edit") { chat.edit(line) }
+                    Button("Remove") { chat.remove(line) }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(8)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

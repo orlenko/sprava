@@ -10,6 +10,7 @@ import Testing
         var turns: [UUID: UUID] = [:]
         var calls: [JSONObject] = []
         var loseSendReply = false
+        var sendRefusals: [RuntimeClient.Failure] = []
         var loseTaskReply = false
         var enabled = true
         /// What claude_status says: whether Claude is set up in Sprava; nil makes the read itself fail.
@@ -32,6 +33,7 @@ import Testing
                 let request = try #require(value["request_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
                 let turn = turns[request] ?? UUID(); turns[request] = turn
                 if loseSendReply { loseSendReply = false; throw RuntimeClient.Failure(message: "Invented timeout", kind: .timedOut) }
+                if let refusal = sendRefusals.first { sendRefusals.removeFirst(); throw refusal }
                 fields += [("request_id", .str(request.uuidString)), ("turn_id", .str(turn.uuidString)), ("binder_id", .str(scope.uuidString))]
             case "chat_poll":
                 let request = try #require(value["request_id"]?.stringValue.flatMap(UUID.init(uuidString:))), turn = try #require(turns[request])
@@ -68,6 +70,25 @@ import Testing
         #expect(requests.allSatisfy { $0["text"] == .str(original) })
         #expect(server.turns.count == 1)
         #expect(model.chat.entries.contains { $0.text.contains("documents/bylaw.pdf, page 2") })
+    }
+    /// What the runtime refuses with a code reaches the page: its own line for the person, and "busy" as busy, which
+    /// a message queued behind a reply is offered again on.
+    @Test func aRefusalTheRuntimeGaveACodeReachesThePage() async throws {
+        let server = Server(), model = model(server)
+        server.sendRefusals = [RuntimeClient.Failure(message: "Codex is started through aiq. An invented line.", code: "codex_needs_router"),
+                               RuntimeClient.Failure(message: "An invented busy line.", code: "busy"),
+                               RuntimeClient.Failure(message: "An invented line with no code.")]
+        await model.show(folder)
+        var states: [BinderChat.Entry.State?] = []
+        for line in ["To Codex.", "While busy.", "Refused without a code."] {
+            model.chat.draft = line
+            await model.chat.send()
+            states.append(model.chat.entries.last?.state)
+            model.chat.draft = ""
+        }
+        #expect(states[0] == .notSent("Codex is started through aiq. An invented line."))
+        #expect(states[1] == .notSent(BinderChat.words(ChatCommandFailure.busy)))
+        #expect(states[2] == .notSent(BinderChat.words(ChatCommandFailure.unavailable)))
     }
     @Test func suggestedTasksNeedAnExplicitClickAndAreSavedPrivatelyOnlyOnce() async throws {
         let server = Server(), model = model(server)

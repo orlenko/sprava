@@ -13,6 +13,7 @@ import Testing
         #expect(ChatView.parts(turns: 0, draft: "", connected: false) == .init(transcript: false, hint: false, composer: false))
         // An unsent line stays in sight, so nothing typed is ever hidden.
         #expect(ChatView.parts(turns: 0, draft: "Which invented bylaw?", connected: false).composer)
+        #expect(ChatView.parts(turns: 1, draft: "", connected: false, queued: true).composer)
     }
 
     @Test func anEmptyConnectedConversationIsTheComposerAndAHint() {

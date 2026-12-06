@@ -272,7 +272,7 @@ public actor ClaudeConversationRuntime {
             return JSONWriter.compact(.object(envelope))
         } catch let issue as ClaudeSetupFailure { return Self.failure(issue.message, code: issue.rawValue) }
         catch Refused.notConnected { return Self.failure("Set up Claude in Settings › Assistant, then connect this binder.") }
-        catch Refused.busy { return Self.failure("Claude is busy. Keep this draft and try again when it finishes.") }
+        catch Refused.busy { return Self.failure("Sprava is busy with a reply. Keep this draft and try again when it finishes.", code: "busy") }
         catch Refused.codexNeedsRouter { return Self.failure("Codex is started through aiq. Choose “Use aiq” in Settings › Assistant, or pick one of Claude’s models for this binder.", code: "codex_needs_router") }
         catch Refused.codexNeedsFiles { return Self.failure("Codex works only in a binder it may change files in. Connect this binder with file changes allowed, or pick one of Claude’s models.", code: "codex_needs_files") }
         catch Refused.invalidRequest { return Self.failure("The conversation request is invalid.") }
