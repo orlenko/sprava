@@ -103,6 +103,16 @@ public final class ConversationTurnStore: Sendable {
         try state.read { try Self.find($0, conversationID, requestID) }
     }
 
+    /// Lets a visible conversation discover new turns without loading prompts or replies.
+    public func latestRequestID(conversationID: UUID) throws -> UUID? {
+        try state.read { t in
+            guard let row = try t.rows("SELECT request_id FROM conversation_turns WHERE conversation_id = ? ORDER BY ordinal DESC LIMIT 1",
+                                       .text(conversationID.uuidString)).first else { return nil }
+            guard let id = row.first?.text.flatMap(UUID.init(uuidString:)) else { throw Refused.damagedState }
+            return id
+        }
+    }
+
     /// App-owned history only, never imported/Terminal transcript rows. Bounded per conversation.
     /// The runtime still filters what a current consent permits when preparing a replacement context.
     public func history(conversationID: UUID) throws -> [Record] {

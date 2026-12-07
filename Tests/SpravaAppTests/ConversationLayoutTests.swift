@@ -30,7 +30,7 @@ import Testing
         #expect(ChatView.showsWhileDisconnected(empty))
         // A history that could not be read says so; that is not "nothing".
         let unread = BinderChat(commands: nil, binderID: { _ in "acme-binder" },
-                                readHistory: { _ in ([], "Saved conversation is unavailable.") })
+                                readHistory: { _ in ([], .message("Saved conversation is unavailable.")) })
         await unread.show(folder)
         #expect(ChatView.showsWhileDisconnected(unread))
     }
