@@ -46,10 +46,8 @@ final class BackupModel: ObservableObject, RuntimePage {
     /// A key made earlier is waiting for its confirmation (the app was closed after it was shown).
     @Published var pendingKey = false
     @Published var typedKey = ""
-    @Published var iCloudKeychain = false
-    /// Whether the runtime can keep the key in iCloud Keychain; false until it says so. When it cannot, the choice
-    /// stays off: setup would refuse it.
-    @Published var iCloudKeychainAvailable = false
+    /// Preserve an earlier setup's saved preference when its key is re-entered.
+    private var keepInICloudKeychain = false
     @Published var working = false
     @Published var message: String? { didSet { readFoundNoRuntime = false } }
     /// The binder the restore drill restores (docs/backup.md §8), and the drill request this page follows.
@@ -81,14 +79,10 @@ final class BackupModel: ObservableObject, RuntimePage {
             lastCheck = r["last_check"]?.stringValue
             lastDrill = r["last_drill"]?.stringValue
             stateError = r["state_error"]?.stringValue
-            let wasUnavailable = keyUnavailable
             keyUnavailable = r["key_unavailable"] == .bool(true)
             iCloudKeychainUnchecked = r["icloud_keychain_unchecked"] == .bool(true)
-            // A key re-entered for a configured backup keeps the person's iCloud Keychain choice.
-            // The saved choice, until the person changes it on the re-entry screen (the page reloads every 5 seconds).
-            if configured == true || (keyUnavailable && !wasUnavailable) { iCloudKeychain = r["icloud_keychain"] == .bool(true) }
-            iCloudKeychainAvailable = r["icloud_keychain_available"] == .bool(true)
-            if !iCloudKeychainAvailable { iCloudKeychain = false }
+            keepInICloudKeychain = (configured == true || keyUnavailable)
+                && r["icloud_keychain"] == .bool(true) && r["icloud_keychain_available"] == .bool(true)
             lines = (r["binders"]?.arrayValue ?? []).enumerated().map { i, b in
                 Line(id: i, name: b["name"]?.stringValue ?? "?", at: b["at"]?.stringValue, error: b["error"]?.stringValue)
             }
@@ -101,9 +95,6 @@ final class BackupModel: ObservableObject, RuntimePage {
             readFailed("Backup status could not be read: \(error)", error)
         }
     }
-
-    /// The choice setup sends: never iCloud Keychain where the runtime cannot reach it.
-    var keepInICloudKeychain: Bool { iCloudKeychain && iCloudKeychainAvailable }
 
     /// Step 1 of setup: the runtime makes a key and keeps it pending until it is typed back.
     func createKey() async {
@@ -352,6 +343,8 @@ struct BackupView: View {
         }
     }
 
+    static let recoveryAdvice = "Sprava keeps a local copy for automatic backups. Save your recovery key in a password manager you can access if you lose this Mac."
+
     @ViewBuilder var setup: some View {
         BackupGroup("Set up backup") {
             Text("Sprava keeps an encrypted copy of every binder in a folder of your iCloud Drive. Only your key opens it.")
@@ -365,14 +358,12 @@ struct BackupView: View {
             }
         }
         BackupGroup("Your key") {
+            Text(Self.recoveryAdvice).fixedSize(horizontal: false, vertical: true)
             if let key = model.newKey {
-                Text("Save this key where you keep such things, such as a password manager. Without it the backup cannot be opened.")
-                    .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Text(key).font(.title3.monospaced()).textSelection(.enabled)
                     Button("Copy") { _ = ProtectedClipboard.copy(key, lifetime: .seconds(120)) }
                 }
-                keychainChoice
                 TextField("Type the key back to confirm you saved it", text: $model.typedKey).textFieldStyle(.roundedBorder)
                 Button("Set Up Backup") { Task { await model.setUp() } }.disabled(model.typedKey.isEmpty)
             } else {
@@ -381,7 +372,6 @@ struct BackupView: View {
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Button("Create a Key") { Task { await model.createKey() } }
-                keychainChoice
                 Divider()
                 Text(model.pendingKey ? "The key shown earlier" : "Have a key from an earlier setup?").foregroundStyle(.secondary)
                 HStack {
@@ -413,17 +403,6 @@ struct BackupView: View {
         }
     }
 
-    var keychainChoice: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Toggle("Also keep the key in iCloud Keychain", isOn: $model.iCloudKeychain)
-                .disabled(!model.iCloudKeychainAvailable)
-            Text(model.iCloudKeychainAvailable
-                 ? "Lets you recover on a new Mac without typing it. Less private."
-                 : "iCloud Keychain is not available to this build of Sprava. Keep the key in your password manager.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     /// Restores one binder from the mirror into a temporary folder and compares it (docs/backup.md §8).
     @ViewBuilder var drill: some View {
         let chosen = model.drillBinder ?? drillable.first?.folder
@@ -446,7 +425,7 @@ struct BackupView: View {
         BackupGroup("Backup key") {
             Text("Sprava's background part cannot read the backup key, so backups have stopped. This happens after an update of a development build of Sprava, or while the Keychain is locked. Type the backup key to use it again; if macOS asks to let Sprava use it, choose Always Allow so backups run unattended.")
                 .foregroundStyle(.orange)
-            keychainChoice
+            Text(Self.recoveryAdvice).font(.callout)
             HStack {
                 TextField("backup key", text: $model.typedKey).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
                 Button("Use This Key") { Task { await model.reenterKey() } }.disabled(model.typedKey.isEmpty)

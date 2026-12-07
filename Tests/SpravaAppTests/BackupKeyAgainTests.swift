@@ -35,7 +35,7 @@ import Testing
         let runtime = StandIn()
         let model = BackupModel(client: runtime.client)
         await model.load()
-        #expect(model.keyUnavailable && model.iCloudKeychain)
+        #expect(model.keyUnavailable)
         model.typedKey = "INVNT-KEYAA-KEYBB"
         await model.reenterKey()
         let sent = try #require(runtime.setups.first)
@@ -45,40 +45,14 @@ import Testing
         #expect(!model.keyUnavailable)
     }
 
-    /// The saved iCloud choice is taken once; a change the person makes on the re-entry screen survives the reloads.
-    @Test func theICloudChoiceCanBeChangedWhileReenteringTheKey() async throws {
-        let runtime = StandIn()
-        let model = BackupModel(client: runtime.client)
-        await model.load()
-        #expect(model.iCloudKeychain)
-        model.iCloudKeychain = false
-        await model.load()
-        #expect(!model.iCloudKeychain)
-        model.typedKey = "INVNT-KEYAA-KEYBB"
-        await model.reenterKey()
-        #expect(try #require(runtime.setups.first)["icloud_keychain"] == .bool(false))
-    }
-
-    /// A runtime that cannot reach iCloud Keychain (a build without its entitlement) leaves the choice off, also when
-    /// the saved choice of a configured backup was on, and setup never asks for it.
-    @Test func anUnreachableICloudKeychainKeepsTheChoiceOff() async throws {
+    @Test func reenteringAKeyWithoutCloudAccessOnlyRequestsLocalStorage() async throws {
         let runtime = StandIn()
         runtime.iCloudKeychainAvailable = false
         let model = BackupModel(client: runtime.client)
         await model.load()
-        #expect(!model.iCloudKeychainAvailable && !model.iCloudKeychain)
-        model.iCloudKeychain = true
-        #expect(!model.keepInICloudKeychain)
         model.typedKey = "INVNT-KEYAA-KEYBB"
         await model.reenterKey()
         #expect(try #require(runtime.setups.first)["icloud_keychain"] == .bool(false))
-        // Configured now, with the saved choice on: still off while the runtime cannot reach iCloud Keychain.
-        await model.load()
-        #expect(model.configured == true && !model.iCloudKeychain)
-        // A runtime that can reach it again restores the saved choice.
-        runtime.iCloudKeychainAvailable = true
-        await model.load()
-        #expect(model.iCloudKeychainAvailable && model.iCloudKeychain)
     }
 
     /// A key the runtime refuses (it does not open the mirror) keeps what was typed, so it can be corrected.
