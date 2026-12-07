@@ -491,7 +491,8 @@ import Testing
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0); defer { close(socket) }
         let port = try bindLoopback(socket)
         #expect(AgentEgressProxy.holdsConnection(getpid(), fromPort: port))
-        #expect(!AgentEgressProxy.holdsConnection(getpid(), fromPort: port &+ 1))
+        // Other fixtures in this process can hold adjacent ephemeral ports. Port 1 is outside their range.
+        #expect(!AgentEgressProxy.holdsConnection(getpid(), fromPort: 1))
         #expect(!AgentEgressProxy.holdsConnection(1, fromPort: port))
     }
 
