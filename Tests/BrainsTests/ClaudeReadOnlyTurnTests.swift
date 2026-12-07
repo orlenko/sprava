@@ -44,6 +44,11 @@ import Testing
             emit(dict(type='result', session_id=sid, subtype='error_during_execution' if failed else 'success', is_error=failed, result=text))
         if mode == 'silent':
             time.sleep(30); sys.exit(0)
+        if mode in ['invalidated', 'provider-refusal', 'unreadable-login']:
+            if mode == 'provider-refusal':
+                sys.stderr.write('aiq: using codex/invented\n')
+            token = 'login-unreadable' if mode == 'unreadable-login' else 'account-not-found'
+            sys.stderr.write('aiq: refused: ' + token + '\n'); sys.exit(78)
         if mode.startswith('refuse'):
             # As the person's router refuses: one line for a program, one for a person, and a code of its own.
             sys.stderr.write('aiq: refused: invented-token\naiq: invented-private-marker\n'); sys.exit(int(mode[6:]))
@@ -213,6 +218,9 @@ import Testing
         }
         #expect(try await failure("refuse75", routed: true) == .routerNoQuota)
         #expect(try await failure("refuse78", routed: true) == .routerRefused)
+        #expect(try await failure("invalidated", routed: true) == .routerAccountUnavailable)
+        #expect(try await failure("unreadable-login", routed: true) == .authentication)
+        #expect(try await failure("provider-refusal", routed: true) == .routerRefused)
         // A line longer than the pipe holds is still going in when the router ends: the code is read all the same.
         #expect(try await failure("refuse75", routed: true, line: String(repeating: "invented words ", count: 60_000)) == .routerNoQuota)
         #expect(try await failure("refuse1", routed: true) == .endedWithoutResult)

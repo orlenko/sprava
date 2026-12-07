@@ -26,6 +26,8 @@ enum ClaudeNativeConversation {
         }
         let router: ClaudeReadLaunch.Router? = if case .router(let next) = credential {
             ClaudeAccountRouter.launch(program: program, next: next, variables: variables)
+        } else if case .automatic(let route) = credential {
+            ClaudeAccountRouter.launch(program: program, next: false, variables: variables, route: route)
         } else { nil }
         // What the person keeps for their own Claude Code sessions, and for this folder, goes with a binder's session
         // (decisions.md D57).

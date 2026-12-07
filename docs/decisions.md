@@ -688,6 +688,11 @@ Each line names what replaced the entry; its old text is in git history.
   relay, offsite storage and outside MCP clients stays as designed. Open, for the author: whether Sprava sends mail
   (D41), and whether an outside MCP client may apply changes. Not chosen: opening each restriction only when a case
   shows it in the way, which is how the months went; asking the author about each one.
+- **D63 decided (2026-12-07).** Remove the conversation’s model picker. With aiq on, use the workhorse aiq
+  chooses across the supported Claude, Codex and Antigravity pools. aiq owns the provider, account and model
+  choice. When the selected account is out of quota or must sign in again before a tool ran, ask aiq for
+  another route and keep the same Sprava turn. A request for a particular model can be delegated by the
+  binder’s assistant to a worker. This supersedes the manual model choice and provider order in D61–D62.
 - **D62 decided (2026-12-04, the author: "Let's go to the codex step").** A binder's session can run on Codex,
   started through the person's router as Claude is (D61): each turn is one run of
   `aiq run codex --mode interactive -- exec --json … -` in the binder's folder, with the person's line on its

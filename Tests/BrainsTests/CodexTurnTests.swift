@@ -302,6 +302,23 @@ import Testing
         #expect(CodexLaunch.toml("a \"b\" \\ c\n\td\u{1}é") == #""a \"b\" \\ c\n\td\u0001é""#)
         #expect(CodexLaunch.isThread("0a1b2c3d-1111-4222-8333-444455556666") && !CodexLaunch.isThread("--last") && !CodexLaunch.isThread(""))
     }
+
+    @Test func aBoundLaunchUsesTheSelectedStoreAndCannotInheritARoutingBypass() throws {
+        let prefix = ["run", "codex", "--account", "codex/invented", "--"]
+        let router = ClaudeReadLaunch.Router(program: URL(fileURLWithPath: "/opt/invented/bin/router"), home: "/Users/invented",
+                                             user: "invented", path: "/opt/invented/bin", bindingArguments: prefix,
+                                             selectedModel: "gpt-invented", selectedEffort: "high", routingVariables: ["AIQ_CONFIG": "/invented/route.toml"])
+        let launch = try CodexLaunch.plan(router: router, sessionID: UUID(), thread: nil, policy: "",
+                                          folder: URL(fileURLWithPath: "/invented/binder"),
+                                          variables: ["AIQ_CONFIG": "/invented/elsewhere.toml", "AIQ_DATA_DIR": "/invented/old-store",
+                                                      "AIQ_BYPASS": "1", "AIQ_CHAIN": "invented-chain", "PATH": "/usr/bin"])
+        #expect(Array(launch.arguments.prefix(prefix.count)) == prefix)
+        #expect(launch.arguments.contains("gpt-invented"))
+        #expect(launch.environment["AIQ_CONFIG"] == "/invented/route.toml" && launch.environment["PATH"] == "/opt/invented/bin")
+        for key in ["AIQ_BYPASS", "AIQ_CHAIN", "AIQ_DATA_DIR"] {
+            #expect(launch.environment[key] == nil)
+        }
+    }
 }
 
 /// Sprava's tools on a socket, asked as a relay asks. Invented data only.

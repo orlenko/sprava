@@ -76,15 +76,36 @@ package enum ClaudeReadLaunch {
         package let home: String, user: String, path: String
         /// Start on another account than the one this folder was on: the turn before met that account's limit.
         package var next = false
-        package init(program: URL, home: String = NSHomeDirectory(), user: String = NSUserName(), path: String, next: Bool = false) {
-            self.program = program; self.home = home; self.user = user; self.path = path; self.next = next
+        /// A launch already selected by aiq across providers, before the native transport was prepared.
+        package let bindingArguments: [String]?
+        package let selectedModel: String?
+        package let selectedEffort: String?
+        package static let routingKeys: Set<String> = ["AIQ_CONFIG", "AIQ_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]
+        private let routingVariables: [String: String]
+        package init(program: URL, home: String = NSHomeDirectory(), user: String = NSUserName(), path: String, next: Bool = false,
+                     bindingArguments: [String]? = nil, selectedModel: String? = nil, selectedEffort: String? = nil,
+                     routingVariables: [String: String] = [:]) {
+            self.program = program; self.home = home; self.user = user; self.path = path; self.next = next; self.bindingArguments = bindingArguments
+            self.selectedModel = selectedModel
+            self.selectedEffort = selectedEffort
+            self.routingVariables = routingVariables
         }
         /// The first words of every launch through the router. `interactive` is the router's word for a launch
         /// that keeps a folder on its account until that one runs low, which keeps a conversation's prompt cache;
         /// its other mode runs the CLI as a child and may start it again, which a turn fed through a pipe cannot be.
         var arguments: [String] { arguments(for: "claude") }
         /// The same for another of the router's providers (`codex`): the CLI the router starts differs, nothing else.
-        func arguments(for provider: String) -> [String] { ["run", provider, "--mode", "interactive"] + (next ? ["--next"] : []) + ["--"] }
+        func arguments(for provider: String) -> [String] {
+            bindingArguments ?? (["run", provider, "--mode", "interactive"] + (next ? ["--next"] : []) + ["--"])
+        }
+        func useSelectedStore(in environment: inout [String: String]) {
+            guard bindingArguments != nil else { return }
+            for key in Self.routingKeys { environment[key] = routingVariables[key] }
+            environment["PATH"] = path
+            // This is a fresh, explicitly routed launch. A shell's aiq bypass or shim chain cannot select its account.
+            environment["AIQ_BYPASS"] = nil
+            environment["AIQ_CHAIN"] = nil
+        }
         /// The longest name the CLI gives a folder's record. A longer one is cut there and ends with a dash and a few
         /// letters the CLI makes from the whole path (seen with CLI 2.1.336: 200, then a dash and six letters).
         static let recordNameLimit = 200
@@ -443,13 +464,16 @@ package enum ClaudeReadLaunch {
         // them, and Sprava then takes the change as it takes any other program's (`TekaStore+Recovery`).
         let rules = reach.flatMap { $0.open ? ownFileRules(binder: $0.folder) : nil } ?? []
         let settings = JSONWriter.compact(.obj([("disableAllHooks", .bool(true))] + (rules.isEmpty ? [] : [("permissions", .obj([("deny", .array(rules.map { .str($0) }))]))])))
+        router?.useSelectedStore(in: &environment)
         let args = (router.map(\.arguments) ?? (unwrapped ? [] : ["-f", home.appendingPathComponent("app-sandbox.sb").path, program.path]))
                     + (setup == nil ? ["--safe-mode"] : []) + [
                     "--restricted", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--replay-user-messages"] + toolArguments + outside + plugins.flatMap { ["--plugin-dir", $0] } + [
                     "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", servers]
                     + (person.names.isEmpty ? [] : [home.appendingPathComponent("person-servers.json").path]) + [
-                    "--settings", settings, "--model", model.rawValue] + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
+                    "--settings", settings, "--model", router?.selectedModel ?? model.rawValue]
+                    + (router?.selectedEffort.map { ["--effort", $0] } ?? [])
+                    + (reach == nil ? ["--max-budget-usd", "2"] : []) + [
                     "--append-system-prompt-file", home.appendingPathComponent("app-policy.txt").path]
         return ClaudeReadOnlyTurn.Launch(executable: router?.program ?? (unwrapped ? program : URL(fileURLWithPath: "/usr/bin/sandbox-exec")), arguments: args,
                                         environment: environment, directory: reach?.folder ?? home, sessionID: sessionID,

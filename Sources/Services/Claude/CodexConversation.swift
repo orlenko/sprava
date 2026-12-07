@@ -10,7 +10,7 @@ final class CodexThreads: @unchecked Sendable {
     static let most = 256
     private let file: URL
     private let lock = NSLock()
-    init(support: URL) { file = support.appendingPathComponent("brains/codex-threads.json") }
+    init(support: URL, name: String = "codex-threads.json") { file = support.appendingPathComponent("brains").appendingPathComponent(name) }
 
     func thread(of session: UUID) -> String? { lock.withLock { load().last { $0.session == session }?.thread } }
 
@@ -42,6 +42,7 @@ enum CodexNativeConversation {
     static let hash = ClaudeReadLaunch.routerHash + "-codex"
 
     static func driver(program: URL, next: Bool, session: UUID, threads: CodexThreads, policy: String, binder: URL, appTools: ClaudeAppTools?,
+                       route: AssistantRoute? = nil,
                        environment: @escaping @Sendable () -> [String: String] = { PersonEnvironment.shared.forCommands() },
                        onSpawn: @escaping @Sendable (Int32) throws -> Void) async throws -> ClaudeConversationRuntime.Driver {
         // A binder's commands run with what the person's shell exports (decisions.md D50), and the router is looked
@@ -49,7 +50,7 @@ enum CodexNativeConversation {
         let variables: [String: String] = await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: environment()) }
         }
-        let router = ClaudeAccountRouter.launch(program: program, next: next, variables: variables)
+        let router = ClaudeAccountRouter.launch(program: program, next: next, variables: variables, route: route)
         // The model is the one the person's Codex is set to; the router's accounts share that setting.
         let turn = try CodexTurn(router: router, sessionID: session, thread: threads.thread(of: session), policy: policy, folder: binder, variables: variables,
                                  appTools: appTools, limits: try ClaudeNativeConversation.workingLimits(), onSpawn: onSpawn,

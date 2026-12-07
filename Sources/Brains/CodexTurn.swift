@@ -113,7 +113,7 @@ package final class CodexTurn: @unchecked Sendable {
         /// How the CLI's end reads when it never said the turn completed.
         func earlyEnd() -> Failure {
             // A router that started nothing says why by its exit code, and has printed no event.
-            if events.thread == nil, child.finish(), let refusal = ClaudeReadOnlyTurn.routerRefusal(child.exitCode) { return refusal }
+            if events.thread == nil, child.finish(), let refusal = child.routerRefusal { return refusal }
             return events.failure ?? .endedWithoutResult
         }
         // When the CLI said the turn was over. It ends by itself then; one that does not is ended, and what it said stands.
@@ -153,7 +153,7 @@ package final class CodexTurn: @unchecked Sendable {
                 if ended { close(child.input); child.input = -1 }
             }
             for index in 0..<2 where polls[index].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
-                let count = buffer.withUnsafeMutableBytes { Darwin.read(polls[index].fd, $0.baseAddress, $0.count) }
+                let count = child.read(polls[index].fd, into: &buffer)
                 if count > 0 {
                     outputBytes += count
                     guard outputBytes <= 256 * 1024 * 1024 else { throw Failure.outputLimit }

@@ -15,7 +15,14 @@ struct CodexEvents {
     private(set) var completed = false
     /// Why the turn failed, when the CLI said: by the words of its message, never kept. A limit is one before
     /// anything ran only if nothing ran by the turn's end, whenever the CLI spoke of it.
-    var failure: ClaudeReadOnlyTurn.Failure? { said == .usageLimit && worked ? .usageLimitMidTurn : said }
+    var failure: ClaudeReadOnlyTurn.Failure? {
+        guard worked else { return said }
+        switch said {
+        case .usageLimit: return .usageLimitMidTurn
+        case .authentication: return .authenticationMidTurn
+        default: return said
+        }
+    }
     private var said: ClaudeReadOnlyTurn.Failure?
     /// Whether a command, a file change or a tool call began: a turn refused after that may have changed something.
     private(set) var worked = false
@@ -69,7 +76,7 @@ struct CodexEvents {
         #"you('ve| have) (reached|exceeded) (your|the) (usage|rate|weekly|session) limit"#, #"out of (codex|claude) messages"#,
         #"rate[_ ]limit[_ ]exceeded"#, #"quota (has been |is )?(exhausted|exceeded)"#,
     ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
-    private static let signIn: [NSRegularExpression] = [#"not (logged|signed) in"#, #"\b401\b"#, #"unauthorized"#, #"(log|sign) in again"#, #"refresh token"#]
+    private static let signIn: [NSRegularExpression] = [#"not (logged|signed) in"#, #"\b401\b"#, #"unauthorized"#, #"(log|sign) in again"#, #"refresh token"#, #"authentication required"#]
         .compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
     /// What a failure's message means. Only its start is read, and nothing of it is kept or logged.

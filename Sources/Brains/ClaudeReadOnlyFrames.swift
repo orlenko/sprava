@@ -86,11 +86,14 @@ struct ClaudeReadOnlyFrames {
                 if parts.contains(where: { $0 > 0 }) { contextTokens = parts.reduce(0) { $0.addingReportingOverflow($1).partialValue } }
             }
             if value["is_api_error_message"] == .bool(true), value["error"] == .str("authentication_failed"),
-               value["api_error_status"] == .int(401) { throw ClaudeReadOnlyTurn.Failure.authentication }
+               value["api_error_status"] == .int(401) { throw authenticationFailure }
         case "stream_event":
             guard initialized, acknowledged, !receivedResult, let event = value["event"]?.objectValue,
                   event["type"]?.stringValue != nil else { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
-            if hasShell { return } // Partial data; only the result makes a reply.
+            if hasShell {
+                if event["content_block"]?["type"] == .str("tool_use") { toolUsed = true }
+                return // Partial data; only the result makes a reply.
+            }
             if let block = event["content_block"], !safeBlocks(.array([block])) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
             if let blocks = event["message"]?["content"], !safeBlocks(blocks) { throw ClaudeReadOnlyTurn.Failure.protocolMismatch }
             if let delta = event["delta"] {
@@ -108,7 +111,7 @@ struct ClaudeReadOnlyFrames {
             // The session's own model when subagents ran on others; the only one otherwise.
             let models = value["modelUsage"]?.objectValue?.entries
             if let window = (models?.first { $0.key == sessionModel } ?? models?.first)?.value["contextWindow"]?.numberValue?.safeInteger { contextWindow = Int(clamping: window) }
-            if failed, value["api_error_status"] == .int(401) { throw ClaudeReadOnlyTurn.Failure.authentication }
+            if failed, value["api_error_status"] == .int(401) { throw authenticationFailure }
             // Before any tool ran nothing can have changed, so this turn can start again on another account.
             if failed, limitReached || value["api_error_status"] == .int(429) { throw toolUsed ? ClaudeReadOnlyTurn.Failure.usageLimitMidTurn : .usageLimit }
             // Current native versions can use subtype=success for an API failure. is_error is decisive;
@@ -192,9 +195,11 @@ struct ClaudeReadOnlyFrames {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
             if initialized, subtype == "api_retry", value["error"] == .str("authentication_failed"),
-               value["error_status"] == .int(401) { throw ClaudeReadOnlyTurn.Failure.authentication }
+               value["error_status"] == .int(401) { throw authenticationFailure }
         }
     }
+
+    private var authenticationFailure: ClaudeReadOnlyTurn.Failure { toolUsed ? .authenticationMidTurn : .authentication }
 
     /// For a session without a shell: only text, thinking and the tools the launch offered.
     private func safeBlocks(_ value: JSONValue?) -> Bool {
