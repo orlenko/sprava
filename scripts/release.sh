@@ -14,6 +14,9 @@ check_source() {
         fail "Release inputs changed. Build from a clean commit."
     [[ $(gh api "repos/$repo/commits/main" --jq .sha) == "$commit" ]] || fail "HEAD must match main on GitHub."
 }
+# Serialize publishers on the signing Mac, including runs in different worktrees.
+source scripts/git-hooks/lock.sh
+hold_lock "$(git rev-parse --path-format=absolute --git-common-dir)/sprava-release.lock" release
 check_source
 [[ $(gh repo view --json nameWithOwner --jq .nameWithOwner) == "$repo" ]] || fail "Unexpected repository."
 if [[ $(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft 2>/dev/null || true) == false ]]; then
@@ -64,5 +67,12 @@ if ! gh release view "$tag" -R "$repo" --json isDraft >/dev/null 2>&1; then
 fi
 [[ $(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft) == true ]] || fail "The release is already public."
 gh release upload "$tag" -R "$repo" "$work/assets/$zip" "$feed" --clobber
+# Verify the uploaded bytes before exposing this release through the stable feed URL.
+gh release view "$tag" -R "$repo" --json assets > "$work/uploaded.json"
+for asset in "$zip" appcast.xml; do
+    uploaded=$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .digest' "$work/uploaded.json")
+    expected=$(shasum -a 256 "$work/assets/$asset" | cut -d' ' -f1)
+    [[ $uploaded == "sha256:$expected" ]] || fail "Uploaded digest mismatch for $asset."
+done
 check_source
 gh release edit "$tag" -R "$repo" --draft=false --latest
