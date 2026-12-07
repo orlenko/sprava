@@ -455,15 +455,28 @@ import Testing
         return got > 0 ? String(decoding: buffer.prefix(got), as: UTF8.self).components(separatedBy: "\r\n")[0] : ""
     }
 
+    private func bindLoopback(_ socket: Int32) throws -> UInt16 {
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_len = UInt8(length)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(socket, $0, length) == 0 && getsockname(socket, $0, &length) == 0
+            }
+        }
+        try #require(bound)
+        return UInt16(bigEndian: address.sin_port)
+    }
+
     @Test func onlyTheAgentProcessCanUseTheProxy() throws {
         // A plain local listener stands in for the model's host.
-        let listener = try NWListener(using: .tcp)
-        listener.newConnectionHandler = { $0.start(queue: .global()) }
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-        listener.start(queue: .global()); defer { listener.cancel() }
-        #expect(ready.wait(timeout: .now() + 5) == .success)
-        let port = try #require(listener.port?.rawValue)
+        let listener = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        try #require(listener >= 0)
+        defer { close(listener) }
+        let port = try bindLoopback(listener)
+        try #require(listen(listener, 1) == 0)
         let proxy = try AgentEgressProxy(allowed: ["model.example.test"], upstreamPort: port, resolve: { _ in [.ipv4(.loopback)] }); defer { proxy.stop() }
         // Nobody authorized, then someone else authorized: a command holding a good host and any key still gets nowhere.
         #expect(try connectStatus(proxy: proxy, host: "model.example.test") == "403")
@@ -476,15 +489,10 @@ import Testing
 
     @Test func theKernelSaysWhichProcessHoldsAConnection() throws {
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0); defer { close(socket) }
-        var address = sockaddr_in(); address.sin_family = sa_family_t(AF_INET); address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-        try #require(bound == 0)
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socket, $0, &length) } }
-        let port = UInt16(bigEndian: address.sin_port)
+        let port = try bindLoopback(socket)
         #expect(AgentEgressProxy.holdsConnection(getpid(), fromPort: port))
-        #expect(!AgentEgressProxy.holdsConnection(getpid(), fromPort: port &+ 1))
+        // Other fixtures in this process can hold adjacent ephemeral ports. Port 1 is outside their range.
+        #expect(!AgentEgressProxy.holdsConnection(getpid(), fromPort: 1))
         #expect(!AgentEgressProxy.holdsConnection(1, fromPort: port))
     }
 
