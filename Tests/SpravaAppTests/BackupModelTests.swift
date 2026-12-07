@@ -64,7 +64,6 @@ import Testing
         #expect(model.configured == false)
         #expect(model.pendingKey)
         model.typedKey = "invented-key-0000"
-        model.iCloudKeychain = true
         await model.setUp()
         #expect(model.newKey == nil)
         #expect(model.typedKey.isEmpty)
@@ -73,7 +72,7 @@ import Testing
         let sent = try #require(setups.last)
         #expect(sent["key"] == .str("invented-key-0000"))
         #expect(sent["primary"] == .str("/Invented/Mirror"))
-        #expect(sent["icloud_keychain"] == .bool(true))
+        #expect(sent["icloud_keychain"] == .bool(false))
     }
 
     @Test func aSecondBackupIsSetThroughTheRuntime() async {
