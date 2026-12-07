@@ -23,7 +23,7 @@ Apple-issued identity:
 - The keychain that holds the identity must be unlocked: being listed by `security find-identity` does not mean
   `codesign` can use it, and a locked one fails with `errSecInternalComponent`.
 - `SPRAVA_SIGN_IDENTITY=-` signs ad-hoc, for development only.
-- No secure timestamp is requested (`--timestamp=none`): the build stays offline, and nothing is notarized.
+- Local development builds sign offline. Official releases request a secure timestamp and require notarization before publication.
 
 On a Mac without an identity, install a bundle built and signed on one that has it, without building:
 `./scripts/restart-app.sh --install <path to Sprava.app> --team <team id>`. The team id comes from the person who
@@ -35,7 +35,9 @@ Both ways install only a team-signed app. Over an ad-hoc one, that is the intend
 afterwards that Health shows the runtime running and that `runtime/watch.json` gets a new `ran_at` at the next
 quarter hour. Over a team-signed one, the team must be the same: a move to ad-hoc or to another team is refused.
 
-#### Moving a signed bundle to another Mac
+#### Moving a local development bundle to another Mac
+
+For an official release, download the ZIP from GitHub Releases and open the extracted app normally.
 
 1. On the signing Mac, after `codesign --verify --deep --strict build/<dir>/Sprava.app` passes, pack it with
    `ditto -c -k --keepParent build/<dir>/Sprava.app Sprava-<sha>.zip` (ditto keeps the signature and extended
@@ -45,7 +47,7 @@ quarter hour. Over a team-signed one, the team must be the same: a move to ad-ho
    with the recorded checksum, and unpack with `ditto -x -k Sprava-<sha>.zip <folder>`.
 3. Check before trusting it: `codesign --verify --deep --strict <folder>/Sprava.app` passes, and `codesign -dv
    <folder>/Sprava.app` shows `TeamIdentifier=<team id>`. `spctl` rejects it as "Unnotarized Developer ID"; that
-   is expected, since nothing is notarized.
+   is expected for a local development build.
 4. Only when both checks pass, clear the download quarantine. `xattr -dr com.apple.quarantine` stops with
    "Permission denied" on `Contents/MacOS/restic`, which is read-only (0555), and leaves it quarantined, so clear
    that file on its own and restore its mode:

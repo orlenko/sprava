@@ -32,7 +32,7 @@ Nothing touches a live binder until you adopt it in the app.
 
 Download the signed Sprava app from [GitHub Releases](https://github.com/orlenko/sprava/releases/latest). Extract the ZIP, move Sprava to Applications and open it. Starting with 0.1.2, Sprava checks for updates automatically and asks before installing one. Choose **Sprava → Check for Updates…** for a manual check. Earlier versions need one manual installation to acquire the updater.
 
-To publish from the release Mac, bump `CFBundleShortVersionString` in `Resources/App-Info.plist` and merge the release changes. Run `./scripts/release.sh` from that commit on main. It builds with Developer ID, signs the archive and update feed, tags the commit as `v<version>`, and publishes the ZIP and feed together. The Sparkle signing key lives in the release Mac’s Keychain under the account `ca.orlenko.sprava.updates`. Set `SPRAVA_NOTARY_PROFILE` to a stored notarytool profile name to submit to Apple and staple the accepted ticket before publishing.
+To publish from the release Mac, bump `CFBundleShortVersionString` in `Resources/App-Info.plist` and merge the release changes. Run `./scripts/release.sh` from that commit on main. It builds with Developer ID, signs the archive and update feed, tags the commit as `v<version>`, and publishes the ZIP and feed together. The Sparkle signing key lives in the release Mac’s Keychain under the account `ca.orlenko.sprava.updates`. Official releases use the release Mac’s `voiceislocal-notary` Keychain profile by default. Set `SPRAVA_NOTARY_PROFILE` to use another stored notarytool profile. Publication requires Apple’s acceptance, a valid stapled ticket, and a successful Gatekeeper check on the app extracted from the final ZIP.
 
 ## Build and test
 
