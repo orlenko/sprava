@@ -43,14 +43,7 @@ account=ca.orlenko.sprava.updates
     fail "The update signing key in this Mac's Keychain does not match Sprava."
 mkdir "$work/assets"
 zip="Sprava-$version.zip"
-if [[ -n ${SPRAVA_NOTARY_PROFILE:-} ]]; then
-    ditto -c -k --keepParent "$app" "$work/notarize.zip"
-    xcrun notarytool submit "$work/notarize.zip" --keychain-profile "$SPRAVA_NOTARY_PROFILE" --wait -f json > "$work/notary.json"
-    [[ $(plutil -extract status raw "$work/notary.json") == Accepted ]] || fail "Apple did not accept the notarization submission."
-    xcrun stapler staple "$app"
-    xcrun stapler validate "$app"
-fi
-ditto -c -k --keepParent "$app" "$work/assets/$zip"
+./scripts/notarize-release.sh "$app" "$work" "$work/assets/$zip"
 "$tools_dir/bin/generate_appcast" --account "$account" --maximum-deltas 0 \
     --download-url-prefix "https://github.com/$repo/releases/download/$tag/" "$work/assets"
 feed="$work/assets/appcast.xml"
