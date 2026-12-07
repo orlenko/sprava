@@ -12,12 +12,16 @@ enum Notifier {
     static func authorized() -> Bool? {
         guard hasBundle else { return nil }
         let semaphore = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result = false
+        nonisolated(unsafe) var result: Bool?
         UNUserNotificationCenter.current().getNotificationSettings { settings in
-            result = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            switch settings.authorizationStatus {
+            case .authorized, .provisional: result = true
+            case .denied: result = false
+            default: result = nil
+            }
             semaphore.signal()
         }
-        return semaphore.wait(timeout: .now() + 5) == .success ? result : false
+        return semaphore.wait(timeout: .now() + 5) == .success ? result : nil
     }
 
     static func post(title: String, body: String, id: String) -> Bool {

@@ -97,12 +97,13 @@ extension HealthModel {
         facts.startFailed = startFailure != nil
         facts.misplaced = locationProblem != nil
         facts.runtime = statusGrade
+        facts.alertsOff = appNotificationsAllowed == false
         if case .success(let beat) = heartbeat {
             let started = ISOTime.date(beat.started_at) ?? now
             let wake = [lastWake, ISOTime.date(beat.last_wake_at)].compactMap { $0 }.max()
             facts.jobs = beat.jobs.map { HealthGrade.job($0.value, key: $0.key, startedAt: started, lastWake: wake, now: now) }
             facts.wedgedJob = beat.jobs.values.contains { $0.wedged }
-            facts.alertsOff = beat.alerts?.authorized != true
+            facts.alertsOff = facts.alertsOff || beat.alerts?.authorized == false
         }
         facts.backupSettingsUnreadable = backupSettingsError != nil
         facts.backupFailed = backupConfigured && backups.contains { $0.error != nil }

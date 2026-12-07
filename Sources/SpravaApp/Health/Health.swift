@@ -12,6 +12,8 @@ final class HealthModel: ObservableObject {
     @Published var heartbeat: Result<Heartbeat, Heartbeat.ReadError> = .failure(.missing)
     @Published var runtimeStatus: SMAppService.Status = .notRegistered
     @Published var watchStatus: SMAppService.Status = .notRegistered
+    @Published var appNotificationsAllowed: Bool?
+    private var permissionRead: Task<Void, Never>?
     @Published var watchRecord: String?
     @Published var refusals: [String] = []
     @Published var now = Date()
@@ -90,6 +92,12 @@ final class HealthModel: ObservableObject {
         runtimeStatus = runtime.status
         watchStatus = watcher.status
         readRuntime()
+        if permissionRead == nil {
+            permissionRead = Task {
+                appNotificationsAllowed = await NotificationPermission.current()
+                permissionRead = nil
+            }
+        }
         if connectionRead == nil, let client {
             connectionRead = Task {
                 connectionPresence = await client.presence()
@@ -141,7 +149,7 @@ final class HealthModel: ObservableObject {
 
     /// Waits until no read is in flight and every result has been published or dropped.
     func settled() async {
-        while let read = runtimeRead ?? checksRead ?? connectionRead ?? watcherRepair { await read.value }
+        while let read = runtimeRead ?? checksRead ?? connectionRead ?? permissionRead ?? watcherRepair { await read.value }
     }
 
     /// A heartbeat proves the process is alive, not that the app can reach its command listener.
@@ -224,8 +232,8 @@ struct HealthView: View {
                         }
                     }
                     Section("Apple Intelligence") { clerkLine(beat) }
-                    Section("Notifications") { alertsLine(beat) }
                 }
+                Section("Notifications") { alertsLines }
                 Section("Backup") {
                     Button("Open Backup Settings", action: openBackup).buttonStyle(.link)
                     if let error = model.backupSettingsError { Text("Backup settings cannot be read: \(error)").foregroundStyle(Self.broken) }
@@ -273,7 +281,7 @@ struct HealthView: View {
     var supportText: String {
         SupportDetails.text(heartbeat: model.heartbeat, registration: SupportDetails.registration(model.runtimeStatus),
                             startsToday: model.startsToday, refusals: model.refusals, watchRecord: model.watchRecord,
-                            problems: model.supportProblems)
+                            problems: model.supportProblems, appNotificationsAllowed: model.appNotificationsAllowed)
     }
 
     @ViewBuilder var support: some View {
@@ -373,11 +381,17 @@ struct HealthView: View {
         }
     }
 
-    @ViewBuilder func alertsLine(_ beat: Heartbeat) -> some View {
-        if let alerts = beat.alerts, alerts.authorized {
-            Text("Allowed")
-        } else {
-            Text("Off, so Sprava cannot warn you when something stops. Turn them on in System Settings › Notifications › Sprava.")
+    @ViewBuilder var alertsLines: some View {
+        switch model.appNotificationsAllowed {
+        case true: Text("Allowed for Sprava")
+        case false: Text("Off for Sprava in System Settings").foregroundStyle(Self.broken)
+        default: Text("App permission has not been confirmed.").foregroundStyle(.secondary)
+        }
+        let background = (try? model.heartbeat.get())?.alerts?.authorized
+        if background == nil {
+            Text("Background notification permission has not been confirmed.").foregroundStyle(.secondary)
+        } else if background == false {
+            Text("macOS denied notification access to the background runtime.")
                 .foregroundStyle(Self.broken)
         }
     }

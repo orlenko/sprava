@@ -117,12 +117,12 @@ import Testing
     @Test func theAlertsCheckRecordsWhatItSawAndKeepsTheClerksLastSuccess() {
         let model = Heartbeat.Model(availability: "available", context_size: 4096)
         let on = AlertsJob.run(authorized: { true }, model: { model }, lastModelSuccess: "2026-10-07T07:00:00Z", now: now)
-        #expect(on.outcome == .ok && on.alerts.authorized && on.model.last_success == "2026-10-07T07:00:00Z")
+        #expect(on.outcome == .ok && on.alerts?.authorized == true && on.model.last_success == "2026-10-07T07:00:00Z")
         let off = AlertsJob.run(authorized: { false }, model: { model }, lastModelSuccess: nil, now: now)
-        #expect(off.outcome == .ok && !off.alerts.authorized)
+        #expect(off.outcome == .ok && off.alerts?.authorized == false)
         // A development run: no notification identity, recorded as skipped with alerts off.
         let dev = AlertsJob.run(authorized: { nil }, model: { model }, lastModelSuccess: nil, now: now)
-        #expect(dev.outcome == .skipped && !dev.alerts.authorized)
+        #expect(dev.outcome == .skipped && dev.alerts == nil)
     }
 
     @Test func theWatchdogEndsAStalledOrWedgedRuntime() {
