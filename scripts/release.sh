@@ -63,7 +63,9 @@ check_source
 # A non-forced tag push binds the release to precisely the commit that produced the signed binary.
 git push origin "$commit:refs/tags/$tag"
 if ! gh release view "$tag" -R "$repo" --json isDraft >/dev/null 2>&1; then
-    gh release create "$tag" -R "$repo" --verify-tag --draft --title "Sprava $version" --generate-notes
+    gh api "repos/$repo/releases/generate-notes" -f tag_name="$tag" -f target_commitish="$commit" --template '{{.body}}' |
+        sed -E -f scripts/release-notes.sed > "$work/notes.md"
+    gh release create "$tag" -R "$repo" --verify-tag --draft --title "Sprava $version" --notes-file "$work/notes.md"
 fi
 [[ $(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft) == true ]] || fail "The release is already public."
 gh release upload "$tag" -R "$repo" "$work/assets/$zip" "$feed" --clobber
