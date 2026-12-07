@@ -86,12 +86,10 @@ extension Backup {
         guard let pinned = s.resticSHA256 else {
             throw Failure(message: "restic has not been checked since backup was set up; set it up again to trust it")
         }
-        guard Restic.sha256(of: binary) == pinned else {
-            throw Failure(message: "restic changed since backup was set up; set it up again to trust the new one")
-        }
+        let digest = try Restic.digestForRun(binary, setupPin: pinned)
         if marked { try requireMark(path, s) }
         return Restic(binary: binary, repository: URL(fileURLWithPath: path, isDirectory: true), key: key,
-                      support: support, expectedSHA256: pinned, host: s.mac.map(Self.host) ?? Self.legacyHost)
+                      support: support, expectedSHA256: digest, host: s.mac.map(Self.host) ?? Self.legacyHost)
     }
 }
 
