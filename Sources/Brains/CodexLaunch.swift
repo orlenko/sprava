@@ -44,6 +44,7 @@ package enum CodexLaunch {
     static func plan(router: ClaudeReadLaunch.Router, sessionID: UUID, thread: String?, policy: String, folder: URL, variables: [String: String] = [:],
                      model: String? = nil, appTools: ClaudeAppTools? = nil, socket: String? = nil,
                      onSpawn: @escaping @Sendable (pid_t) throws -> Void = { _ in }) throws -> ClaudeReadOnlyTurn.Launch {
+        let model = router.selectedModel ?? model
         guard router.usable, folder.isFileURL, policy.utf8.count <= maximumPolicyBytes, !policy.contains("\0"),
               thread.map(isThread) ?? true, (appTools == nil) == (socket == nil),
               model.map({ !$0.isEmpty && $0.utf8.count <= 64 && $0.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-._".unicodeScalars.contains($0) } }) ?? true,
@@ -53,6 +54,7 @@ package enum CodexLaunch {
         // menu the CLI shows near a limit has nobody to answer it.
         arguments += ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-c", "notice.hide_rate_limit_model_nudge=true"]
         if let model { arguments += ["-m", model] }
+        if let effort = router.selectedEffort { arguments += ["-c", "model_reasoning_effort=" + toml(effort)] }
         if !policy.isEmpty { arguments += ["-c", "developer_instructions=" + toml(policy)] }
         if let socket {
             arguments += ["-c", "mcp_servers.\(ClaudeAppTools.server).command=" + toml(relay),
@@ -70,6 +72,7 @@ package enum CodexLaunch {
         if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
         // The router names the account's folder itself.
         environment["CODEX_HOME"] = nil
+        router.useSelectedStore(in: &environment)
         environment[AgentContainment.variable] = sessionID.uuidString.lowercased()
         let names = ["shell"] + (appTools?.names ?? [])
         return ClaudeReadOnlyTurn.Launch(executable: router.program, arguments: arguments, environment: environment, directory: folder,

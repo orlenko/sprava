@@ -567,17 +567,28 @@ final class BinderChat: ObservableObject {
     static func codexWords(turnFailure reason: String?) -> String? {
         switch reason {
         case "authentication": "Codex rejected the sign-in of the account aiq picked. Run `aiq doctor` in a terminal, or sign that account in again."
-        case "usage_limit": "The Codex account aiq picked has reached a usage limit. Try again after it resets, or pick one of Claude's models for this binder."
-        case "no_quota": "None of your Codex accounts has quota left right now. Try again after one resets, or pick one of Claude's models for this binder."
-        case "router_refused": "aiq could not start Codex. Run `aiq doctor` in a terminal to see why, or pick one of Claude's models for this binder."
-        case "codex_needs_files": "Codex works only in a binder it may change files in, and this turn could not record the binder's files first. Try again, or pick one of Claude's models."
+        case "usage_limit": "The Codex account aiq picked has reached a usage limit. Try again after it resets."
+        case "no_quota": "None of your Codex accounts has quota left right now. Try again after one resets."
+        case "router_refused": "aiq could not start Codex. Run `aiq doctor` in a terminal to see why."
+        case "codex_needs_files": "Codex works only in a binder it may change files in, and this turn could not record the binder's files first. Try again."
         default: nil
         }
     }
 
     /// Why Claude's turn did not finish. A code the runtime sends and this build does not know gets the general line.
     static func words(turnFailure reason: String?, account: String? = nil, engine: String? = nil) -> String {
-        if engine == BinderModelChoice.codex.id, let words = codexWords(turnFailure: reason) { return words }
+        if engine == "codex", let words = codexWords(turnFailure: reason) { return words }
+        if engine == "claude", reason == "authentication" {
+            return "Claude rejected the sign-in of the account aiq selected. Refresh the account in aiq and try again."
+        }
+        if engine == "agy" {
+            switch reason {
+            case "authentication": return "Antigravity rejected the sign-in. Refresh the account in aiq and try again."
+            case "usage_limit": return "Antigravity reached a usage limit before it could finish this turn."
+            case "codex_needs_files": return "Antigravity needs a record of the binder’s files before it can start. Try again."
+            default: break
+            }
+        }
         let named = account.map { "“\($0)”" }
         return switch reason {
         case "busy": "Sprava is still busy with another reply. Try again in a moment."

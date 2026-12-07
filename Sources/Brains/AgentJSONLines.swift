@@ -10,14 +10,16 @@ public struct AgentJSONLines: Sendable {
         case invalidLimit, closed, frameTooLarge, invalidFrame, truncatedFrame
     }
     private let maximumLineBytes: Int
+    private let discriminator: String
     private var buffered = Data()
     private var closed = false
 
     /// Trusted runtime configuration; the hard ceiling bounds parser work even on an unterminated line.
     /// The limit includes JSON whitespace and any trailing CR; only the terminating LF is excluded.
-    public init(maximumLineBytes: Int) throws {
+    public init(maximumLineBytes: Int, discriminator: String = "type") throws {
         guard (1...(16 * 1024 * 1024)).contains(maximumLineBytes) else { throw Failure.invalidLimit }
         self.maximumLineBytes = maximumLineBytes
+        self.discriminator = discriminator
     }
 
     /// Raw read chunks may split a Unicode scalar or contain several lines. No array of events is retained.
@@ -54,7 +56,7 @@ public struct AgentJSONLines: Sendable {
         do {
             let parsed = try JSONParser.parse(buffered)
             guard parsed.safety.isSafe, let object = parsed.value.objectValue,
-                  let type = object["type"]?.stringValue, !type.isEmpty, type.utf8.count <= 128 else {
+                  let type = object[discriminator]?.stringValue, !type.isEmpty, type.utf8.count <= 128 else {
                 throw Failure.invalidFrame
             }
             return object

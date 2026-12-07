@@ -68,6 +68,7 @@ import Testing
         let runtime: ClaudeConversationRuntime
         let engine: Engine
         init(chooser: Choice? = nil, onRead: @escaping @Sendable (URL, @Sendable () -> Bool) throws -> Void = { _, _ in },
+             selectRoute: ClaudeConversationRuntime.SelectRoute? = nil,
              available: @escaping @Sendable (URL) throws -> Bool = { _ in true }) throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent("sprava-claude-runtime-\(UUID())")
             try AtomicFile.makePrivateFolder(root)
@@ -81,10 +82,14 @@ import Testing
                replaceNamed: { name, value in engine.lock.withLock { engine.named[name] = value } }), makeDriver: { program, credential, _, session, policy, reach, appTools, _ in
                 engine.lock.withLock {
                     engine.reaches.append(reach); engine.appTools = appTools; engine.programs.append(program.path)
-                    engine.credentials.append(credential.token ?? (credential == .router(next: true) ? "router-next" : "router"))
+                    if case .automatic(let route) = credential {
+                        engine.credentials.append(route.provider.rawValue)
+                    } else {
+                        engine.credentials.append(credential.token ?? (credential == .router(next: true) ? "router-next" : "router"))
+                    }
                 }
                 return engine.driver(policy: policy, session: session)
-            }, context: { folder, documents, intake, query, cancelled in
+            }, selectRoute: selectRoute, context: { folder, documents, intake, query, cancelled in
                 try onRead(folder, cancelled)
                 return .init(data: .obj([("fresh_query", .str(query)), ("documents", .bool(documents)), ("intake", .bool(intake))]),
                       sources: [.init(id: "S1", path: "documents/bylaw.txt", page: 2, revision: "invented-r1", text: "Pets require written permission.")])

@@ -8,6 +8,7 @@ enum ClaudeLaunchCredential: Sendable, Equatable {
     case token(String)
     /// `next` asks the router for another account than the one the folder was on: that one met its limit.
     case router(next: Bool)
+    case automatic(AssistantRoute)
 
     var token: String? { if case .token(let value) = self { value } else { nil } }
 }
@@ -36,8 +37,10 @@ enum ClaudeAccountRouter {
 
     /// The launch's router: the person's home and name, and the path their shell exports, so the router finds the
     /// CLI where their terminal does.
-    static func launch(program: URL, next: Bool, variables: [String: String]) -> ClaudeReadLaunch.Router {
-        .init(program: program, path: variables["PATH"].flatMap { $0.isEmpty ? nil : $0 } ?? fallbackPath(), next: next)
+    static func launch(program: URL, next: Bool, variables: [String: String], route: AssistantRoute? = nil) -> ClaudeReadLaunch.Router {
+        .init(program: program, path: route?.path ?? variables["PATH"].flatMap { $0.isEmpty ? nil : $0 } ?? fallbackPath(), next: next,
+              bindingArguments: route?.launchArguments, selectedModel: route?.model, selectedEffort: route?.effort,
+              routingVariables: route?.routingVariables ?? [:])
     }
 
     /// Asks the router to read its accounts' quota now (`<router> account poll`), so the account that just met its

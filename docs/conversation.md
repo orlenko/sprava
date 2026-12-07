@@ -634,30 +634,19 @@ private subscription connection in Brains, then explicitly shares each physical 
 and optionally its documents and intake. A copy or replacement gets no inherited consent or native context.
 The account check verifies the pinned signed CLI, the effective first-party subscription/private config,
 and two harmless acknowledged turns in fresh native sessions, each receiving the current app context. Failure never enables the new account; no binder data is sent by that check.
-The person may keep several named accounts and a command that chooses among them (decisions.md D34). Or they may
-have their own account router, `aiq`, start Claude for Sprava (decisions.md D61): turned on in Settings after one
-data-free turn through it has answered, it starts every Claude launch, picks the account, and Sprava holds no token
-and names no account. The binders stay connected through the change; a conversation's next turn starts a fresh
-session and is given what was said. When the account a turn lands on is at its limit before any tool ran, Sprava
-asks the router to read its accounts' quota and starts the turn again asking for another account, three starts at
-most; "no account has quota" and "the router has nothing to start" are each said in a line of their own. A routed
-session is not checked for the CLI's signature or sign-in, runs as the person's own programs do, and keeps its
-record in the person's Claude Code folder: a binder's where `claude --resume` in its folder finds it, and the
-record of a session without tools, which ran in a folder of Sprava's own, is removed with that folder.
-With the router on, a binder's conversation can run on Codex (decisions.md D62): a message names it (`model:
-"codex"`, beside the four words for Claude's models; the app's picker above a conversation lists Codex under
-them), and the turn is one run of the Codex CLI through the router,
-in the binder's folder with every permission, with Sprava's instructions in Codex's words and Sprava's own tools
-served on a socket for the turn. A binder's Codex session is kept apart from its Claude session: changing from one
-to the other starts a new session, which is given what was said, and ends what the earlier session's commands
-left running, as a new conversation does. A message that names no model (one from the remote page, a conversation's
-closing turn) goes to the Codex session when that is the one there. Codex names its thread itself, so Sprava keeps
-the thread's id beside its own session id (`brains/codex-threads.json`, two ids a row); a later turn continues the
-thread, on another account after a limit. Codex has no session without tools: with no router, or in a binder
-connected without file changes, a message that names Codex is refused in a line that says which, and no turn is
-made. A Codex turn that failed says so in its record (`engine: "codex"`), and the app words the failure for Codex:
-a limit there is not a Claude account's. The site question of a binder that asks about sites does not hold a Codex
-session.
+The person may keep several named Claude accounts and a command that chooses among them (decisions.md D34).
+With aiq enabled, Sprava asks aiq to select its default workhorse for each binder turn (decision D63).
+The Mac composer sends the text and request id. The same runtime path covers queued messages, remote sends
+and closing notes. aiq selects provider, account, model and effort. If an account refuses authentication or
+runs out of quota before tools run, Sprava asks aiq for another route. A failure after a tool ran stays attached
+to that attempt so a change is not made twice.
+
+Sprava prepares the selected provider’s native session and tool connection. Claude uses its streaming CLI,
+Codex uses the JSON event stream and Antigravity uses ACP. Codex and Antigravity receive Sprava’s tools
+through a private socket for the duration of the turn. Each provider continues its own native session while
+aiq keeps choosing it. On a provider change, Sprava starts a new native session with the saved app
+conversation and ends the commands tracked under the previous session. A binder connected without file
+changes uses Claude's tool-free session. The scoped document reader also continues to use Claude.
 New conversation files the transcript in the binder as a private document before ending the session (decisions.md D35). A binder with file changes allowed continues one native session and reads what it needs itself (decisions.md D33). Without that consent,
 each native turn starts fresh with the current scoped source pack and bounded authenticated app history.
 The saved app conversation persists; native session memory is never its authority. Failed/interrupted context

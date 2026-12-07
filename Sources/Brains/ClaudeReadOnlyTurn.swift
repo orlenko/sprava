@@ -8,7 +8,7 @@ import SpravaKit
 /// No runtime registration here. This read/draft transport cannot authorize or apply an operation.
 package final class ClaudeReadOnlyTurn: @unchecked Sendable {
     package enum Failure: Error, Sendable, Equatable, CustomStringConvertible {
-        case busy, startFailed, protocolMismatch, authentication, usageLimit, usageLimitMidTurn, engineFailed, endedWithoutResult, outputLimit, deadline, exitUnconfirmed, replacementRequired
+        case busy, startFailed, protocolMismatch, authentication, authenticationMidTurn, usageLimit, usageLimitMidTurn, engineFailed, endedWithoutResult, outputLimit, deadline, exitUnconfirmed, replacementRequired
         /// The person's router started nothing: no account of theirs has quota now, or it has nothing to start
         /// (no account, no CLI, a setting of its own). Its exit codes 75 and 78 (aiq's machine interface).
         case routerNoQuota, routerRefused
@@ -17,7 +17,7 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
             case .busy: "Claude is already answering in this session."
             case .startFailed: "Claude could not be started."
             case .protocolMismatch: "Claude did not match the verified session protocol."
-            case .authentication: "Claude rejected the subscription token."
+            case .authentication, .authenticationMidTurn: "Claude rejected the subscription token."
             case .usageLimit: "This Claude account has reached a usage limit."
             case .usageLimitMidTurn: "This Claude account reached a usage limit part way through."
             case .engineFailed: "Claude could not finish this request."

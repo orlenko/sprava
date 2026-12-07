@@ -233,24 +233,15 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         NSWorkspace.shared.open(filed.folder.appendingPathComponent(filed.path))
     }
 
-    /// What a message carries to the runtime: its id, its words, and the model the person chose for this binder.
-    nonisolated static func sendFields(_ request: ChatSendRequest, model: String) -> [(String, JSONValue)] {
-        [("request_id", .str(request.requestID.uuidString)), ("text", .str(request.text)), ("model", .str(model))]
-    }
-
-    /// The model this binder's conversation runs on, and the person's change of it. It holds from the next message.
-    let models = BinderModelChoice()
-    func sessionModel(for binder: String) -> String { models.model(for: binder) }
-    func chooseSessionModel(_ model: String, for binder: String) {
-        objectWillChange.send()
-        models.choose(model, for: binder)
+    nonisolated static func sendFields(_ request: ChatSendRequest) -> [(String, JSONValue)] {
+        [("request_id", .str(request.requestID.uuidString)), ("text", .str(request.text))]
     }
 
     private func send(_ request: ChatSendRequest) async throws -> ChatTurn {
         guard let folder = scopes.first(where: { $0.value == request.binderID })?.key else { throw ChatCommandFailure.unavailable }
         let accepted: JSONObject
         do {
-            accepted = try await client.command("chat_send", binder: folder, Self.sendFields(request, model: models.model(for: request.binderID)), timeout: 45)
+            accepted = try await client.command("chat_send", binder: folder, Self.sendFields(request), timeout: 45)
         } catch let refused as RuntimeClient.Failure where refused.kind == .refused && refused.code != nil {
             // A refusal the runtime gave a code: "busy" is asked again for a queued message, and any other says what
             // to do in the runtime's own fixed line, such as why Codex cannot start. Without this the page knew neither.

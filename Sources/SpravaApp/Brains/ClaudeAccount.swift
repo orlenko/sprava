@@ -71,23 +71,24 @@ final class ClaudeAccountModel: ObservableObject {
         if routerPath.isEmpty { routerPath = router ?? routerFound ?? "" }
     }
 
-    /// Starts Claude through the person's router from now on. One data-free turn goes through it first.
+    /// Uses the person's router for binder conversations after checking it can select an account.
     func useRouter() async {
         guard !busy else { return }
         let program = routerPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard program.hasPrefix("/") else { say("Give the full path of aiq, such as ~/.local/bin/aiq written out from the top folder.", .warning, at: .router); return }
         busy = true; defer { busy = false }
-        say("Asking aiq to start Claude…", .progress, at: .router)
+        say("Checking aiq’s routing…", .progress, at: .router)
         do {
             try await authenticate()
             let answer = try await client.global("claude_router_set", [("program", .str(program))], timeout: 270)
             await load()
             NotificationCenter.default.post(name: .init("Sprava.ClaudeConnectionChanged"), object: nil)
             if router == nil { say("aiq answered, but Sprava's background part did not confirm the change. Choose Check Again.", .warning, at: .router) }
-            else if answer["at_limit"] == .bool(true) { say("aiq is in use. Every account it keeps is at its usage limit now, so Claude answers once one resets.", .warning, at: .router) }
-            else { say("aiq is in use. It picks the account for each conversation.", .done, at: .router) }
+            else if answer["at_limit"] == .bool(true) { say("aiq is in use. The available accounts have reached their usage limits. Try again after one resets.", .warning, at: .router) }
+            else { say("aiq is in use. It picks the available account and model for each turn.", .done, at: .router) }
         } catch let failure as RuntimeClient.Failure {
             if let issue = failure.code.flatMap(ClaudeSetupFailure.init(rawValue:)) { say(issue.message, .failure, at: .router) }
+            else if failure.kind == .refused, failure.code != nil { say(failure.message, .failure, at: .router) }
             else if failure.kind == .timedOut { say(ClaudeSetupFailure.timeout.message, .failure, at: .router) }
             else if failure.kind == .notRunning { say(failure.message, .failure, at: .router) }
             else { say("aiq was not turned on. Wait for any reply to finish, then try again.", .failure, at: .router) }
