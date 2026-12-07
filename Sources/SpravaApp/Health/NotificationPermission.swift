@@ -1,10 +1,19 @@
 import Foundation
 import UserNotifications
 
-/// Asks macOS once for permission to show notifications (architecture 3.7). The runtime posts under the app's
-/// identity, so the question is asked by the app, at launch; macOS shows it only while the answer is undecided, and
-/// after a refusal Health says "Notifications: off" until the person allows them in System Settings.
+/// Reads and requests notification permission from the app process, the identity shown in System Settings.
+/// The background runtime reports its own check in the heartbeat.
 enum NotificationPermission {
+    static func current() async -> Bool? {
+        guard Bundle.main.bundleIdentifier != nil, Bundle.main.bundleURL.pathExtension == "app" else { return nil }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional: return true
+        case .denied: return false
+        default: return nil
+        }
+    }
+
     static func ask() {
         // A `swift build` binary or a test run has no bundle identity, and UNUserNotificationCenter needs one.
         guard Bundle.main.bundleIdentifier != nil, Bundle.main.bundleURL.pathExtension == "app" else { return }

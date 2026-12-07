@@ -118,9 +118,12 @@ struct JobWords: Equatable {
 enum SupportDetails {
     /// `problems` are what the page says is wrong, without binder names, so the copy says what the trouble was.
     static func text(heartbeat: Result<Heartbeat, Heartbeat.ReadError>, registration: String, startsToday: Int,
-                     refusals: [String], watchRecord: String?, problems: [String] = []) -> String {
+                     refusals: [String], watchRecord: String?, problems: [String] = [], appNotificationsAllowed: Bool? = nil) -> String {
         var lines = problems.map { "Problem: \($0)" }
         lines.append("Registration: \(registration)")
+        if let appNotificationsAllowed {
+            lines.append("App notifications: \(appNotificationsAllowed ? "allowed" : "denied")")
+        }
         switch heartbeat {
         case .failure(let error):
             lines.append("Heartbeat: \(error == .missing ? "missing" : "unreadable")")
@@ -136,7 +139,9 @@ enum SupportDetails {
                 lines.append("Model: \(model.availability)" + (model.context_size.map { " · context \($0) tokens" } ?? ""))
             }
             if let alerts = beat.alerts {
-                lines.append("Notifications: \(alerts.authorized ? "allowed" : "off") · checked \(alerts.checked_at)")
+                lines.append("Background notifications: \(alerts.authorized ? "allowed" : "denied") · checked \(alerts.checked_at)")
+            } else {
+                lines.append("Background notifications: permission unconfirmed")
             }
             for key in beat.jobs.keys.sorted() {
                 lines.append("\(key): " + job(beat.jobs[key]!))

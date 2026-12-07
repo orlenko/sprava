@@ -90,6 +90,21 @@ import Testing
         #expect(trouble.level == .broken && !trouble.restart && trouble.title == "One of Sprava's background jobs has stopped working.")
     }
 
+    @Test func supportDistinguishesAppPermissionFromTheBackgroundCheck() {
+        var beat = Self.beat()
+        beat.alerts = nil
+        let unchecked = SupportDetails.text(heartbeat: .success(beat), registration: "enabled", startsToday: 1,
+                                            refusals: [], watchRecord: nil, appNotificationsAllowed: true)
+        #expect(unchecked.contains("App notifications: allowed"))
+        #expect(unchecked.contains("Background notifications: permission unconfirmed"))
+
+        beat.alerts = .init(authorized: false, checked_at: ISOTime.string(Self.now))
+        let denied = SupportDetails.text(heartbeat: .success(beat), registration: "enabled", startsToday: 1,
+                                         refusals: [], watchRecord: nil, appNotificationsAllowed: true)
+        #expect(denied.contains("App notifications: allowed"))
+        #expect(denied.contains("Background notifications: denied"))
+    }
+
     /// The notice's other branches, as the banner on every other page had them: a connection that does not answer
     /// offers Restart; starting offers nothing.
     @Test func aConnectionThatDoesNotAnswerOffersRestart() async throws {
