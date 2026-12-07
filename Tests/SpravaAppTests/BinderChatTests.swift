@@ -58,7 +58,7 @@ import Testing
     static let other = URL(fileURLWithPath: "/invented/binders/harbor-house")
 
     func chat(_ standIn: StandIn, ids: [URL: String] = [folder: "acme-binder", other: "harbor-binder"],
-              history: [BinderChat.Entry] = [], note: String? = nil) -> BinderChat {
+              history: [BinderChat.Entry] = [], note: BinderChat.HistoryNote? = nil) -> BinderChat {
         BinderChat(commands: standIn.commands, binderID: { ids[$0] }, readHistory: { _ in (history, note) })
     }
 
@@ -195,14 +195,15 @@ import Testing
         #expect(await reads.count == 3)
     }
 
-    @Test func aWebPromptFollowsThePreviousLocalReplyInReceiptOrder() async {
+    @Test(arguments: [false, true])
+    func aWebPromptFollowsThePreviousLocalReplyInReceiptOrder(clipped: Bool) async {
         actor History {
             var rows: [BinderChat.Entry] = []
             func save(_ entries: [BinderChat.Entry]) { rows = entries }
         }
         let history = History(), standIn = StandIn()
         let chat = BinderChat(commands: standIn.commands, binderID: { $0.lastPathComponent },
-                              readHistory: { _ in (await history.rows, nil) })
+                              readHistory: { _ in (await history.rows, clipped ? .latestOnly : nil) })
         await chat.show(Self.folder)
         chat.draft = "First question from the Mac"
         await chat.send()
@@ -211,7 +212,8 @@ import Testing
         await until { chat.entries.last?.state == .replied }
         let local = chat.entries
         let remote = BinderChat.Entry(id: UUID(), speaker: .person, text: "Next question from the web", state: .earlier)
-        await history.save(local.map { entry in var saved = entry; saved.state = .earlier; return saved } + [remote])
+        let savedLocal = local.map { entry in var saved = entry; saved.state = .earlier; return saved }
+        await history.save((clipped ? [] : savedLocal) + [remote])
         await chat.show(Self.other)
         await chat.show(Self.folder)
         #expect(chat.entries == local + [remote])
@@ -348,7 +350,7 @@ import Testing
 
     @Test func savedHistoryIsShownAboveAndItsDamageNamed() async {
         let earlier = [BinderChat.Entry(id: UUID(), speaker: .person, text: "An earlier invented line", state: .earlier)]
-        let chat = chat(StandIn(), history: earlier, note: "Some earlier messages could not be read; they were left as they are.")
+        let chat = chat(StandIn(), history: earlier, note: .message("Some earlier messages could not be read; they were left as they are."))
         await chat.show(Self.folder)
         #expect(chat.entries == earlier)
         #expect(chat.historyNote?.hasPrefix("Some earlier messages") == true)

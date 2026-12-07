@@ -97,7 +97,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         guard let self else { throw ChatCommandFailure.unavailable }
         try await self.undoTurn(reference, in: folder)
     }, readHistory: { [weak self] folder in
-        guard let self else { return ([], "Saved conversation is unavailable.") }
+        guard let self else { return ([], .message("Saved conversation is unavailable.")) }
         return await self.history(folder)
     })
         chat.reattach = { [weak self] binderID, requestID, turnID, folder in
@@ -449,7 +449,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         return documentsUndone + documents + "\(nothing): \(files.isEmpty ? "these files" : files) changed after that turn."
     }
 
-    private func history(_ folder: URL) async -> (entries: [BinderChat.Entry], note: String?) {
+    private func history(_ folder: URL) async -> (entries: [BinderChat.Entry], note: BinderChat.HistoryNote?) {
         do {
             let value = try await client.command("chat_history", binder: folder)
             var entries: [BinderChat.Entry] = []
@@ -472,8 +472,8 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                     entries[entries.count - 1].refusedSites = refused
                 }
             }
-            return (entries, value["more"] == .bool(true) ? "Showing the latest saved messages." : nil)
-        } catch { return ([], "Saved conversation could not be read; it was left as it is.") }
+            return (entries, value["more"] == .bool(true) ? .latestOnly : nil)
+        } catch { return ([], .message("Saved conversation could not be read; it was left as it is.")) }
     }
     private func displayReply(_ value: JSONObject, turn: UUID, folder: URL, historical: Bool) throws -> String {
         guard let raw = value["reply"]?.stringValue, let parsed = try? JSONParser.parse(raw), parsed.safety.isSafe,
