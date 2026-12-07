@@ -733,11 +733,11 @@ public actor ClaudeConversationRuntime {
             // A session that has answered before stays usable after a turn that a limit or a Stop cut short. Any other failure,
             // or one in a session's first turn, starts the next turn fresh from the saved conversation.
             // A router that started nothing left the session as it was.
-            keep = session.resumed && (signal.stopped || [.usageLimit, .usageLimitMidTurn, .authentication, .deadline, .routerNoQuota, .routerRefused].contains(error as? ClaudeReadOnlyTurn.Failure))
+            keep = session.resumed && (signal.stopped || [.usageLimit, .usageLimitMidTurn, .authentication, .deadline, .routerNoQuota, .routerRefused, .routerAccountUnavailable].contains(error as? ClaudeReadOnlyTurn.Failure))
             // A routed turn can move between providers before it does any work. Once an agent used a tool,
             // the result belongs to this attempt and Sprava never sends the prompt a second time.
             if let route, let selectRoute, !signal.stopped, driver?.exited() != false,
-               [.usageLimit, .authentication].contains(error as? ClaudeReadOnlyTurn.Failure),
+               [.usageLimit, .authentication, .routerAccountUnavailable].contains(error as? ClaudeReadOnlyTurn.Failure),
                let folder = try? currentFolder(scope) {
                 let excluded = tried.union([route.account])
                 let allowed: [AssistantRoute.Provider] = (try? connections.allowsFileChanges(scope)) == true ? AssistantRoute.Provider.allCases : [.claude]
@@ -836,7 +836,7 @@ public actor ClaudeConversationRuntime {
             case .exitUnconfirmed: return "exit_unconfirmed"
             case .replacementRequired: return "replacement_required"
             case .routerNoQuota: return "no_quota"
-            case .routerRefused: return "router_refused"
+            case .routerRefused, .routerAccountUnavailable: return "router_refused"
             }
         }
         // The account check before a turn did not pass: the person is sent to the Assistant page.

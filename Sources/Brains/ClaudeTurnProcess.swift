@@ -9,10 +9,17 @@ final class ClaudeTurnProcess {
     var input: Int32
     let output: Int32
     let error: Int32
+    // Retain only the bounded beginning of a routed launch's stderr, never publish it. aiq emits
+    // its stable refusal token before exec, and announces "using" before any provider can write.
+    private var diagnosticPrefix = Data()
+    private let routed: Bool
+    private static let diagnosticLimit = 8192
+
     private var reaped = false
     private var exitStatus: Int32?
     private var cleanupDone = false
     init(_ launch: ClaudeReadOnlyTurn.Launch, resume: Bool, sessionArgument: Bool = true) throws {
+        routed = launch.routed
         let arguments = [launch.executable.path] + launch.arguments + (sessionArgument ? [resume ? "--resume" : "--session-id", launch.sessionID.uuidString.lowercased()] : [])
         guard arguments.allSatisfy({ !$0.contains("\0") }), !launch.directory.path.contains("\0"),
               launch.environment.allSatisfy({ !$0.key.isEmpty && !$0.key.contains("=") && !$0.key.contains("\0") && !$0.value.contains("\0") }) else {
@@ -75,6 +82,31 @@ final class ClaudeTurnProcess {
         pid = spawned; input = incoming[1]; output = outgoing[0]; error = diagnostic[0]
         descriptors.removeAll { [input, output, error].contains($0) }
     }
+    func read(_ descriptor: Int32, into buffer: inout [UInt8]) -> Int {
+        let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+        if descriptor == error, routed, count > 0, diagnosticPrefix.count < Self.diagnosticLimit {
+            diagnosticPrefix.append(contentsOf: buffer.prefix(min(count, Self.diagnosticLimit - diagnosticPrefix.count)))
+        }
+        return count
+    }
+
+    var routerRefusal: ClaudeReadOnlyTurn.Failure? {
+        guard exitCode == 78 else { return ClaudeReadOnlyTurn.routerRefusal(exitCode) }
+        // stdout or the input pipe may close first. Collect any remaining diagnostics after exit.
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while diagnosticPrefix.count < Self.diagnosticLimit && read(error, into: &buffer) > 0 {}
+        // A partial final line carries no decision. A launch announcement ends aiq's diagnostics.
+        for line in String(decoding: diagnosticPrefix, as: UTF8.self).components(separatedBy: "\n").dropLast() {
+            if line.hasPrefix("aiq: using ") { break }
+            switch line {
+            case "aiq: refused: login-unreadable": return .authentication
+            case "aiq: refused: account-not-found", "aiq: refused: no-accounts": return .routerAccountUnavailable
+            default: continue
+            }
+        }
+        return .routerRefused
+    }
+
     var exited: Bool {
         if !reaped {
             var status: Int32 = 0

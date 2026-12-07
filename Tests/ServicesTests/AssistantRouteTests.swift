@@ -9,7 +9,8 @@ import Testing
     static let codex = AssistantRoute(provider: .codex, account: "codex/invented", model: "codex-invented", effort: nil, launchArguments: [])
     static let agy = AssistantRoute(provider: .agy, account: "agy/invented", model: "gemini-invented-high", effort: nil, launchArguments: [])
 
-    @Test func retriesAcrossProvidersAfterEarlyAuthenticationFailure() async throws {
+    @Test(arguments: [ClaudeReadOnlyTurn.Failure.authentication, .routerAccountUnavailable])
+    func retriesAcrossProvidersAfterEarlyAccountFailure(_ failure: ClaudeReadOnlyTurn.Failure) async throws {
         let f = try ClaudeConversationTests.Fixture(selectRoute: { _, _, allowed, excluded in
             #expect(allowed == [.claude, .codex, .agy])
             if excluded.isEmpty { return Self.claude }
@@ -19,7 +20,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: f.root) }
         try await f.connect()
         _ = try await CodexSessionTests().router(f)
-        f.engine.lock.withLock { f.engine.failNext = [ClaudeReadOnlyTurn.Failure.authentication] }
+        f.engine.lock.withLock { f.engine.failNext = [failure] }
         let result = try await CodexSessionTests().send(f, "Invented follow-up.", model: nil)
         #expect(result["phase"] == .str("replied"))
         let launches = CodexSessionTests().launches(f)

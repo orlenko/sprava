@@ -11,7 +11,7 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         case busy, startFailed, protocolMismatch, authentication, authenticationMidTurn, usageLimit, usageLimitMidTurn, engineFailed, endedWithoutResult, outputLimit, deadline, exitUnconfirmed, replacementRequired
         /// The person's router started nothing: no account of theirs has quota now, or it has nothing to start
         /// (no account, no CLI, a setting of its own). Its exit codes 75 and 78 (aiq's machine interface).
-        case routerNoQuota, routerRefused
+        case routerNoQuota, routerRefused, routerAccountUnavailable
         package var description: String {
             switch self {
             case .busy: "Claude is already answering in this session."
@@ -28,6 +28,7 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
             case .replacementRequired: "This conversation needs a fresh session from the saved app history."
             case .routerNoQuota: "None of your Claude accounts has quota now."
             case .routerRefused: "aiq could not start Claude."
+            case .routerAccountUnavailable: "The selected aiq account became unavailable before launch."
             }
         }
     }
@@ -173,12 +174,12 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
                 if count > 0 { offset += count }
                 else if count == 0 || (errno != EAGAIN && errno != EINTR) {
                     // A router that started nothing has closed the pipe a long line was still going into.
-                    if launch.routed, !frames.initialized, child.finish(), let refusal = Self.routerRefusal(child.exitCode) { throw refusal }
+                    if launch.routed, !frames.initialized, child.finish(), let refusal = child.routerRefusal { throw refusal }
                     throw Failure.engineFailed
                 }
             }
             for index in 0..<2 where polls[index].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
-                let count = buffer.withUnsafeMutableBytes { Darwin.read(polls[index].fd, $0.baseAddress, $0.count) }
+                let count = child.read(polls[index].fd, into: &buffer)
                 if count > 0 {
                     outputBytes += count
                     // Tool results flow through here too, so a working turn may say far more than a reply.
@@ -203,7 +204,7 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
                 } else if count == 0, index == 0, !frames.ended {
                     if supervisor.stopCause != nil { return try completeStoppedProcess() }
                     // A router that started nothing says why by its exit code, and has printed no frame.
-                    if launch.routed, !frames.initialized, child.finish(), let refusal = Self.routerRefusal(child.exitCode) { throw refusal }
+                    if launch.routed, !frames.initialized, child.finish(), let refusal = child.routerRefusal { throw refusal }
                     throw Failure.endedWithoutResult
                 } else if count == 0, index == 1 {
                     diagnosticOpen = false

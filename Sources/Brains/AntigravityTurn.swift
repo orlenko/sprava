@@ -132,7 +132,7 @@ package final class AntigravityTurn: @unchecked Sendable {
                 if offset == outgoing.count { outgoing.removeAll(keepingCapacity: true); offset = 0 }
             }
             for index in 0..<2 where polls[index].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
-                let count = buffer.withUnsafeMutableBytes { Darwin.read(polls[index].fd, $0.baseAddress, $0.count) }
+                let count = child.read(polls[index].fd, into: &buffer)
                 if count > 0 {
                     outputBytes += count
                     guard outputBytes <= 256 * 1024 * 1024 else { throw Failure.outputLimit }
@@ -157,7 +157,7 @@ package final class AntigravityTurn: @unchecked Sendable {
         }
         guard child.finish() else { throw Failure.exitUnconfirmed }
         if isStopped(id), acp.reply == nil { return .interrupted }
-        if !initialized, let refusal = ClaudeReadOnlyTurn.routerRefusal(child.exitCode) { throw refusal }
+        if !initialized, let refusal = child.routerRefusal { throw refusal }
         do { try decoder.finish() } catch { throw Failure.protocolMismatch }
         guard let reply = acp.reply else { throw Failure.endedWithoutResult }
         if case .text = reply {
