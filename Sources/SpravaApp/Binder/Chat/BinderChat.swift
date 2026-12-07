@@ -159,27 +159,34 @@ final class BinderChat: ObservableObject {
     func isUndone(_ change: ChatBinderChange) -> Bool { change.undo.map { shown.undone.contains($0.batchID) } ?? false }
 
     /// Shows `folder`'s conversation, reading its saved history the first time.
-    func show(_ folder: URL) async {
+    func show(_ folder: URL, refreshing: Bool = false) async {
         let folder = folder.standardizedFileURL
         // The binder left keeps its draft and any running reply; its saved history is read again on return, so
         // visiting many binders never holds all their histories at once.
         if let left = shownKey, left != key(folder) {
             threads[left]?.entries.removeAll { $0.state == .earlier }
             threads[left]?.historyNote = nil
+            threads[left]?.historyRevision = UUID()
             threads[left]?.history = .unread
         }
         self.folder = folder
         let key = key(folder)
         if threads[key] == nil { threads[key] = Thread() }
-        guard threads[key]?.history == .unread else { return }
+        guard threads[key]?.history == .unread || (refreshing && threads[key]?.history == .read) else { return }
         threads[key]?.history = .reading
         let revision = threads[key]?.historyRevision
         let (earlier, note) = await readHistory(folder)
         // A page left while its history was read installs nothing; the next visit reads it again.
-        guard !Task.isCancelled, shownKey == key, threads[key]?.historyRevision == revision else { threads[key]?.history = .unread; return }
-        let kept = threads[key]?.entries ?? []
-        let ids = Set(kept.map(\.id))
-        threads[key]?.entries = earlier.filter { !ids.contains($0.id) } + kept
+        guard shownKey == key, threads[key]?.historyRevision == revision else { return }
+        guard !Task.isCancelled else { threads[key]?.history = .unread; return }
+        if !earlier.isEmpty || note == nil {
+            // Receipts supply the order across clients. Keep local state (including Undo and progress)
+            // on matching rows, and retain lines that have yet to reach the saved history.
+            let live = (threads[key]?.entries ?? []).filter { $0.state != .earlier }
+            let byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let savedIDs = Set(earlier.map(\.id))
+            threads[key]?.entries = earlier.map { byID[$0.id] ?? $0 } + live.filter { !savedIDs.contains($0.id) }
+        }
         threads[key]?.historyNote = note
         threads[key]?.history = .read
     }
@@ -197,7 +204,8 @@ final class BinderChat: ObservableObject {
 
     /// Reattach to an accepted turn from durable history; never send the person's line again.
     func needsResume(requestID: UUID, in folder: URL) -> Bool {
-        guard let thread = threads[key(folder.standardizedFileURL)], thread.turn == nil else { return false }
+        guard let thread = threads[key(folder.standardizedFileURL)], thread.turn == nil,
+              !thread.entries.contains(where: { $0.state == .sending }) else { return false }
         return thread.entries.contains { $0.speaker == .person && $0.requestID == requestID }
     }
 

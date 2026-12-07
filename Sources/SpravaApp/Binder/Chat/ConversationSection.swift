@@ -59,7 +59,14 @@ struct ConversationSection: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: row.folder) { model.changed = reload; await model.show(row.folder) }
+        .task(id: row.folder) {
+            model.changed = reload
+            await model.show(row.folder)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                await model.refreshRemoteTurn(in: row.folder)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .init("Sprava.ClaudeConnectionChanged"))) { _ in Task { await model.show(row.folder) } }
         .confirmationDialog("Clear this binder's saved app conversation and native Claude context?", isPresented: $model.askToClear) {
             Button("Clear conversation", role: .destructive) { Task { await model.clear() } }

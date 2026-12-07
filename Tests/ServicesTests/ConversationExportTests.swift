@@ -26,6 +26,21 @@ import Testing
         _ = try await f.request("chat_clear")
         await #expect(throws: ConversationTurnStore.Refused.snapshotChanged) { try await f.request("chat_export", fields) }
     }
+    @Test func latestRequestOnlyReturnsTheNewestIDForTheSelectedBinder() async throws {
+        let f = try ClaudeConversationTests.Fixture(); try await f.connect()
+        let scope = try await f.request("claude_binder")
+        let binder = try #require(scope["binder_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+        let store = try ConversationTurnStore(at: f.root.appendingPathComponent("support/binder-store/conversation.sqlite"))
+        #expect(try await f.request("chat_latest")["request_id"] == .null)
+        let newest = UUID()
+        for (id, request) in [(binder, UUID()), (binder, newest), (UUID(), UUID())] {
+            _ = try store.accept(conversationID: id, requestID: request, text: "Invented question")
+        }
+        let result = try await f.request("chat_latest")
+        #expect(result["request_id"] == .str(newest.uuidString))
+        #expect(result["turns"] == nil && result["text"] == nil)
+    }
+
     @Test func ticketsAreBoundToTheConversationAndExpireAndOversizePagesRefuse() throws {
         let root = try ClaudeConversationTests.Fixture().root
         let store = try ConversationTurnStore(at: root.appendingPathComponent("export/conversation.sqlite")), binder = UUID()

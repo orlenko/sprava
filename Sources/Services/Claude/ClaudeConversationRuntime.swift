@@ -276,7 +276,7 @@ public actor ClaudeConversationRuntime {
         return try ClaudeIntakeReading.answer(reply)
     }
 
-    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_router_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_history", "chat_background", "chat_background_stop", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
+    public static let commands: Set<String> = ["chat_browser_result", "chat_site_answer", "chat_sites", "chat_site_remove", "chat_site_add", "chat_sites_ask", "claude_status", "claude_configure", "claude_disconnect", "claude_token_save", "claude_token_remove", "claude_chooser_set", "claude_router_set", "claude_binder", "claude_enable", "claude_disable", "chat_send", "chat_closing_notes", "chat_file_and_clear", "chat_poll", "chat_latest", "chat_history", "chat_background", "chat_background_stop", "chat_export", "chat_undo", "chat_stop", "chat_clear"]
 
     public func respond(_ text: String) async -> String {
         guard text.utf8.count <= 5 * 1024 * 1024,
@@ -434,6 +434,10 @@ public actor ClaudeConversationRuntime {
             configuring = true; defer { configuring = false }
             try await fence(id); try receipts.clear(conversationID: id); try turnSites.clear(conversation: id)
             return .init([(key: "path", value: .str(path))])
+        }
+        if command == "chat_latest" {
+            let request = try connections.savedID(for: folder).flatMap { try receipts.latestRequestID(conversationID: $0) }
+            return .init([(key: "request_id", value: request.map { .str($0.uuidString) } ?? .null)])
         }
         if command == "chat_history" || command == "chat_clear" {
             guard let id = try connections.savedID(for: folder) else { return .init([(key: "turns", value: .array([]))]) }

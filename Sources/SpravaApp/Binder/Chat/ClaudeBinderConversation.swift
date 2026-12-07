@@ -132,7 +132,22 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         accountReady = ready
         await chat.show(folder)
         if connected { await refreshLeftRunning(folder) }
-        if self.folder == folder, let turn = pending[folder], turn.binderID == scopes[folder],
+        resumePending(in: folder)
+    }
+
+    /// The web can start a turn while this page stays open. Ask only for its request ID until a new line appears.
+    func refreshRemoteTurn(in folder: URL) async {
+        let folder = folder.standardizedFileURL
+        guard self.folder == folder, chat.folder == folder, connected, !startingNew, !chat.queuesNext else { return }
+        guard let latest = try? await client.command("chat_latest", binder: folder)["request_id"]?.stringValue,
+              let request = UUID(uuidString: latest), !Task.isCancelled, self.folder == folder, chat.folder == folder,
+              !startingNew, !chat.queuesNext, !chat.entries.contains(where: { $0.id == request }) else { return }
+        await chat.show(folder, refreshing: true)
+        resumePending(in: folder)
+    }
+
+    private func resumePending(in folder: URL) {
+        if !Task.isCancelled, self.folder == folder, let turn = pending[folder], turn.binderID == scopes[folder],
            chat.needsResume(requestID: turn.requestID, in: folder) {
             chat.resume(observe(turn, in: folder), in: folder)
         }

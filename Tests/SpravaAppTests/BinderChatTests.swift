@@ -195,6 +195,28 @@ import Testing
         #expect(await reads.count == 3)
     }
 
+    @Test func aWebPromptFollowsThePreviousLocalReplyInReceiptOrder() async {
+        actor History {
+            var rows: [BinderChat.Entry] = []
+            func save(_ entries: [BinderChat.Entry]) { rows = entries }
+        }
+        let history = History(), standIn = StandIn()
+        let chat = BinderChat(commands: standIn.commands, binderID: { $0.lastPathComponent },
+                              readHistory: { _ in (await history.rows, nil) })
+        await chat.show(Self.folder)
+        chat.draft = "First question from the Mac"
+        await chat.send()
+        standIn.emit(.textDelta("First answer"))
+        standIn.emit(.finished(.replied), end: true)
+        await until { chat.entries.last?.state == .replied }
+        let local = chat.entries
+        let remote = BinderChat.Entry(id: UUID(), speaker: .person, text: "Next question from the web", state: .earlier)
+        await history.save(local.map { entry in var saved = entry; saved.state = .earlier; return saved } + [remote])
+        await chat.show(Self.other)
+        await chat.show(Self.folder)
+        #expect(chat.entries == local + [remote])
+    }
+
     @Test func aBinderLeftDuringAReplyKeepsTheReplyButNotItsSavedHistory() async {
         let standIn = StandIn()
         let earlier = [BinderChat.Entry(id: UUID(), speaker: .person, text: "An earlier invented line", state: .earlier)]
