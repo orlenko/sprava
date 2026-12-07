@@ -9,6 +9,7 @@ import SwiftUI
 @main
 struct SpravaApp: App {
     @NSApplicationDelegateAdaptor(ApplicationLifecycle.self) private var lifecycle
+    @StateObject private var updates: AppUpdates
     @StateObject private var model: ShelfModel
     @StateObject private var appearance: AppearanceSettings
     @StateObject private var backup = BackupModel()
@@ -25,7 +26,9 @@ struct SpravaApp: App {
             Snapshot.render(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }
-        let model = ShelfModel(refreshRegistration: args.contains(RuntimeStart.refreshArgument))
+        let updates = AppUpdates()
+        _updates = StateObject(wrappedValue: updates)
+        let model = ShelfModel(refreshRegistration: args.contains(RuntimeStart.refreshArgument) || updates.requiresRuntimeRefresh)
         let binderLocation = BinderLocationSettings()
         model.binderParent = { binderLocation.folder }
         model.generalParentUsed = { binderLocation.useIfUnset($0) }
@@ -52,7 +55,7 @@ struct SpravaApp: App {
                 .frame(minWidth: 760, minHeight: 480)
                 // Background work is not optional (decisions.md A19): at launch the app has the runtime running,
                 // without a prompt, and a request that finds it not running starts it the same way.
-                .task { _ = await model.health.keeper.ensureRunning() }
+                .task { if await model.health.keeper.ensureRunning() == .running { updates.runtimeReady() } }
                 // Resumes key delivery to a phone approved before a quit (PhoneSettings.resumeDelivery).
                 .task { await phone.load() }
         }
@@ -65,6 +68,10 @@ struct SpravaApp: App {
                     if let version = BuildIdentity.aboutVersion(Bundle.main.infoDictionary) { options[.applicationVersion] = version }
                     NSApp.orderFrontStandardAboutPanel(options: options)
                 }
+            }
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.check() }
+                    .disabled(!updates.canCheck)
             }
             CommandGroup(after: .newItem) {
                 // ⌘N stays with the WindowGroup's New Window; the table in MenuCommands.swift keeps them apart.

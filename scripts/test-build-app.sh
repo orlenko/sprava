@@ -39,6 +39,13 @@ class BuildAppTests(unittest.TestCase):
         (self.products / "Sprava_BinderStore.bundle" / "template-fixture").write_text("template resources\n")
         (self.products / "Sprava_Services.bundle").mkdir()
         (self.products / "Sprava_Services.bundle" / "page-fixture").write_text("remote pages\n")
+        license = self.root / "artifacts/sprava/Sparkle/LICENSE"
+        license.parent.mkdir(parents=True)
+        license.write_text("Invented dependency notice")
+        framework = self.products / "Sparkle.framework/Versions/B"
+        for relative in ("XPCServices/Installer.xpc", "XPCServices/Downloader.xpc", "Updater.app"):
+            (framework / relative).mkdir(parents=True)
+        (framework / "Autoupdate").touch()
         for name in PRODUCTS:
             (self.products / name).write_text(name + "\n")
         self.restic = self.root / "restic" / "bin" / "restic"
@@ -97,7 +104,7 @@ if name == "codesign":
     recorded = json.loads(signers.read_text()) if signers.exists() else {}
     recorded[key(target)] = args[args.index("--sign") + 1]
     signers.write_text(json.dumps(recorded))
-    if target.is_dir():
+    if target.name == ".building-Sprava.app":
         if os.environ.get("TEST_SIGN_FAIL") == "1":
             sys.exit(1)
         seal = target / "Contents/_CodeSignature/CodeResources"
@@ -155,7 +162,10 @@ sys.exit(0)
             self.assertTrue((contents / "Library/LaunchAgents" / plist.name).is_file())
             self.assertIn(f"<key>Library/LaunchAgents/{plist.name}</key>", seal)
         signed = self.signed()
-        self.assertEqual(len(signed), 7)
+        framework = contents / "Frameworks/Sparkle.framework"
+        self.assertTrue((framework / "Versions/B/Autoupdate").is_file())
+        self.assertEqual([Path(path).name for path in signed[-6:]], [
+            "Installer.xpc", "Downloader.xpc", "Autoupdate", "Updater.app", "Sparkle.framework", ".building-Sprava.app"])
         self.assertTrue(signed[-1].endswith(".building-Sprava.app"), signed)
         self.assertIn("swift build --product SpravaApp -c release", self.log.read_text())
 

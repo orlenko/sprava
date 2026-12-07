@@ -47,8 +47,10 @@ fi
 if [ "$identity" = - ]; then
     echo "build-app: signing ad-hoc (SPRAVA_SIGN_IDENTITY=-), for development only: macOS does not keep an ad-hoc build's background work across updates." >&2
 fi
-# No secure timestamp: the build stays offline, and nothing here is notarized, which is what needs one.
-sign() { codesign --force --sign "$identity" --timestamp=none --options runtime "$@"; }
+# Local rebuilds can sign offline. Distribution builds request Apple's secure timestamp.
+timestamp=--timestamp=none
+if [ "${SPRAVA_DISTRIBUTION:-0}" = 1 ]; then timestamp=--timestamp; fi
+sign() { codesign --force --sign "$identity" "$timestamp" --options runtime "$@"; }
 team_of() { codesign -d --verbose=2 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
 
 plutil -lint Resources/App-Info.plist
@@ -81,6 +83,12 @@ if count=$(git rev-list --count HEAD 2>/dev/null) && commit=$(git rev-parse --sh
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $count" -c "Add :SpravaCommit string $commit" "$work/Contents/Info.plist"
 fi
 cp LICENSE "$work/Contents/Resources/LICENSE.txt"
+# SwiftPM extracts the upstream license beside the XCFramework, outside its product directory.
+scratch="$bin_dir"
+while [ "$scratch" != / ] && [ ! -d "$scratch/artifacts" ]; do scratch=$(dirname "$scratch"); done
+set -- "$scratch"/artifacts/*/Sparkle/LICENSE
+[ "$#" -eq 1 ] && [ -f "$1" ] || { echo "Cannot locate the Sparkle license for this build." >&2; exit 1; }
+cp "$1" "$work/Contents/Resources/Sparkle-LICENSE.txt"
 cp -R "$bin_dir/Sprava_BinderStore.bundle" "$work/Contents/Resources/"
 # The remote door's pages (docs/remote.md), which the runtime serves from its Services resources.
 cp -R "$bin_dir/Sprava_Services.bundle" "$work/Contents/Resources/"
@@ -117,6 +125,16 @@ sign_sandboxed sprava-extract ca.orlenko.sprava.extract Resources/sprava-extract
 sign_sandboxed sprava-llm ca.orlenko.sprava.llm Resources/sprava-llm.entitlements
 sign --identifier ca.orlenko.sprava.runtime "$work/Contents/MacOS/sprava-runtime"
 sign --identifier ca.orlenko.sprava.cli "$work/Contents/MacOS/sprava"
+# SwiftPM links Sparkle at @rpath. Embed the complete framework and sign its nested code first.
+framework="$work/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$work/Contents/Frameworks"
+ditto "$bin_dir/Sparkle.framework" "$framework"
+sparkle="$framework/Versions/B"
+sign "$sparkle/XPCServices/Installer.xpc"
+sign --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
+sign "$sparkle/Autoupdate"
+sign "$sparkle/Updater.app"
+sign "$framework"
 sign --identifier ca.orlenko.sprava "$work"
 codesign --verify --deep --strict "$work"
 # Every executable runs with the hardened runtime: no injected libraries, no DYLD_ variables, no unsigned code.

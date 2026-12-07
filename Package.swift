@@ -9,6 +9,9 @@ let package = Package(
         .executable(name: "sprava-extract", targets: ["sprava-extract"]),
     ],
     targets: [
+        .binaryTarget(name: "Sparkle",
+                      url: "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-for-Swift-Package-Manager.zip",
+                      checksum: "4c2e48a3e50ebcc2c88a58a4c7264a1a99c3c31857ce754357afb9cdb323022a"),
         // Layer 0: JSON, atomic files, state files, dates, ids, paths.
         .target(name: "SpravaKit"),
         .testTarget(name: "SpravaKitTests", dependencies: ["SpravaKit", "SpravaTestSupport"]),
@@ -74,7 +77,8 @@ let package = Package(
         // A sandboxed command-line tool needs an embedded Info.plist, or the sandbox stops it at launch.
         .executableTarget(name: "sprava", dependencies: ["Services", "Brains", "Hub", "Capture", "Clerk", "Extract", "Shelf",
                                                          "BinderStore", "BinderFormat", "SpravaKit"]),
-        .executableTarget(name: "SpravaApp", dependencies: ["Services", "Shelf", "BinderStore", "BinderFormat", "SpravaKit"]),
+        .executableTarget(name: "SpravaApp", dependencies: ["Sparkle", "Services", "Shelf", "BinderStore", "BinderFormat", "SpravaKit"],
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .testTarget(name: "SpravaAppTests", dependencies: ["SpravaApp", "Services", "Shelf", "SpravaTestSupport", "SpravaKit"]),
         .executableTarget(name: "sprava-runtime", dependencies: ["Services", "Backup", "Brains", "Clerk", "Capture", "Shelf", "BinderStore", "SpravaKit"]),
         .executableTarget(name: "sprava-mcp", dependencies: ["Brains", "SpravaKit"]),
