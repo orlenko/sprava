@@ -102,6 +102,9 @@ package enum ClaudeReadLaunch {
             guard bindingArguments != nil else { return }
             for key in Self.routingKeys { environment[key] = routingVariables[key] }
             environment["PATH"] = path
+            // This is a fresh, explicitly routed launch. A shell's aiq bypass or shim chain cannot select its account.
+            environment["AIQ_BYPASS"] = nil
+            environment["AIQ_CHAIN"] = nil
         }
         /// The longest name the CLI gives a folder's record. A longer one is cut there and ends with a dash and a few
         /// letters the CLI makes from the whole path (seen with CLI 2.1.336: 200, then a dash and six letters).
