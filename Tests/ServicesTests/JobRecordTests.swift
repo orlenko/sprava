@@ -8,6 +8,7 @@ import Testing
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test func opensAfterThresholdAndBacksOff() {
+        let spec = Scheduler.specs["backup"]!
         var r = JobRecord()
         for i in 0..<3 {
             let ok = r.mayRun(now: t0)
@@ -17,13 +18,18 @@ import Testing
         }
         #expect(r.breaker == "open")
         #expect(r.consecutiveFailures == 3)
+        #expect(r.heartbeatJob(spec: spec, now: t0, wedged: false).retry_eligible_at ==
+                ISOTime.string(t0.addingTimeInterval(62)))
         do { let ok = r.mayRun(now: t0.addingTimeInterval(30)); #expect(!ok) }
         // After the first backoff (1 minute) one trial runs half-open; a failure reopens with the next step (5 min).
         do { let ok = r.mayRun(now: t0.addingTimeInterval(65)); #expect(ok) }
         #expect(r.breaker == "half_open")
+        #expect(r.heartbeatJob(spec: spec, now: t0.addingTimeInterval(65), wedged: false).retry_eligible_at == nil)
         r.finish(.timeout, at: t0.addingTimeInterval(66), durationMS: 1000, threshold: 3)
         #expect(r.breaker == "open")
         #expect(r.backoffStep == 1)
+        #expect(r.heartbeatJob(spec: spec, now: t0.addingTimeInterval(66), wedged: false).retry_eligible_at ==
+                ISOTime.string(t0.addingTimeInterval(366)))
         do { let ok = r.mayRun(now: t0.addingTimeInterval(66 + 120)); #expect(!ok) }
         do { let ok = r.mayRun(now: t0.addingTimeInterval(66 + 301)); #expect(ok) }
         r.finish(.ok, at: t0.addingTimeInterval(400), durationMS: 4, threshold: 3)

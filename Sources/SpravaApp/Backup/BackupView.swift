@@ -299,6 +299,7 @@ struct BackupView: View {
     @ObservedObject var model: BackupModel
     /// The Shelf's binders; a drill can restore any that Sprava keeps here.
     var rows: [ShelfRow] = []
+    var retryStatus: String? = nil
     @State private var confirmingTakeOver = false
 
     var drillable: [ShelfRow] { rows.filter { !$0.archived && $0.teka.isAdopted && !$0.teka.writesBlocked } }
@@ -445,6 +446,9 @@ struct BackupView: View {
                 Image(systemName: Self.symbol(summary.standing)).foregroundStyle(Self.color(summary.standing))
                     .accessibilityHidden(true)
                 Text(summary.text).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
+            if let retryStatus, model.otherMac == nil, model.stateError == nil {
+                Text(retryStatus).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .firstTextBaseline) {
                 Text("Encrypted, in \(BackupModel.shown(path: model.primary)) · iCloud: \(model.upload ?? "not checked yet")")

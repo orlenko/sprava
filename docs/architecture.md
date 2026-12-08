@@ -1097,6 +1097,7 @@ Notes on the fields:
 - `stage_crashes` counts consecutive crashes per risky stage, for the poison-input rule (3.4).
 - `alerts.authorized` is the notification authorization status the runtime last read, so the app can show "Alerts are off" in red (3.7). `runtime_key` is `readable`, or `locked` or `missing` when approvals are paused (4.1).
 - `watchdog_exits` counts the watchdog restarts a job caused; it is reloaded from `runtime/breakers.json`, so it survives the restart it caused (3.4).
+- `retry_eligible_at` records when an open breaker's backoff ends. The runtime can retry from that time, and the next scheduled dispatch may be later (3.5).
 - Job keys are a job name, or a job name and an opaque binder id for per-binder jobs such as `backup:b2`, never `meta.name`. `last_outcome` separates `skipped` from `ok`, so a run that did nothing never reads as a success. `expected_cadence_s` and `due_since` let the app grade a job that neither fails nor succeeds, and `wedged` marks a task still running past its budget plus a grace period (3.4).
 
 ```json
@@ -1174,6 +1175,7 @@ Notes on the fields:
           "consecutive_failures": { "type": "integer", "minimum": 0 },
           "breaker": { "enum": ["closed", "open", "half_open"] },
           "breaker_opened_at": { "type": ["string", "null"], "format": "date-time" },
+          "retry_eligible_at": { "type": "string", "format": "date-time" },
           "expected_cadence_s": { "type": ["integer", "null"], "minimum": 1 },
           "due_since": { "type": ["string", "null"], "format": "date-time" },
           "wedged": { "type": "boolean" },

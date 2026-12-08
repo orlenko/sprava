@@ -58,6 +58,7 @@ struct SettingsView: View {
     @ObservedObject var appearance: AppearanceSettings
     @ObservedObject var binderLocation: BinderLocationSettings
     @ObservedObject var shelf: ShelfModel
+    @ObservedObject var health: HealthModel
     @ObservedObject var backup: BackupModel
     @ObservedObject var brains: BrainsModel
     @ObservedObject var phone: PhoneSettings
@@ -71,10 +72,17 @@ struct SettingsView: View {
             general
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
-            BackupView(model: backup, rows: shelf.rows)
+            BackupView(model: backup, rows: shelf.rows, retryStatus: health.backupRetryStatus)
                 .frame(width: Self.pageSize.width, height: Self.pageSize.height)
                 .tabItem { Label("Backup", systemImage: "externaldrive") }
                 .tag(SettingsTab.backup)
+                .task(id: shelf.settingsTab) {
+                    guard shelf.settingsTab == .backup else { return }
+                    while !Task.isCancelled {
+                        health.refresh()
+                        try? await Task.sleep(for: .seconds(10))
+                    }
+                }
             BrainsView(model: brains, rows: shelf.rows)
                 .frame(width: Self.pageSize.width, height: Self.pageSize.height)
                 .tabItem { Label("Assistant", systemImage: "bubble.left.and.bubble.right") }

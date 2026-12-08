@@ -54,15 +54,20 @@ public struct JobRecord: Codable, Sendable, Equatable {
     /// Backoff after the breaker opens: 1, 5, 15, then 60 minutes (architecture 3.5).
     public static let backoff: [TimeInterval] = [60, 300, 900, 3600]
 
+    /// The end of an open breaker's backoff. The scheduler may dispatch the job later.
+    var retryEligibleAt: Date? {
+        guard breaker == "open", let breakerOpenedAt else { return nil }
+        let step = max(0, min(backoffStep, Self.backoff.count - 1))
+        return breakerOpenedAt.addingTimeInterval(Self.backoff[step])
+    }
+
     /// Whether the job may run now: never while a run is still going, so a job is never started twice at once. An
     /// open breaker past its backoff becomes half-open for one trial.
     public mutating func mayRun(now: Date) -> Bool {
         guard !running else { return false }
         switch breaker {
         case "open":
-            // Bounded on both sides: a step that did not come from this code never indexes outside the table.
-            let wait = Self.backoff[max(0, min(backoffStep, Self.backoff.count - 1))]
-            guard let opened = breakerOpenedAt, now.timeIntervalSince(opened) >= wait else { return false }
+            guard let retryEligibleAt, now >= retryEligibleAt else { return false }
             breaker = "half_open"
             return true
         default:
@@ -171,6 +176,7 @@ public struct JobRecord: Codable, Sendable, Equatable {
             consecutive_failures: consecutiveFailures,
             breaker: breaker,
             breaker_opened_at: breakerOpenedAt.map { ISOTime.string($0) },
+            retry_eligible_at: retryEligibleAt.map { ISOTime.string($0) },
             expected_cadence_s: spec.expectedCadence,
             due_since: due.flatMap { $0 < now ? ISOTime.string($0) : nil },
             wedged: wedged,
