@@ -83,13 +83,15 @@ public struct JobRecord: Codable, Sendable, Equatable {
         case .skipped:
             // A run that did nothing on purpose is never a success: failures and the breaker stay as they were.
             lastOutcome = "skipped"
-        case .idle:
-            // Shown as skipped, the heartbeat schema's word (architecture Appendix A); only the clock moves.
-            lastOutcome = "skipped"
-            lastIdle = now
-        case .ok:
-            lastOutcome = "ok"
-            lastSuccess = now
+        case .idle, .ok:
+            // A completed check that finds the feature unconfigured also resolves its previous failure.
+            if outcome == .idle {
+                lastOutcome = "skipped"
+                lastIdle = now
+            } else {
+                lastOutcome = "ok"
+                lastSuccess = now
+            }
             consecutiveFailures = 0
             watchdogExits = 0
             if breaker != "closed" {

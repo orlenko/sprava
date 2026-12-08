@@ -173,7 +173,22 @@ import Testing
         #expect(try Data(contentsOf: file) == garbage)
     }
 
-    /// No migrations before the MVP (decisions.md A14): another version throws, names the file, and changes nothing.
+    @Test func failedUpgradeKeepsTheOriginalVersionTablesAndRows() throws {
+        let base = temporary()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("s.sqlite")
+        let old = try StateStore.open(file, schema: Self.schema)
+        try old.write { try $0.execute("INSERT INTO counters VALUES ('n', 4)") }
+        let upgrade = StateStore.Schema(version: 3, statements: Self.schema.statements, upgrades: [
+            ["CREATE TABLE new_table (id INTEGER)"], ["CREATE TABLE counters (id INTEGER)"]
+        ])
+        #expect(throws: StateStore.Failure.self) { try StateStore.open(file, schema: upgrade) }
+        #expect(try old.read { try $0.rows("PRAGMA user_version") } == [[.integer(1)]])
+        #expect(try old.read { try $0.rows("SELECT value FROM counters") } == [[.integer(4)]])
+        #expect(try old.read { try $0.rows("SELECT name FROM sqlite_schema WHERE name = 'new_table'") }.isEmpty)
+    }
+
+    /// Without an explicit upgrade, another version throws, names the file, and changes nothing.
     @Test func anotherSchemaVersionThrowsAndChangesNothing() throws {
         let base = temporary()
         defer { try? FileManager.default.removeItem(at: base) }

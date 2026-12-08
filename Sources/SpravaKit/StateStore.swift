@@ -8,8 +8,7 @@ import SQLite3
 /// validated `StateDirectory` (this user's, not writable by others), never through a link, and created private
 /// (0600). A database that cannot be opened or read throws and is left as it is; nothing starts it over.
 ///
-/// There are no migrations before the MVP ships (A14): a schema version other than the caller's throws, naming
-/// the file, and the developer deletes it.
+/// Each owner can supply consecutive schema upgrades. Other version mismatches throw and preserve the file.
 public final class StateStore: @unchecked Sendable {
     /// A database that cannot be opened, read or written. The description names the step and SQLite's generic
     /// message for the code, never a value.
@@ -27,10 +26,14 @@ public final class StateStore: @unchecked Sendable {
         public let version: Int32
         public let statements: [String]
 
-        public init(version: Int32, statements: [String]) {
-            precondition(version > 0, "schema versions start at 1")
+        /// One list per consecutive upgrade, oldest first, ending at `version`. New stores apply every list.
+        fileprivate let upgrades: [[String]]
+
+        public init(version: Int32, statements: [String], upgrades: [[String]] = []) {
+            precondition(Int(version) > upgrades.count, "schema versions start at 1")
             self.version = version
-            self.statements = statements
+            self.statements = statements + upgrades.flatMap { $0 }
+            self.upgrades = upgrades
         }
     }
 
@@ -50,7 +53,7 @@ public final class StateStore: @unchecked Sendable {
 
     /// Opens the database at `url`, creating it and its folder when missing. Throws when the folder is a link, is
     /// not this user's or is writable by others; when anything but a regular file stands at `url`; when the file
-    /// is not a database or is damaged; and when its schema version is not `schema.version`.
+    /// is not a database or is damaged; and when no upgrade is defined for its schema version.
     public static func open(_ url: URL, schema: Schema) throws -> StateStore {
         guard url.isFileURL else { throw Failure(path: url.path, step: "open", code: SQLITE_MISUSE) }
         guard let folder = try StateDirectory.open(url.deletingLastPathComponent(), create: true) else {
@@ -136,10 +139,18 @@ public final class StateStore: @unchecked Sendable {
         try write { t in
             let stored = try t.rows("PRAGMA user_version").first?.first?.integer ?? 0
             if stored == Int64(schema.version) { return }
+            let firstVersion = Int64(schema.version) - Int64(schema.upgrades.count)
+            if stored >= firstVersion && stored < Int64(schema.version) {
+                for step in schema.upgrades.dropFirst(Int(stored - firstVersion)) {
+                    for statement in step { try t.execute(statement) }
+                }
+                try t.execute("PRAGMA user_version = \(schema.version)")
+                return
+            }
             let tables = try t.rows("SELECT count(*) FROM sqlite_schema").first?.first?.integer ?? 0
             guard stored == 0, tables == 0 else {
                 throw Failure(path: url.path, step: "match schema version \(schema.version) (found \(stored); "
-                              + "there are no migrations before the MVP, decisions.md A14: delete the file)",
+                              + "no upgrade is defined for this version, decisions.md A14)",
                               code: SQLITE_SCHEMA)
             }
             try t.execute(Transaction.documentsTable)

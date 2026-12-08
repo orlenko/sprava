@@ -37,6 +37,33 @@ private struct OpeningFixture {
     #expect(try CompanionProfile.openConfigured(database: f.database, secrets: OpeningForbiddenSecrets()) != nil)
 }
 
+@Test(arguments: [13, 14, 15]) func olderPhoneStoresUpgradeInPlace(version: Int) throws {
+    let additions = [
+        (14, "rotation_state"), (14, "device_removals"), (15, "binder_cleanup"),
+        (16, "rotation_keys"), (16, "discard_epochs")
+    ]
+    // These versions added empty tables only. Recreate the historical schema, with and without a relay.
+    let missing = additions.filter { $0.0 > version }.map { $0.1 }
+    let statements = CompanionProfile.schema.statements.filter { sql in
+        !missing.contains(where: { sql.hasPrefix("CREATE TABLE \($0) (") })
+    }
+    for configured in [false, true] {
+        let f = OpeningFixture()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        let old = try StateStore.open(f.database, schema: .init(version: Int32(version), statements: statements))
+        if configured {
+            try old.write { try $0.execute("INSERT INTO profile (slot, origin, instance, epoch, claim_state) " +
+                "VALUES (1, 'https://relay.example', '0123456789abcdef0123456789abcdef', 2, 'claimed')") }
+        }
+        let profile = try CompanionProfile.openConfigured(database: f.database, secrets: OpeningForbiddenSecrets())
+        #expect(try profile?.ownerClaimState() == (configured ? .claimed : nil))
+        #expect(try old.read { try $0.rows("PRAGMA user_version") } == [[.integer(16)]])
+        for (_, table) in additions {
+            #expect(try old.read { try $0.rows("SELECT count(*) FROM \(table)") } == [[.integer(0)]])
+        }
+    }
+}
+
 @Test func reopeningUsesTheSavedRelayAndPreservesClaimAdmissionWithoutAccessingKeys() throws {
     for origin in ["https://relay.example", "http://localhost:9451"] {
         let f = OpeningFixture(); defer { try? FileManager.default.removeItem(at: f.folder) }

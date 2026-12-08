@@ -28,9 +28,6 @@ public final class CompanionProfile: Sendable {
         "key_epoch INTEGER, paired_at TEXT, acknowledged INTEGER NOT NULL DEFAULT 0, " +
         "ephemeral_cleanup INTEGER NOT NULL DEFAULT 0, delivery_next TEXT, delivery_attempts INTEGER NOT NULL DEFAULT 0, " +
         "keys_uploaded INTEGER NOT NULL DEFAULT 0, wrapped_uploaded INTEGER NOT NULL DEFAULT 0, delivery_blocked INTEGER) WITHOUT ROWID",
-        "CREATE TABLE rotation_state (slot INTEGER PRIMARY KEY CHECK (slot = 1), pending INTEGER NOT NULL CHECK (pending IN (0,1)))",
-        "CREATE TABLE device_removals (device TEXT PRIMARY KEY REFERENCES devices(device), " +
-        "key_cleanup INTEGER NOT NULL CHECK (key_cleanup IN (0,1)), relay_delete INTEGER NOT NULL CHECK (relay_delete IN (0,1))) WITHOUT ROWID",
         "CREATE TABLE recipients (epoch INTEGER NOT NULL, device TEXT NOT NULL REFERENCES devices(device), " +
         "PRIMARY KEY(epoch, device)) WITHOUT ROWID",
         "CREATE TABLE phone_binders (binder TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('preparing','shown','removed')), " +
@@ -55,13 +52,25 @@ public final class CompanionProfile: Sendable {
         "CREATE TABLE index_upload (slot INTEGER PRIMARY KEY CHECK (slot = 1), revision INTEGER NOT NULL, " +
         "epoch INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('uploading','published','superseded')), bytes BLOB NOT NULL)",
         "CREATE TABLE index_upload_views (binder TEXT PRIMARY KEY REFERENCES phone_binders(binder), version INTEGER NOT NULL) WITHOUT ROWID",
-        "CREATE TABLE index_published_views (binder TEXT PRIMARY KEY REFERENCES phone_binders(binder), version INTEGER NOT NULL) WITHOUT ROWID",
-        "CREATE TABLE binder_cleanup (binder TEXT PRIMARY KEY REFERENCES phone_binders(binder), " +
-        "next INTEGER NOT NULL CHECK (next >= 1), done INTEGER NOT NULL CHECK (done IN (0,1))) WITHOUT ROWID",
-        // companion-v0 §4.4: each rotation's recorded keys objects, and the epochs whose keys await discard.
-        "CREATE TABLE rotation_keys (epoch INTEGER NOT NULL, device TEXT NOT NULL REFERENCES devices(device), " +
-        "state TEXT NOT NULL CHECK (state IN ('pending','uploaded','refused')), bytes BLOB NOT NULL, PRIMARY KEY(epoch, device)) WITHOUT ROWID",
-        "CREATE TABLE discard_epochs (epoch INTEGER PRIMARY KEY CHECK (epoch BETWEEN 1 AND 9007199254740991))"
+        "CREATE TABLE index_published_views (binder TEXT PRIMARY KEY REFERENCES phone_binders(binder), version INTEGER NOT NULL) WITHOUT ROWID"
+    ], upgrades: [
+        // 13 → 14, device removal.
+        [
+            "CREATE TABLE rotation_state (slot INTEGER PRIMARY KEY CHECK (slot = 1), pending INTEGER NOT NULL CHECK (pending IN (0,1)))",
+            "CREATE TABLE device_removals (device TEXT PRIMARY KEY REFERENCES devices(device), " +
+            "key_cleanup INTEGER NOT NULL CHECK (key_cleanup IN (0,1)), relay_delete INTEGER NOT NULL CHECK (relay_delete IN (0,1))) WITHOUT ROWID"
+        ],
+        // 14 → 15, binder cleanup.
+        [
+            "CREATE TABLE binder_cleanup (binder TEXT PRIMARY KEY REFERENCES phone_binders(binder), " +
+            "next INTEGER NOT NULL CHECK (next >= 1), done INTEGER NOT NULL CHECK (done IN (0,1))) WITHOUT ROWID"
+        ],
+        // 15 → 16, account rotation.
+        [
+            "CREATE TABLE rotation_keys (epoch INTEGER NOT NULL, device TEXT NOT NULL REFERENCES devices(device), " +
+            "state TEXT NOT NULL CHECK (state IN ('pending','uploaded','refused')), bytes BLOB NOT NULL, PRIMARY KEY(epoch, device)) WITHOUT ROWID",
+            "CREATE TABLE discard_epochs (epoch INTEGER PRIMARY KEY CHECK (epoch BETWEEN 1 AND 9007199254740991))"
+        ]
     ])
 
     public init(database: URL, relay: CompanionRelayIdentity, secrets: any CompanionCredentialStorage) throws {
