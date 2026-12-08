@@ -114,6 +114,18 @@ import Testing
         #expect(idle.heartbeatJob(spec: spec, now: at, wedged: false).last_outcome == "skipped")
     }
 
+    @Test func findingNoRelayAfterRecoveryClearsTheCompanionFailure() {
+        var record = JobRecord()
+        record.finish(.error(code: "companion_failed", culprit: nil), at: t0, durationMS: 1, threshold: 1)
+        let retry = t0.addingTimeInterval(61)
+        let admitted = record.mayRun(now: retry)
+        #expect(admitted && record.breaker == "half_open")
+        record.start(at: retry)
+        record.finish(.idle, at: retry, durationMS: 1, threshold: 1)
+        #expect(record.breaker == "closed" && record.consecutiveFailures == 0)
+        #expect(record.lastIdle == retry && record.lastSuccess == nil)
+    }
+
     @Test func aRunningJobAndItsDueTimeReachTheHeartbeat() {
         let spec = JobSpec(key: "hub", budget: .seconds(30), expectedCadence: 300, breakerThreshold: 3)
         var r = JobRecord()
