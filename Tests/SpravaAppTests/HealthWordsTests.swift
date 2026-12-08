@@ -38,10 +38,10 @@ import Testing
     }
 
     @Test func aFailingJobSaysWhatIsWrongAndWhatToDo() throws {
-        // Paused: restarting does not clear a breaker, so it offers no button and says there is nothing to do in the app.
+        // Older heartbeats still show that the job will retry.
         let paused = JobWords.of(job { $0.breaker = "open"; $0.consecutive_failures = 3 }, key: "hub", grade: .red, now: Self.now)
         #expect(!paused.restartHelps)
-        #expect(try #require(paused.problem).contains("nothing to do in the app"))
+        #expect(try #require(paused.problem).contains("try again automatically after a pause"))
         // Stuck or overdue: restarting the background part is the fix, beside the row.
         #expect(JobWords.of(job { $0.wedged = true }, key: "hub", grade: .red, now: Self.now).restartHelps)
         let overdue = JobWords.of(job(), key: "hub", grade: .amber, now: Self.now)
@@ -55,6 +55,28 @@ import Testing
         // One failed run: Sprava tries again by itself.
         let failed = JobWords.of(job { $0.last_outcome = "timeout"; $0.consecutive_failures = 1 }, key: "hub", grade: .amber, now: Self.now)
         #expect(!failed.restartHelps && failed.problem?.hasPrefix("The last run took too long.") == true)
+    }
+
+    @Test func anAutomaticRetryShowsItsTimeAndThenItsProgress() {
+        let deadline = Self.now.addingTimeInterval(120)
+        var backup = job {
+            $0.breaker = "open"
+            $0.consecutive_failures = 3
+            $0.retry_eligible_at = ISOTime.string(deadline)
+        }
+        let waiting = JobWords.retryStatus(backup, now: Self.now)
+        #expect(waiting?.contains(deadline.formatted(date: .omitted, time: .standard)) == true)
+        #expect(JobWords.of(backup, key: "backup", grade: .red, now: Self.now).problem?.contains(waiting ?? "") == true)
+        #expect(SupportDetails.job(backup).contains("retry eligible at \(ISOTime.string(deadline))"))
+        #expect(JobWords.retryStatus(backup, now: deadline) == "An automatic retry is due.")
+        backup.breaker = "half_open"
+        backup.retry_eligible_at = nil
+        backup.last_outcome = "running"
+        #expect(JobWords.retryStatus(backup, now: deadline) == "Automatic retry in progress.")
+        backup.breaker = "closed"
+        backup.consecutive_failures = 0
+        backup.last_outcome = "ok"
+        #expect(JobWords.retryStatus(backup, now: deadline) == nil)
     }
 
     @Test func supportDetailsKeepEveryCodeWord() {

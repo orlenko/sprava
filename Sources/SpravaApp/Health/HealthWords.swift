@@ -14,6 +14,12 @@ struct RuntimeNotice: Equatable {
 }
 
 extension HealthModel {
+    var backupRetryStatus: String? {
+        guard beatGrade == .green, case .success(let beat) = heartbeat,
+              let backup = beat.jobs["backup"] else { return nil }
+        return JobWords.retryStatus(backup, now: now)
+    }
+
     /// What Health says is wrong outside the job rows, for the support details: never a binder's name.
     var supportProblems: [String] {
         var problems = [notice?.title, staleRuntimeBuild, watcherRepairFailure, locationProblem].compactMap { $0 }
@@ -73,6 +79,24 @@ struct JobWords: Equatable {
         names[key] ?? key.replacingOccurrences(of: "_", with: " ")
     }
 
+    static func retryStatus(_ job: Heartbeat.Job, now: Date) -> String? {
+        guard !job.wedged else { return nil }
+        if job.last_outcome == "running", job.breaker == "half_open" || job.consecutive_failures > 0 {
+            return "Automatic retry in progress."
+        }
+        if job.breaker == "open" {
+            guard let eligible = ISOTime.date(job.retry_eligible_at) else {
+                return "Sprava will try again automatically after a pause."
+            }
+            if eligible <= now { return "An automatic retry is due." }
+            let date: Date.FormatStyle.DateStyle = Calendar.current.isDate(eligible, inSameDayAs: now) ? .omitted : .abbreviated
+            return "Sprava can retry automatically after \(eligible.formatted(date: date, time: .standard))."
+        }
+        if job.breaker == "half_open" { return "An automatic retry is due." }
+        if ["error", "timeout"].contains(job.last_outcome) { return "Sprava will try again automatically." }
+        return nil
+    }
+
     static func of(_ job: Heartbeat.Job, key: String, grade: HealthGrade, now: Date) -> JobWords {
         let lastRan: String
         if job.last_outcome == "running" {
@@ -91,17 +115,19 @@ struct JobWords: Equatable {
         }
         var words = JobWords(name: name(key), lastRan: lastRan)
         guard grade != .green, grade != .waking, grade != .unknown else { return words }
-        if job.breaker == "open" {
-            words.problem = "Paused after failing several times in a row. Sprava tries it again by itself after a pause; "
-                + "there is nothing to do in the app. If it stays paused, copy Details for support below for whoever helps you."
-        } else if job.wedged {
+        if job.wedged {
             words.problem = "Stuck on its current run. Restarting the background part ends it."
             words.restartHelps = true
-        } else if job.breaker == "half_open" {
-            words.problem = "Being tried again after failing several times in a row. Sprava does this by itself."
-        } else if job.consecutive_failures > 0 || ["error", "timeout"].contains(job.last_outcome) {
-            words.problem = (job.last_outcome == "timeout" ? "The last run took too long." : "The last run failed.")
-                + " Sprava tries again on the next run by itself."
+        } else if let retry = retryStatus(job, now: now) {
+            if job.breaker == "open" {
+                words.problem = "Paused after repeated failures. " + retry
+            } else if job.last_outcome == "error" || job.last_outcome == "timeout" {
+                words.problem = (job.last_outcome == "timeout" ? "The last run took too long. " : "The last run failed. ") + retry
+            } else {
+                words.problem = retry
+            }
+        } else if job.consecutive_failures > 0 {
+            words.problem = "The last failure is still recorded. Sprava will check again on the next run."
         } else if job.last_outcome == "running" {
             // A long first backup or a large document: ending it would lose the run, and the watchdog ends a stuck one.
             words.problem = "Still on its current run, longer than usual. Sprava ends a run that is stuck by itself."
@@ -156,6 +182,7 @@ enum SupportDetails {
         var parts: [String] = [job.last_outcome]
         parts.append(job.last_success.map { "last success \($0)" } ?? "no success yet")
         if job.breaker != "closed" { parts.append("breaker \(job.breaker.replacingOccurrences(of: "_", with: "-"))") }
+        if let retry = job.retry_eligible_at { parts.append("retry eligible at \(retry)") }
         if job.wedged { parts.append("wedged") }
         if job.consecutive_failures > 0 { parts.append("failures in a row \(job.consecutive_failures)") }
         if let error = job.last_error, job.consecutive_failures > 0 {

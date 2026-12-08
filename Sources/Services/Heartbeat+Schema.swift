@@ -24,7 +24,7 @@ extension Heartbeat {
     /// Members the schema lets a file leave out but never set to null; decoding alone reads both as absent.
     static let neverNull = (top: ["restarts_today", "alerts", "runtime_key", "stage_crashes", "model", "outbound_today"],
                             model: ["context_size", "variant", "errors_24h"],
-                            job: ["watchdog_exits", "median_ms", "slowest_of_twenty_ms"])
+                            job: ["watchdog_exits", "median_ms", "slowest_of_twenty_ms", "retry_eligible_at"])
 
     /// Also false for a file that repeats a member name, which one reader may take one way and another the other.
     static func hasNoMisplacedNull(_ data: Data) -> Bool {
@@ -58,7 +58,8 @@ extension Heartbeat.Job {
               ["closed", "open", "half_open"].contains(breaker), consecutive_failures >= 0,
               (expected_cadence_s ?? 1) >= 1, (watchdog_exits ?? 0) >= 0, (median_ms ?? 0) >= 0,
               (slowest_of_twenty_ms ?? 0) >= 0 else { return false }
-        guard [last_start, last_success, last_idle, breaker_opened_at, due_since].allSatisfy(Heartbeat.time) else { return false }
+        guard [last_start, last_success, last_idle, breaker_opened_at, retry_eligible_at, due_since]
+            .allSatisfy(Heartbeat.time) else { return false }
         if let e = last_error, e.code.wholeMatch(of: /^[a-z_]+$/) == nil || (e.culprit?.unicodeScalars.count ?? 0) > 200
             || ISOTime.date(e.at) == nil { return false }
         return true
@@ -82,6 +83,7 @@ extension Heartbeat.Job {
                   consecutive_failures: try c.decode(Int.self, forKey: .consecutive_failures),
                   breaker: try c.decode(String.self, forKey: .breaker),
                   breaker_opened_at: try c.decodeIfPresent(String.self, forKey: .breaker_opened_at),
+                  retry_eligible_at: try c.decodeIfPresent(String.self, forKey: .retry_eligible_at),
                   expected_cadence_s: try c.decode(Int?.self, forKey: .expected_cadence_s),
                   due_since: try c.decodeIfPresent(String.self, forKey: .due_since),
                   wedged: try c.decode(Bool.self, forKey: .wedged),

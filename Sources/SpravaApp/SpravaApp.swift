@@ -85,7 +85,10 @@ struct SpravaApp: App {
             }
         }
         // The app menu's Settings… item, ⌘,.
-        Settings { SettingsView(appearance: appearance, binderLocation: binderLocation, shelf: model, backup: backup, brains: brains, phone: phone, remote: remote) }
+        Settings {
+            SettingsView(appearance: appearance, binderLocation: binderLocation, shelf: model, health: model.health,
+                         backup: backup, brains: brains, phone: phone, remote: remote)
+        }
     }
 }
 

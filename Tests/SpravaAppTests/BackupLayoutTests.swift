@@ -12,11 +12,11 @@ import Testing
     }
 
     /// The page as each of its states lays out, at a narrow and a wide window. With a directory set, it saves what it drew.
-    func render(_ model: BackupModel, _ name: String) async throws {
+    func render(_ model: BackupModel, _ name: String, retryStatus: String? = nil) async throws {
         await model.load()
         for (size, scheme) in [(NSSize(width: 620, height: 520), ColorScheme.light), (NSSize(width: 1280, height: 720), .light),
                                (NSSize(width: 620, height: 720), .dark)] {
-            let host = NSHostingView(rootView: BackupView(model: model, rows: [])
+            let host = NSHostingView(rootView: BackupView(model: model, rows: [], retryStatus: retryStatus)
                 .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
@@ -48,7 +48,8 @@ import Testing
                                      ("second_path", .str("/invented/Second")), ("last_check", .str("2026-11-02T10:00:00Z")),
                                      ("binders", .array([.obj([("name", .str("Instrument workshop")), ("at", .str("2026-11-02T10:00:00Z"))]),
                                                          .obj([("name", .str("Garden"))]),
-                                                         .obj([("name", .str("Boat")), ("error", .str("The backup folder could not be written, so this binder has no new backup since yesterday."))])]))])), "status")
+                                                         .obj([("name", .str("Boat")), ("error", .str("The backup folder could not be written, so this binder has no new backup since yesterday."))])]))])), "status",
+                         retryStatus: "Sprava can retry automatically after 11:19:06 AM.")
     }
 
     /// The first line says how the backups stand, with the same ages as Health's dots; the closed Checks fold names
