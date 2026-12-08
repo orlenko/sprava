@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Security
 import SpravaKit
 
 /// The bundled restic, run as a subprocess with an explicit environment and no shell (docs/backup.md §10).
@@ -12,7 +13,7 @@ public struct Restic: Sendable {
     public let key: String
     public let cacheDir: URL
     public let runDir: URL
-    /// The executable digest trusted at setup. Checked again immediately before every command, because a long-lived
+    /// The executable digest trusted by setup or the signed update. Checked again immediately before every command, because a long-lived
     /// Restic value can outlive a Homebrew upgrade or another replacement of the file at this path.
     public let expectedSHA256: String?
 
@@ -46,6 +47,30 @@ public struct Restic: Sendable {
     public static func sha256(of url: URL) -> String? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A signed app update can replace its own helper. An override or Homebrew installation still needs its setup pin.
+    /// The accepted digest is scoped to this engine so changing the executable again invalidates it before launch.
+    static func digestForRun(_ binary: URL, setupPin: String, bundle: URL = Bundle.main.bundleURL,
+                             signedByAppTeam: (URL) -> Bool = verifiesHelperSignature) throws -> String {
+        guard let digest = sha256(of: binary) else { throw Failure(message: "Sprava cannot read the restic backup tool") }
+        if digest == setupPin { return digest }
+        guard bundle.pathExtension == "app",
+              binary.standardizedFileURL == bundle.appendingPathComponent("Contents/MacOS/restic").standardizedFileURL,
+              signedByAppTeam(binary) else {
+            throw Failure(message: "The backup tool changed and Sprava could not verify it. Reinstall the official Sprava app to resume backups.")
+        }
+        return digest
+    }
+
+    private static func verifiesHelperSignature(_ binary: URL) -> Bool {
+        guard let team = BackupKey.signingTeam(), !team.isEmpty else { return false }
+        let rule = "anchor apple generic and identifier \"ca.orlenko.sprava.restic\" and certificate leaf[subject.OU] = \"\(team)\""
+        var requirement: SecRequirement?
+        var code: SecStaticCode?
+        guard SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement,
+              SecStaticCodeCreateWithPath(binary as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), requirement) == errSecSuccess
     }
 
     /// How long restic may go without progress before it is stopped (§3.3: a run is never killed for taking long,

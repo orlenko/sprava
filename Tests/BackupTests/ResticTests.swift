@@ -26,6 +26,24 @@ import Testing
         return (r, base)
     }
 
+    @Test func updatedHelperRequiresBothTheBundledPathAndTheAppsSignature() throws {
+        let root = try temp("update")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = root.appendingPathComponent("Sprava.app", isDirectory: true)
+        let binary = bundle.appendingPathComponent("Contents/MacOS/restic")
+        try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let replacement = Data("invented update".utf8)
+        try replacement.write(to: binary)
+        let old = String(repeating: "0", count: 64)
+        let updated = try #require(Restic.sha256(of: binary))
+        #expect(try Restic.digestForRun(binary, setupPin: old, bundle: bundle, signedByAppTeam: { $0 == binary }) == updated)
+        #expect(throws: Restic.Failure.self) { try Restic.digestForRun(binary, setupPin: old, bundle: bundle) }
+        let external = root.appendingPathComponent("restic")
+        try replacement.write(to: external)
+        #expect(throws: Restic.Failure.self) { try Restic.digestForRun(external, setupPin: old, bundle: bundle, signedByAppTeam: { _ in true }) }
+        #expect(try Restic.digestForRun(external, setupPin: updated, bundle: bundle) == updated)
+    }
+
     // MARK: - #205: a restic run can wait forever
 
     @Test func aChildLeftHoldingResticsOutputNeverHoldsUpTheRun() throws {
