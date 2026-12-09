@@ -116,13 +116,29 @@ import Testing
 
     @Test func theAlertsCheckRecordsWhatItSawAndKeepsTheClerksLastSuccess() {
         let model = Heartbeat.Model(availability: "available", context_size: 4096)
-        let on = AlertsJob.run(authorized: { true }, model: { model }, lastModelSuccess: "2026-10-07T07:00:00Z", now: now)
+        let on = AlertsJob.run(authorization: .allowed, model: { model }, lastModelSuccess: "2026-10-07T07:00:00Z", now: now)
         #expect(on.outcome == .ok && on.alerts?.authorized == true && on.model.last_success == "2026-10-07T07:00:00Z")
-        let off = AlertsJob.run(authorized: { false }, model: { model }, lastModelSuccess: nil, now: now)
+        let off = AlertsJob.run(authorization: .denied, model: { model }, lastModelSuccess: nil, now: now)
         #expect(off.outcome == .ok && off.alerts?.authorized == false)
-        // A development run: no notification identity, recorded as skipped with alerts off.
-        let dev = AlertsJob.run(authorized: { nil }, model: { model }, lastModelSuccess: nil, now: now)
-        #expect(dev.outcome == .skipped && dev.alerts == nil)
+        let dev = AlertsJob.run(authorization: .noBundle, model: { model }, lastModelSuccess: nil, now: now)
+        #expect(dev.outcome == .idle && dev.alerts == nil)
+        let timeout = AlertsJob.run(authorization: .timedOut, model: { model }, lastModelSuccess: nil, now: now)
+        #expect(timeout.outcome == .error(code: "notification_settings_timeout", culprit: nil) && timeout.alerts == nil)
+    }
+
+    @Test(arguments: [AlertsJob.Authorization.notDetermined, .unknownStatus])
+    func permissionUnconfirmedDoesNotMakeAnHourlyAlertsCheckOverdue(_ authorization: AlertsJob.Authorization) {
+        let spec = Scheduler.specs["alerts"]!
+        let checked = now.addingTimeInterval(5 * 3600)
+        let result = AlertsJob.run(authorization: authorization, model: { .init(availability: "available") },
+                                   lastModelSuccess: nil, now: checked)
+        #expect(result.alerts == nil)
+        var record = JobRecord()
+        record.start(at: checked)
+        record.finish(result.outcome, at: checked, durationMS: 50, threshold: spec.breakerThreshold)
+        let observed = checked.addingTimeInterval(60)
+        let job = record.heartbeatJob(spec: spec, now: observed, wedged: false)
+        #expect(HealthGrade.job(job, key: spec.key, startedAt: now, lastWake: nil, now: observed) == .green)
     }
 
     @Test func theWatchdogEndsAStalledOrWedgedRuntime() {

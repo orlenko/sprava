@@ -9,19 +9,22 @@ import UserNotifications
 enum Notifier {
     static var hasBundle: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
 
-    static func authorized() -> Bool? {
-        guard hasBundle else { return nil }
+    static func authorized() -> Bool? { authorization().allowed }
+
+    static func authorization(timeout: TimeInterval = 5) -> AlertsJob.Authorization {
+        guard hasBundle else { return .noBundle }
         let semaphore = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result: Bool?
+        nonisolated(unsafe) var result: AlertsJob.Authorization = .unknownStatus
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             switch settings.authorizationStatus {
-            case .authorized, .provisional: result = true
-            case .denied: result = false
-            default: result = nil
+            case .authorized, .provisional: result = .allowed
+            case .denied: result = .denied
+            case .notDetermined: result = .notDetermined
+            default: break
             }
             semaphore.signal()
         }
-        return semaphore.wait(timeout: .now() + 5) == .success ? result : nil
+        return semaphore.wait(timeout: .now() + timeout) == .success ? result : .timedOut
     }
 
     static func post(title: String, body: String, id: String) -> Bool {

@@ -1,9 +1,12 @@
 import AppKit
 import Combine
+import os
 import ServiceManagement
 import Services
 import SpravaKit
 import SwiftUI
+
+private let healthLog = Logger(subsystem: "ca.orlenko.sprava", category: "health")
 
 /// The Health page's model (architecture 3.1, 3.3, 3.6). It reads Services' health snapshot, heartbeat included, so
 /// it can tell a dead runtime from a quiet one without talking to it.
@@ -184,7 +187,18 @@ final class HealthModel: ObservableObject {
 
     /// Restart a stopped or stuck runtime, or register one that is not registered: `launchctl kickstart -k` first,
     /// then registering again (architecture 3.3). Off the main actor; the page follows the keeper's state.
-    func restart() {
+    func restart(job requestedJob: String? = nil) {
+        let beat = try? heartbeat.get()
+        let started = ISOTime.date(beat?.started_at) ?? now
+        let wake = [lastWake, ISOTime.date(beat?.last_wake_at)].compactMap { $0 }.max()
+        let jobs = Scheduler.specs.keys.sorted().compactMap { key -> String? in
+            guard let job = beat?.jobs[key] else { return nil }
+            let grade = HealthGrade.job(job, key: key, startedAt: started, lastWake: wake, now: now)
+            return grade == .amber || grade == .red ? "\(key):\(grade)" : nil
+        }
+        let selected = requestedJob.flatMap { Scheduler.specs[$0]?.key } ?? "none"
+        let connection = connectionPresence.map { String(describing: $0) } ?? "unchecked"
+        healthLog.notice("runtime restart requested pid=\(beat?.pid ?? 0, privacy: .public) heartbeat=\(String(describing: self.beatGrade), privacy: .public) connection=\(connection, privacy: .public) selected_job=\(selected, privacy: .public) unhealthy_jobs=\(jobs.joined(separator: ","), privacy: .public)")
         Task { _ = await keeper.restart() }
     }
 }
@@ -228,7 +242,7 @@ struct HealthView: View {
                         ForEach(beat.jobs.keys.sorted(), id: \.self) { key in
                             JobLine(key: key, job: beat.jobs[key]!, beat: beat, lastWake: model.lastWake, now: model.now,
                                     restart: model.runtimeStatus == .enabled && model.beatGrade == .green && !model.starting
-                                        ? { model.restart() } : nil)
+                                        ? { model.restart(job: key) } : nil)
                         }
                     }
                     Section("Apple Intelligence") { clerkLine(beat) }

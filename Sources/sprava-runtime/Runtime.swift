@@ -333,7 +333,10 @@ final class Runtime: @unchecked Sendable {
 
     func checkAlerts() -> JobOutcome {
         let last = queue.sync { model?.last_success }
-        let (outcome, alerts, model) = AlertsJob.run(authorized: Notifier.authorized, model: ModelStatus.read,
+        // Leave part of the five-second budget for reading and recording the model status.
+        let authorization = Notifier.authorization(timeout: 4)
+        log("alerts authorization=\(authorization.rawValue)")
+        let (outcome, alerts, model) = AlertsJob.run(authorization: authorization, model: ModelStatus.read,
                                                      lastModelSuccess: last, now: Date())
         queue.async { [self] in
             self.alerts = alerts
