@@ -80,6 +80,14 @@ struct JobWords: Equatable {
     }
 
     static func retryStatus(_ job: Heartbeat.Job, now: Date) -> String? {
+        guard let timing = retryTiming(job, now: now) else { return nil }
+        if job.last_outcome == "error", job.last_error?.code == "backup_ownership_unverified" {
+            return "Sprava couldn’t verify which Mac uses this backup folder. Check that the folder is available. " + timing
+        }
+        return timing
+    }
+
+    private static func retryTiming(_ job: Heartbeat.Job, now: Date) -> String? {
         guard !job.wedged else { return nil }
         if job.last_outcome == "running", job.breaker == "half_open" || job.consecutive_failures > 0 {
             return "Automatic retry in progress."

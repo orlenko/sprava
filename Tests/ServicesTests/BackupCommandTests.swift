@@ -137,6 +137,24 @@ import Testing
             == .error(code: "backup_settings_unreadable", culprit: "backup/settings.json"))
     }
 
+    @Test func anUnreadableMarkerStopsBackupWithoutReportingAnotherMac() throws {
+        let c = commands()
+        let backup = Backup(support: c.support, key: "TEST-KEY-AAAAA-BBBBB", resticBinary: nil, uploadCheck: { _ in .uploaded })
+        let mirror = c.support.appendingPathComponent("mirror")
+        try FileManager.default.createDirectory(at: mirror, withIntermediateDirectories: true)
+        let marker = mirror.appendingPathComponent("sprava-mac.json")
+        let malformed = Data("{broken".utf8)
+        try malformed.write(to: marker)
+        var settings = Backup.Settings()
+        settings.primary = mirror.path
+        settings.mac = Backup.macMark(c.deviceID)
+        try backup.save(settings)
+        let outcome = BackupJob.run(context(c, rows: []), backup: backup) { _, _, _ in }
+        #expect(outcome == .error(code: "backup_ownership_unverified", culprit: nil))
+        #expect(backup.status(checkUpload: false).otherMac == nil)
+        #expect(try Data(contentsOf: marker) == malformed)
+    }
+
     @Test(.enabled(if: hasRestic)) func theJobRunsARequestThenWhatIsDue() throws {
         let c = commands()
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("sprava-backup-job-\(UUID().uuidString)")

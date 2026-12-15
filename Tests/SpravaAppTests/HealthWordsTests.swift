@@ -57,6 +57,19 @@ import Testing
         #expect(!failed.restartHelps && failed.problem?.hasPrefix("The last run took too long.") == true)
     }
 
+    @Test func anUnverifiedBackupShowsTheCheckAndRetryTogether() {
+        let backup = job {
+            $0.breaker = "open"
+            $0.last_outcome = "error"
+            $0.last_error = .init(at: ISOTime.string(Self.now), code: "backup_ownership_unverified", culprit: nil)
+        }
+        let words = JobWords.of(backup, key: "backup", grade: .red, now: Self.now)
+        #expect(JobWords.retryStatus(backup, now: Self.now)?.contains("verify which Mac") == true)
+        #expect(words.problem?.contains("verify which Mac") == true)
+        #expect(words.problem?.contains("try again automatically") == true)
+        #expect(!words.restartHelps)
+    }
+
     @Test func anAutomaticRetryShowsItsTimeAndThenItsProgress() {
         let deadline = Self.now.addingTimeInterval(120)
         var backup = job {
