@@ -89,9 +89,9 @@ extension Backup {
             .appendingPathComponent(folderName(forMac: macName), isDirectory: true)
     }
 
-    /// An evicted marker still owns its place in the repository. Ask for just that file before opening it,
+    /// Ask iCloud for a small repository metadata file before opening it,
     /// since a synchronous open of a placeholder can stall the backup job while iCloud is offline.
-    static func requestMarkerDownload(_ file: URL) throws -> Bool {
+    static func requestMetadataDownload(_ file: URL) throws -> Bool {
         var info = stat()
         guard lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 4096,
               info.st_flags & UInt32(SF_DATALESS) != 0,
@@ -101,7 +101,7 @@ extension Backup {
     }
 
     /// The marker in `repository`; nil when there is none. A link, a folder or anything that is not a marker throws.
-    static func readMarker(_ repository: URL, requestDownload: (URL) throws -> Bool = requestMarkerDownload) throws -> Marker? {
+    static func readMarker(_ repository: URL, requestDownload: (URL) throws -> Bool = requestMetadataDownload) throws -> Marker? {
         let unreadable = Failure(message: "the backup folder's note of which Mac writes to it cannot be read; nothing was changed")
         let file = repository.appendingPathComponent(markerName)
         let requested: Bool

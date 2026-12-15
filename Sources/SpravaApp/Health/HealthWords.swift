@@ -84,6 +84,9 @@ struct JobWords: Equatable {
         if job.last_outcome == "error", job.last_error?.code == "backup_ownership_unverified" {
             return "Sprava couldn’t verify which Mac uses this backup folder. Check that the folder is available. " + timing
         }
+        if job.last_outcome == "error", job.last_error?.code == "backup_metadata_offline" {
+            return "Sprava needs small files from iCloud to open the backup. If this persists, use Download Now in Finder for config and keys in the backup folder. " + timing
+        }
         return timing
     }
 

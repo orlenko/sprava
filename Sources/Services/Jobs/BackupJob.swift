@@ -81,6 +81,9 @@ public enum BackupJob {
         if m.failedParts.contains("ownership_check") {
             return .error(code: "backup_ownership_unverified", culprit: nil)
         }
+        if m.failedParts.contains("cloud_metadata") {
+            return .error(code: "backup_metadata_offline", culprit: nil)
+        }
         // Sprava's own state snapshot, retention and the check fail the job as a binder does (docs/backup.md §3.3).
         let culprit = "\(m.failed) failure(s)" + (m.failedParts.isEmpty ? " in binder backups" : ", including " + m.failedParts.joined(separator: ", "))
         return m.failed > 0 ? .error(code: "backup_failed", culprit: culprit) : requestOutcome

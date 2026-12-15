@@ -203,6 +203,31 @@ import Testing
         #expect(try b.settings().primary == nil)
     }
 
+    @Test func onlySmallOpeningRecordsAreRequestedBeforeScheduledBackup() throws {
+        let folder = try env().primary
+        let manager = FileManager.default
+        let id = String(repeating: "a", count: 64)
+        for directory in ["keys", "data", "index", "snapshots", "locks", "keys/unrelated"] {
+            let url = folder.appendingPathComponent(directory, isDirectory: true)
+            try manager.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try Data("invented".utf8).write(to: url.appendingPathComponent(id))
+        }
+        let config = folder.appendingPathComponent("config")
+        try Data("invented".utf8).write(to: config)
+        let record = folder.appendingPathComponent("keys/" + id)
+        try Data().write(to: folder.appendingPathComponent("keys/unrecognized"))
+        for pending in [record, config] {
+            var considered: [URL] = []
+            let waiting = try Backup.waitingForMetadata(in: folder) { file in
+                considered.append(file.resolvingSymlinksInPath())
+                return file.resolvingSymlinksInPath().path == pending.resolvingSymlinksInPath().path
+            }
+            #expect(waiting)
+            #expect(considered.map { $0.path } == [config, record].map { $0.resolvingSymlinksInPath().path })
+        }
+        #expect(try !Backup.waitingForMetadata(in: folder))
+    }
+
     @Test func aCloudMarkerIsNeverTreatedAsMissingWhileItDownloads() throws {
         let folder = try env().primary
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
