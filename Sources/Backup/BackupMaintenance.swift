@@ -16,7 +16,7 @@ extension Backup {
         public var retention = false
         public var checked = false
         /// What failed apart from the binders, by name (`backup_settings`, `backup_state`, `backup_key`, `other_mac`,
-        /// `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
+        /// `ownership_check`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
         /// run tries it again.
         public var failedParts: [String] = []
         /// Folders not backed up because they hold another binder's backup id (`SharedBackupID`); each also counts in
@@ -77,7 +77,7 @@ extension Backup {
             fail("other_mac")
             return m
         } catch {
-            fail("other_mac")
+            fail("ownership_check")
             return m
         }
         let mark = Self.macMark(deviceID)

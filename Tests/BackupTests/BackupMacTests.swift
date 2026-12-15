@@ -203,6 +203,23 @@ import Testing
         #expect(try b.settings().primary == nil)
     }
 
+    @Test func aCloudMarkerIsNeverTreatedAsMissingWhileItDownloads() throws {
+        let folder = try env().primary
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(Backup.markerName)
+        var requested: URL?
+        do {
+            _ = try Backup.readMarker(folder) { requested = $0; return true }
+            Issue.record("A pending marker must block ownership changes")
+        } catch let error as Backup.Failure {
+            #expect(error.message.contains("iCloud"))
+        }
+        #expect(requested == file)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try Backup.writeMarker(Backup.macMark("original"), into: folder, legacy: false)
+        #expect(try Backup.readMarker(folder)?.mac == Backup.macMark("original"))
+    }
+
     @Test func aMarkerThatIsNotOneIsUnreadableNeverAnotherMac() throws {
         let e = try env()
         let folder = e.base.appendingPathComponent("repo")
