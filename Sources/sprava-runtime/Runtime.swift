@@ -247,7 +247,7 @@ final class Runtime: @unchecked Sendable {
         record.start(at: now)
         records.jobs[key] = record
         scheduler.started(key, now: now)
-        watch.started(key)
+        let activity = watch.started(key)
         runGeneration[key, default: 0] += 1
         let generation = runGeneration[key]!
         let started = DispatchTime.now()
@@ -258,11 +258,11 @@ final class Runtime: @unchecked Sendable {
                 // Only this run's timer counts: a timer left from an earlier run never marks a later one.
                 guard let self, runGeneration[key] == generation, records.jobs[key]?.running == true, timeouts[key] == nil else { return }
                 timeouts[key] = Date()
-                log("job=\(key) outcome=timeout budget_s=\(Int(budget))")
+                log("job=\(key) outcome=timeout budget_s=\(Int(budget)) phase=\(activity.label)")
             }
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let outcome = body()
+            let outcome = activity.track(body)
             self?.queue.async { self?.finish(key, outcome, started: started) }
         }
     }

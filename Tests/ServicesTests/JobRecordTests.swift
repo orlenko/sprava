@@ -147,6 +147,51 @@ import Testing
 
 /// What the watchdog reads: a job counts as wedged by awake time only.
 @Suite struct WatchBoxTests {
+    @Test func aChildTaskReportsItsPhaseToTheWatchdog() {
+        let box = WatchBox(budgets: [:])
+        let run = box.started("companion")
+        let label = run.track {
+            waitFor {
+                JobActivity.during(.shelfRead) { box.phase("companion") }
+            }
+        }
+        #expect(label == "shelf_read")
+        #expect(box.phase("companion") == "other")
+    }
+
+    @Test func aTimeoutNamesOnlyTheActivePhaseOfItsOwnRun() {
+        let box = WatchBox(budgets: [:])
+        let run = box.started("capture")
+        let other = box.started("intake")
+        let context = JobContext(support: FileManager.default.temporaryDirectory, commands: nil, rows: { [] },
+                                 commandQueue: DispatchQueue(label: "test.commands"), log: { _ in })
+        run.track {
+            JobActivity.during(.shelfRead) {
+                #expect(box.phase("capture") == "shelf_read")
+                #expect(box.phase("intake") == "other")
+                other.track {
+                    context.onCommandQueue {
+                        #expect(box.phase("intake") == "command_work")
+                        #expect(box.phase("capture") == "shelf_read")
+                    }
+                    #expect(box.phase("intake") == "other")
+                }
+            }
+            struct Failed: Error {}
+            #expect(throws: Failed.self) { try JobActivity.during(.shelfSettings) { throw Failed() } }
+            #expect(box.phase("capture") == "other")
+        }
+        box.finished("capture")
+        #expect(box.phase("capture") == "finished")
+        box.started("capture")
+        run.track {
+            JobActivity.during(.commandWait) {
+                #expect(run.label == "command_wait")
+                #expect(box.phase("capture") == "other")
+            }
+        }
+    }
+
     @Test func sleepDoesNotCountTowardsAWedge() {
         final class Clock: @unchecked Sendable { let lock = NSLock(); var awake: Duration = .zero }
         let clock = Clock()
