@@ -111,8 +111,11 @@ checked yet":
 - "Backed up": the snapshot is written and every file it needs is uploaded.
 - "Waiting for iCloud": written, not yet uploaded. Shown amber after 24 hours, with the likely cause (iCloud
   Drive off, the account out of space, the Mac offline).
-- iCloud Drive's "Optimize Mac Storage" may evict older repository files to save space. That is fine: backups
-  only add files, and a restore downloads what it needs (it may then take longer).
+- iCloud Drive's "Optimize Mac Storage" may evict repository files to save space. If the ownership marker
+  is cloud-only, Sprava requests it and defers verification. After verifying ownership, scheduled maintenance
+  requests any evicted configuration and encrypted key records in the primary repository before starting
+  restic. Health shows when Sprava can retry. The archive stays eligible for eviction, and a restore
+  downloads what it needs.
 
 Offload gates need a fresh upload result after their writes. Each waits at most two minutes for iCloud; a stalled
 check leaves the offload pending and releases the backup-state lock so later work can run. Its late result is not

@@ -16,7 +16,7 @@ extension Backup {
         public var retention = false
         public var checked = false
         /// What failed apart from the binders, by name (`backup_settings`, `backup_state`, `backup_key`, `other_mac`,
-        /// `ownership_check`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
+        /// `ownership_check`, `cloud_metadata`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
         /// run tries it again.
         public var failedParts: [String] = []
         /// Folders not backed up because they hold another binder's backup id (`SharedBackupID`); each also counts in
@@ -34,6 +34,21 @@ extension Backup {
     static let daily: TimeInterval = 86_400
     static let weekly: TimeInterval = 7 * 86_400
     static let monthly: TimeInterval = 30 * 86_400
+
+    /// Every restic command opens the configuration and an encrypted key record. Request these small
+    /// files once per pass, leaving the archive unpinned. Only restic reads the encrypted records.
+    static func waitingForMetadata(in repository: URL,
+                                   request: (URL) throws -> Bool = requestMetadataDownload) throws -> Bool {
+        var pending = try request(repository.appendingPathComponent("config"))
+        let keys = repository.appendingPathComponent("keys", isDirectory: true)
+        guard SafeFile.isTrustedFolder(keys),
+              let entries = FileManager.default.enumerator(at: keys, includingPropertiesForKeys: [],
+                                                           options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles]) else { return pending }
+        for case let file as URL in entries where file.lastPathComponent.wholeMatch(of: /[0-9a-f]{64}/) != nil {
+            if try request(file) { pending = true }
+        }
+        return pending
+    }
 
     /// Runs whatever is due. No binder lock is held through a restic run, which would hold up approvals for minutes;
     /// a write that lands during a run leaves the binder due, so the next run snapshots it again (`backUp`).
@@ -54,7 +69,7 @@ extension Backup {
             fail("backup_settings")
             return m
         }
-        guard configured.primary != nil else { return m }
+        guard let primary = configured.primary else { return m }
         guard key != nil else {
             fail("backup_key")
             return m
@@ -78,6 +93,13 @@ extension Backup {
             return m
         } catch {
             fail("ownership_check")
+            return m
+        }
+        // A missing download affects every binder. Leave snapshots, retention and checks due for the
+        // next pass instead of waiting through the same restic retry loop for each one.
+        let mirror = URL(fileURLWithPath: primary, isDirectory: true)
+        guard (try? Self.waitingForMetadata(in: mirror)) == false else {
+            fail("cloud_metadata")
             return m
         }
         let mark = Self.macMark(deviceID)
