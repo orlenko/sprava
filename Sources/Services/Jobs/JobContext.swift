@@ -31,8 +31,13 @@ public struct JobContext: @unchecked Sendable {
 
     /// Runs `body` on the command queue, where every write to binders and to Sprava's record of cards happens.
     public func onCommandQueue<T>(_ body: () throws -> T) rethrows -> T {
-        if let commandQueue { return try commandQueue.sync(execute: body) }
-        return try body()
+        guard let commandQueue else { return try body() }
+        let activity = JobActivity.current
+        return try JobActivity.during(.commandWait) {
+            try commandQueue.sync {
+                try JobActivity.$current.withValue(activity) { try JobActivity.during(.commandWork, body) }
+            }
+        }
     }
 
     /// A job that writes, when there are no commands: an error when the device id is unreadable, else skipped.

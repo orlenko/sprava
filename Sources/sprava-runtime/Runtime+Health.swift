@@ -60,9 +60,10 @@ extension Runtime {
                 case .stalled:
                     log("watchdog stalled exit=\(Watchdog.exitStatus)")
                 case .wedged(let job):
+                    let phase = watch.phase(job)
                     JobRecords.recordWatchdogExit(job: job, threshold: Scheduler.specs[job]?.breakerThreshold ?? 3,
                                                   url: breakersURL)
-                    log("watchdog wedged job=\(job) exit=\(Watchdog.exitStatus)")
+                    log("watchdog wedged job=\(job) exit=\(Watchdog.exitStatus) phase=\(phase)")
                 }
                 exit(Watchdog.exitStatus)
             }
