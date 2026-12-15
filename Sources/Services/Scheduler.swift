@@ -76,7 +76,15 @@ public struct Scheduler: Sendable, Equatable {
     }
 
     public mutating func summarySent(day: String) { lastSummaryDate = day }
-    public mutating func sentinelRan(day: String) { lastSentinelDate = day }
+
+    /// Starting the summary moves its deadline to tomorrow. If today's attempt needed a fresh report,
+    /// put it back on the schedule when that report arrives. The summary's own breaker still gates the retry.
+    public mutating func sentinelRan(day: String, summary: JobRecord? = nil, now: Date = Date()) {
+        lastSentinelDate = day
+        guard let summary, !summary.running, summary.lastOutcome == "error", summary.lastErrorCode == "sentinel_stale",
+              day == CalendarDate.today(in: calendar.timeZone, now: now).description else { return }
+        nextSummary = Self.nextSummaryTime(now: now, lastSent: lastSummaryDate, calendar: calendar)
+    }
 
     /// The wall clock or the time zone changed: every deadline is due now, and the summary is due again if today's
     /// has not been sent and its time has passed in the new zone.

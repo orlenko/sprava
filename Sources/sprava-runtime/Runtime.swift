@@ -306,7 +306,7 @@ final class Runtime: @unchecked Sendable {
                                              runtimeDir: runtimeDir, idsLock: idsLock, now: Date())
         if let day {
             queue.async { [self] in
-                scheduler.sentinelRan(day: day)
+                scheduler.sentinelRan(day: day, summary: records.jobs["summary"])
                 RuntimeState.update(runtimeDir) { $0.lastSentinelDate = day }
             }
         }

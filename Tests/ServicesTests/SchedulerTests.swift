@@ -87,6 +87,26 @@ import Testing
         #expect(!s.due(now: at(8, 0, 2)).contains("sentinel"))
     }
 
+    @Test func aMissedSummaryCanRetryAfterTheDeadlineReportRecovers() {
+        let morning = at(7, 8), recovered = at(7, 10)
+        var scheduler = Scheduler(now: morning, lastSummaryDate: nil, lastSentinelDate: "2026-10-06", calendar: toronto)
+        scheduler.started("summary", now: morning)
+        var summary = JobRecord()
+        summary.start(at: morning)
+        summary.finish(.error(code: "sentinel_stale", culprit: nil), at: morning, durationMS: 1, threshold: 1)
+        #expect(!scheduler.due(now: recovered).contains("summary"))
+        scheduler.sentinelRan(day: "2026-10-07", summary: summary, now: recovered)
+        #expect(scheduler.due(now: recovered).contains("summary"))
+        let admitted = summary.mayRun(now: recovered)
+        #expect(admitted)
+
+        scheduler.started("summary", now: recovered)
+        scheduler.summarySent(day: "2026-10-07")
+        scheduler.sentinelRan(day: "2026-10-07", summary: summary, now: at(7, 11))
+        #expect(!scheduler.due(now: at(7, 11)).contains("summary"))
+        #expect(scheduler.due(now: at(8, 8)).contains("summary"))
+    }
+
     @Test func aBackupThatStopsSucceedingTurnsAmberThenRed() {
         let spec = Scheduler.specs["backup"]!
         let t0 = at(7, 9)
