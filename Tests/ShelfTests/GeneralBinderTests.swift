@@ -89,3 +89,44 @@ struct GeneralBinderTests {
         #expect { try BuiltInBinder(.improvements, support: support).ensure { improvements } } throws: { "\($0)".hasPrefix("Improvements\u{2019}s folder is missing") }
     }
 }
+
+extension GeneralBinderTests {
+    @Test(arguments: BuiltInBinder.Kind.allCases)
+    func aRemountPreservesTheFolderAndUpgradesItsLegacyRegistration(kind: BuiltInBinder.Kind) throws {
+        let root = try root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let support = root.appendingPathComponent("support")
+        let binding = BuiltInBinder(kind, support: support)
+        let original = try binding.ensure {
+            let folder = root.appendingPathComponent(kind.rawValue)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            return folder
+        }
+        let db = try StateStore.open(support.appendingPathComponent("shelf/general.sqlite"),
+                                     schema: .init(version: 1, statements: []))
+        func change(_ edit: (inout [String: Any]) -> Void) throws {
+            try db.write { t in
+                let data = try #require(try t.rows("SELECT value FROM sprava_documents WHERE key = ?", .text(kind.rawValue)).first?.first?.blob)
+                var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                edit(&fields)
+                let updated = try JSONSerialization.data(withJSONObject: fields)
+                _ = try t.execute("UPDATE sprava_documents SET value = ? WHERE key = ?", .blob(updated), .text(kind.rawValue))
+            }
+        }
+        try change { $0["device"] = -1; $0["volume"] = nil }
+        #expect(try binding.folder() == original)
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: original)
+        #expect(try binding.protects(alias))
+        #expect(try binding.ensure { Issue.record("must reuse"); return original } == original)
+        try change { fields in
+            #expect(fields["volume"] != nil)
+            fields["device"] = -2
+        }
+        #expect(try binding.folder() == original)
+        try change { $0["volume"] = UUID().uuidString }
+        #expect(throws: BuiltInBinder.Unavailable.self) { try binding.folder() }
+        try change { $0["volume"] = nil; $0["nanos"] = -1 }
+        #expect(throws: BuiltInBinder.Unavailable.self) { try binding.ensure { original } }
+    }
+}

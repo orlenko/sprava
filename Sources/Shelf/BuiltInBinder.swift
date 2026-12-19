@@ -30,25 +30,13 @@ public struct BuiltInBinder: Sendable {
         try Kind.allCases.first { try BuiltInBinder($0, support: support).protects(folder) }
     }
 
-    private struct Binding: Codable {
-        let path: String
-        let device: Int32
-        let inode: UInt64
-        let born: Int64
-        let nanos: Int64
+    private typealias Binding = BinderFolderIdentity
 
-        init(_ folder: URL) throws {
-            var info = stat()
-            guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { throw Unavailable() }
-            path = folder.path
-            device = info.st_dev; inode = info.st_ino
-            born = Int64(info.st_birthtimespec.tv_sec); nanos = Int64(info.st_birthtimespec.tv_nsec)
-        }
-
-        func matches(_ folder: URL) -> Bool {
-            guard let other = try? Binding(folder.resolvingSymlinksInPath()) else { return false }
-            return device == other.device && inode == other.inode && born == other.born && nanos == other.nanos
-        }
+    private func verified(_ binding: Binding) throws -> Binding {
+        let folder = URL(fileURLWithPath: binding.path, isDirectory: true)
+        guard let current = try? Binding(folder), current.path == binding.path,
+              binding.matches(current) else { throw Unavailable(title: kind.title) }
+        return current
     }
 
     public struct Unavailable: Error, CustomStringConvertible {
@@ -62,9 +50,11 @@ public struct BuiltInBinder: Sendable {
         let store = try StateStore.open(database, schema: Self.schema)
         return try store.write { transaction in
             if let binding = try transaction.document(Binding.self, key: kind.rawValue) {
-                let folder = URL(fileURLWithPath: binding.path, isDirectory: true)
-                guard (try? Binding(folder)) != nil, binding.matches(folder) else { throw Unavailable(title: kind.title) }
-                return folder
+                let current = try verified(binding)
+                if binding.volume == nil, current.volume != nil {
+                    try transaction.setDocument(current, key: kind.rawValue)
+                }
+                return URL(fileURLWithPath: current.path, isDirectory: true)
             }
             let folder = try create().resolvingSymlinksInPath().standardizedFileURL
             try transaction.setDocument(Binding(folder), key: kind.rawValue)
@@ -84,9 +74,7 @@ public struct BuiltInBinder: Sendable {
         let store = try StateStore.open(database, schema: Self.schema)
         return try store.read { transaction in
             guard let binding = try transaction.document(Binding.self, key: kind.rawValue) else { return nil }
-            let folder = URL(fileURLWithPath: binding.path, isDirectory: true)
-            guard (try? Binding(folder)) != nil, binding.matches(folder) else { throw Unavailable(title: kind.title) }
-            return folder
+            return URL(fileURLWithPath: try verified(binding).path, isDirectory: true)
         }
     }
 
@@ -102,7 +90,9 @@ public struct BuiltInBinder: Sendable {
         let store = try StateStore.open(database, schema: Self.schema)
         return try store.read { transaction in
             guard let binding = try transaction.document(Binding.self, key: kind.rawValue) else { return false }
-            return folder.standardizedFileURL.path == binding.path || binding.matches(folder)
+            if folder.standardizedFileURL.path == binding.path { return true }
+            guard let other = try? Binding(folder.resolvingSymlinksInPath()) else { return false }
+            return binding.matches(other)
         }
     }
 }
