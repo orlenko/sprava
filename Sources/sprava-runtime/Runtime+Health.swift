@@ -65,6 +65,7 @@ extension Runtime {
                                                   url: breakersURL)
                     log("watchdog wedged job=\(job) exit=\(Watchdog.exitStatus) phase=\(phase)")
                 }
+                ScriptActions.stopAll()
                 exit(Watchdog.exitStatus)
             }
         }
@@ -106,6 +107,7 @@ extension Runtime {
                     log("exit reason=signal_\(sig)")
                     try? records.save(breakersURL)
                 }
+                ScriptActions.stopAll()
                 exit(0)
             }
             source.resume()

@@ -9,6 +9,7 @@ import SpravaKit
 final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unchecked Sendable {
     let commands: Commands
     let queues: RequestQueues
+    let scripts: ScriptActions
     /// The same session is available to future companion jobs; never construct another owner per request.
     let companion: CompanionRuntimeRequests?
     let claude: ClaudeConversationRuntime?
@@ -22,6 +23,7 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
 
     init(commands: Commands, watch: WatchBox?, companion: CompanionRuntimeRequests?, claude: ClaudeConversationRuntime? = nil, imap: BinderIMAPRuntime? = nil, log: @escaping @Sendable (String) -> Void) {
         self.commands = commands
+        scripts = ScriptActions(commands: commands, log: log)
         queues = RequestQueues(watch: watch)
         self.companion = companion
         self.claude = claude
@@ -62,8 +64,16 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
         nonisolated(unsafe) let reply = reply
         let remote = self.remote, log = self.log
         Task {
-            // The remote door's own settings, which only the app changes: answered by the door's owner, in no queue.
-            if let remote, let object = Self.remoteSetting(request), let command = object["command"]?.stringValue {
+            // Only the signed app reaches these settings. Remote requests enter at route() below.
+            if let object = Self.appSetting(request), let command = object["command"]?.stringValue {
+                if ScriptActions.names.contains(command) {
+                    reply(JSONWriter.compact(.object(await scripts.handle(object))))
+                    return
+                }
+                guard let remote else {
+                    reply(await route(request, logged: true))
+                    return
+                }
                 let started = ContinuousClock.now
                 let answer = remote.handle(object)
                 let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
@@ -75,11 +85,11 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
         }
     }
 
-    /// A request for one of the remote door's settings commands, parsed; nil for every other request.
-    static func remoteSetting(_ request: String) -> JSONObject? {
+    /// A request for one of the app-only settings commands, parsed; nil for every other request.
+    static func appSetting(_ request: String) -> JSONObject? {
         guard request.utf8.count <= 64 * 1024, let parsed = try? JSONParser.parse(request), parsed.safety.isSafe,
               case .object(let object) = parsed.value, let command = object["command"]?.stringValue,
-              RemoteRuntime.commands.contains(command) else { return nil }
+              RemoteRuntime.commands.contains(command) || ScriptActions.names.contains(command) else { return nil }
         return object
     }
 

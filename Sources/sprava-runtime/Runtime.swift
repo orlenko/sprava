@@ -157,6 +157,7 @@ final class Runtime: @unchecked Sendable {
     // MARK: - Jobs (architecture 3.4)
 
     func schedule() {
+        if let scripts = xpc?.scripts { Task { await scripts.tick() } }
         if let imap = xpc?.imap { Task { await imap.tick() } }
         if let claude = xpc?.claude { Task { await claude.reconcileAvailability() } }
         for key in scheduler.due(now: Date(), sentinelRunning: records.jobs["sentinel"]?.running == true) {
