@@ -28,7 +28,7 @@ final class RuntimeClient {
     /// Commands that only read when sent with no fields (`binder_settings` with fields saves). A read that fails to
     /// reach the runtime is sent once more on a new connection: the first may have been made before the runtime was
     /// there, or kept from a runtime since restarted.
-    static let reads: Set<String> = ["ping", "unfiled", "readings", "binder_settings", "proposals", "history",
+    static let reads: Set<String> = ["ping", "script_actions", "unfiled", "readings", "binder_settings", "proposals", "history",
                                      "list_clients", "backup_status", "claude_status", "claude_binder", "chat_latest", "chat_history", "chat_background", "imap_status",
                                      "companion_status", "companion_devices", "companion_binder_status", "remote_status"]
 

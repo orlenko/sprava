@@ -36,6 +36,7 @@ struct BinderSettingsPage: View {
                 Section("Assistant") { ConversationSettings(model: conversation) }
             }
             if writable { EmailIntakeSection(folder: folder, expanded: true) }
+            if writable { ScriptActionsSection(folder: folder, client: actions.client).id(folder) }
             if writable { ShowOnPhoneSection(folder: folder) }
             Section("About this binder") {
                 VStack(alignment: .leading, spacing: 10) {
