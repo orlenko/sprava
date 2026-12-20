@@ -68,6 +68,9 @@ public enum BackupJob {
         if m.snapshots > 0 || m.failed > 0 || m.retention || m.checked {
             context.log("backup snapshots=\(m.snapshots) unchanged=\(m.unchanged) failed=\(m.failed) failed_parts=\(m.failedParts.joined(separator: ",")) state=\(m.stateSnapshot) retention=\(m.retention) checked=\(m.checked)")
         }
+        if !m.maintenanceErrors.isEmpty {
+            context.log("backup maintenance " + m.maintenanceErrors.joined(separator: " "))
+        }
         // On a thread of its own, never awaited here, so a stalled iCloud never holds up this job or the next
         // (`BackupUploadCheck`). Its time is when the walk began.
         if let primary = try? backup.settings().primary {
@@ -84,8 +87,12 @@ public enum BackupJob {
         if m.failedParts.contains("cloud_metadata") {
             return .error(code: "backup_metadata_offline", culprit: nil)
         }
+        if m.failed == 1, m.failedParts == ["cloud_maintenance"], requestOutcome == .ok {
+            return .error(code: "backup_maintenance_offline", culprit: nil)
+        }
         // Sprava's own state snapshot, retention and the check fail the job as a binder does (docs/backup.md §3.3).
         let culprit = "\(m.failed) failure(s)" + (m.failedParts.isEmpty ? " in binder backups" : ", including " + m.failedParts.joined(separator: ", "))
-        return m.failed > 0 ? .error(code: "backup_failed", culprit: culprit) : requestOutcome
+        let details = m.maintenanceErrors.isEmpty ? "" : " (" + m.maintenanceErrors.joined(separator: ", ") + ")"
+        return m.failed > 0 ? .error(code: "backup_failed", culprit: culprit + details) : requestOutcome
     }
 }

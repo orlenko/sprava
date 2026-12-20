@@ -19,6 +19,11 @@ public struct Restic: Sendable {
 
     public struct Failure: Error, CustomStringConvertible {
         public let message: String
+        /// Only these fixed labels can reach maintenance logs. Never copy stderr, even a single line.
+        enum Reason: String {
+            case denied, full, missing, busy, key, timeout, stalled, offline, damaged, failed
+        }
+        var reason: Reason = .failed
         public var description: String { message }
     }
 
@@ -167,10 +172,10 @@ public struct Restic: Sendable {
         let status: Int32
         switch ending {
         case .exited(let code): status = code
-        case .stopped(.timedOut): throw Failure(message: "restic \(command) took longer than \(Int(timeout ?? 0)) seconds and was stopped")
+        case .stopped(.timedOut): throw Failure(message: "restic \(command) took longer than \(Int(timeout ?? 0)) seconds and was stopped", reason: .timeout)
         case .stopped(.stalled):
             let span = stall ?? 0
-            throw Failure(message: "restic \(command) made no progress for \(span >= 60 ? "\(Int(span / 60)) minutes" : "\(Int(span)) seconds") and was stopped")
+            throw Failure(message: "restic \(command) made no progress for \(span >= 60 ? "\(Int(span / 60)) minutes" : "\(Int(span)) seconds") and was stopped", reason: .stalled)
         case .stopped(.failedWrite): throw Failure(message: "restic \(command)'s output could not be written, and restic was stopped")
         }
         var stderr = Data()
@@ -194,16 +199,25 @@ public struct Restic: Sendable {
             // job logs, so keep only a known category and exit status, never restic's quoted context.
             let diagnostic = o.stderr.lowercased()
             let reason: String
+            let code: Failure.Reason
             switch o.status {
-            case 10: reason = "the repository is missing or unavailable"
-            case 11: reason = "the repository is busy"
-            case 12: reason = "the key does not open the repository"
+            case 10: reason = "the repository is missing or unavailable"; code = .missing
+            case 11: reason = "the repository is busy"; code = .busy
+            case 12: reason = "the key does not open the repository"; code = .key
             default:
-                if diagnostic.contains("permission denied") { reason = "access was denied" }
-                else if diagnostic.contains("no space left") { reason = "the destination has no free space" }
-                else { reason = "the operation failed" }
+                if diagnostic.contains("permission denied") || diagnostic.contains("operation not permitted") {
+                    reason = "access was denied"; code = .denied
+                } else if diagnostic.contains("no space left") {
+                    reason = "the destination has no free space"; code = .full
+                } else if diagnostic.contains("resource deadlock avoided") || diagnostic.contains("not downloaded") {
+                    reason = "a file is unavailable locally"; code = .offline
+                } else if diagnostic.contains("timed out") {
+                    reason = "a request timed out"; code = .timeout
+                } else if diagnostic.contains("invalid data returned") || diagnostic.contains("repository contains errors") {
+                    reason = "the repository did not pass verification"; code = .damaged
+                } else { reason = "the operation failed"; code = .failed }
             }
-            throw Failure(message: "restic \(args.first ?? ""): \(reason) (exit \(o.status))")
+            throw Failure(message: "restic \(args.first ?? ""): \(reason) (exit \(o.status))", reason: code)
         }
         return o
     }

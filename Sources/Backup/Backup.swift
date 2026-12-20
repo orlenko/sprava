@@ -27,6 +27,9 @@ public struct Backup: Sendable {
     /// as a crash would leave it, and run the operation again from that image.
     var atStep: (@Sendable (String) -> Void)?
 
+    /// Separate from opening a repository for hourly snapshots. Tests simulate delayed cloud downloads.
+    var maintenancePending: @Sendable (URL, URL) throws -> Bool = { try prepareMaintenance(in: $0, cache: $1) }
+
     func step(_ name: String) { atStep?(name) }
 
     public init(support: URL, key: String? = BackupKey.load(), resticBinary: URL? = Restic.locate(),
