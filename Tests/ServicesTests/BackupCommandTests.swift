@@ -155,6 +155,17 @@ import Testing
         #expect(try Data(contentsOf: marker) == malformed)
     }
 
+    @Test(.enabled(if: hasRestic)) func cloudMaintenanceGivesHealthItsOwnRetryReason() throws {
+        let c = commands()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("sprava-test-remote-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        var b = Backup(support: c.support, key: "TEST-KEY-AAAAA-BBBBB", uploadCheck: { _ in .uploaded })
+        try b.setUp(primary: base.appendingPathComponent("mirror"), iCloudKeychain: false, deviceID: c.deviceID)
+        b.maintenancePending = { _, _ in true }
+        let outcome = BackupJob.run(context(c, rows: []), backup: b, now: now) { _, _, _ in }
+        #expect(outcome == .error(code: "backup_maintenance_offline", culprit: nil))
+    }
+
     @Test(.enabled(if: hasRestic)) func theJobRunsARequestThenWhatIsDue() throws {
         let c = commands()
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("sprava-backup-job-\(UUID().uuidString)")

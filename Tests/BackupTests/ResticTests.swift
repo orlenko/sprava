@@ -289,6 +289,9 @@ import Testing
             Issue.record("the failing command succeeded")
         } catch let failure as Restic.Failure {
             #expect(failure.message.contains("access was denied"))
+            var report = Backup.Maintenance()
+            report.record("check", error: failure)
+            #expect(report.maintenanceErrors == ["check=denied"])
             #expect(!failure.message.contains("Invented Private Binder"))
             #expect(!failure.message.contains("private-paper.pdf"))
         }

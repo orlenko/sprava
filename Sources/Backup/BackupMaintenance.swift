@@ -16,9 +16,16 @@ extension Backup {
         public var retention = false
         public var checked = false
         /// What failed apart from the binders, by name (`backup_settings`, `backup_state`, `backup_key`, `other_mac`,
-        /// `ownership_check`, `cloud_metadata`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
+        /// `ownership_check`, `cloud_metadata`, `cloud_maintenance`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
         /// run tries it again.
         public var failedParts: [String] = []
+        public private(set) var maintenanceErrors: [String] = []
+
+        mutating func record(_ stage: String, error: Error) {
+            let code = (error as? Restic.Failure)?.reason.rawValue ?? "unavailable"
+            maintenanceErrors.append(stage + "=" + code)
+        }
+
         /// Folders not backed up because they hold another binder's backup id (`SharedBackupID`); each also counts in
         /// `failed`.
         public var sharedBackupIDs: [String] = []
@@ -143,21 +150,35 @@ extension Backup {
         if due(\.stateSnapshotAt, Self.daily) {
             if (try? backUpState(now: now)) != nil { m.stateSnapshot = true } else { fail("state_snapshot") }
         }
-        if due(\.lastForget, Self.weekly) {
-            if (try? applyRetention(now: now)) != nil { m.retention = true } else { fail("retention") }
+        let retentionDue = due(\.lastForget, Self.weekly)
+        var primaryDue = due(\.lastCheck, Self.weekly)
+        // Snapshot work above can succeed even when older packs are cloud-only. Never mark a deferred
+        // retention or verification as complete. Keep the independent second check on its own schedule.
+        if (retentionDue || primaryDue) && (try? maintenancePending(mirror, dir.appendingPathComponent("cache"))) != false {
+            fail("cloud_maintenance")
+            primaryDue = false
+        } else if retentionDue {
+            do {
+                try applyRetention(now: now)
+                m.retention = true
+            } catch {
+                fail("retention")
+                m.record("retention", error: error)
+            }
         }
         // Each repository keeps its own dates, so a second backup that is away stays due while the mirror's check
         // still counts.
-        let primaryDue = due(\.lastCheck, Self.weekly)
         let secondDue = configured.second != nil && due(\.lastSecondCheck, Self.weekly)
         if primaryDue || secondDue {
             let primaryReadData = primaryDue && due(\.lastReadData, Self.monthly)
             let secondReadData = secondDue && due(\.lastSecondReadData, Self.monthly)
-            if (try? check(readPrimaryData: primaryReadData, readSecondData: secondReadData,
-                           primary: primaryDue, second: secondDue, now: now)) != nil {
+            do {
+                try check(readPrimaryData: primaryReadData, readSecondData: secondReadData,
+                          primary: primaryDue, second: secondDue, now: now)
                 m.checked = true
-            } else {
+            } catch {
                 fail("check")
+                m.record("check", error: error)
             }
         }
         return m
