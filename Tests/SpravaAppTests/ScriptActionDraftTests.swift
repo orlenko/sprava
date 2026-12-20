@@ -19,6 +19,14 @@ struct ScriptActionDraftTests {
         #expect(draft.settings.dailyMinute == nil)
     }
 
+    @Test func mondayDraftNeedsNoScriptOrArguments() {
+        var draft = ScriptDraft(monday: true)
+        draft.board = " 1234 "
+        #expect(draft.settings.mondayBoard == "1234")
+        #expect(draft.settings.script.isEmpty && draft.settings.arguments.isEmpty)
+        #expect(draft.settings.dailyMinute == nil)
+    }
+
     @MainActor @Test func onlyTheListCanRetryAfterConnectionLoss() {
         for name in ScriptActions.names {
             let request = JSONObject([("command", .str(name)), ("binder", .str("/example"))])

@@ -124,12 +124,23 @@ drops the original message and keeps its own `.env` and `state.json`, all of whi
 
 ### 4.2 monday.com (built in)
 
-Reads one account's chosen boards through monday.com's GraphQL API with a personal API token from the
-Keychain. Each new update (a comment on an item), and each status change when asked for, becomes one intake
-file: the text as Markdown plus a small JSON of facts (board, item, author, time), with `obtained.channel:
-service`, `obtained.from` the update's author, and the integration id. A cursor per board avoids re-reading.
-Polling every few minutes stays well inside the API's rate limits. To verify before building: the exact
-queries for updates and activity since a cursor, and the token's scopes.
+In a writable binder, open Settings → Scripts and Monday.com → Manage Actions → Add Monday.com.
+Enter the numeric board ID (after `/boards/` in the board URL) and a personal API token that can read
+that board and its updates. Save, then choose Run Now. Enable Run daily for a scheduled import on
+this Mac. The action’s history shows the outcome. Removing the action removes its saved token and
+history and leaves imported files in place.
+
+The runtime reads [board updates](https://developer.monday.com/api-reference/reference/updates) through
+the Monday.com API. The first run imports the latest 25 top-level updates. Later runs page back to the
+last imported update. Each update becomes a Markdown file in `intake/` with the board, item and update IDs,
+author, timestamp and plain text. The importer leaves replies, attachments and status changes on Monday.com.
+It never posts to a board.
+
+The board setting, import position and schedule belong to this Mac. The token stays in the Mac’s Keychain.
+Sprava sends the token and the board query to the Monday.com API directly and refuses redirects. No binder
+text goes to Monday.com. Partial responses, an inaccessible board, a missing previous update, or more than
+40 pages of backlog stop the import without advancing the position. In that case, check for missed updates
+on the board before starting a new import. A conflicting intake file is never overwritten.
 
 ### 4.3 A watched folder (built in, later)
 

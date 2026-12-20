@@ -9,8 +9,8 @@ struct ScriptActionsSection: View {
     @State private var showing = false
 
     var body: some View {
-        Section("Scripts") {
-            Button("Manage Script Actions…") { showing = true }
+        Section("Scripts and Monday.com") {
+            Button("Manage Actions…") { showing = true }
                 .sheet(isPresented: $showing) { ScriptList(folder: folder, client: client) }
         }
     }
@@ -28,8 +28,8 @@ private struct ScriptList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Script Actions").font(.title2.bold())
-            Text("Run scripts from this binder’s folder on this Mac. Daily runs catch up the same day when the Mac wakes. Each run can take up to one hour.")
+            Text("Binder Actions").font(.title2.bold())
+            Text("Run scripts or import Monday.com updates on this Mac. Daily runs catch up the same day when the Mac wakes. Each run can take up to one hour.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List(actions) { action in
                 row(action).padding(.vertical, 6)
@@ -37,12 +37,13 @@ private struct ScriptList: View {
             .overlay {
                 if actions.isEmpty && !busy && errorText == nil {
                     ContentUnavailableView("No actions yet", systemImage: "terminal",
-                                           description: Text("Add a script to run it by name or on a schedule."))
+                                           description: Text("Add an action to run it by name or on a schedule."))
                 }
             }
             if let errorText { Text(errorText).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
-                Button("Add Action…") { editor = ScriptDraft() }.disabled(busy)
+                Button("Add Script…") { editor = ScriptDraft() }.disabled(busy)
+                Button("Add Monday.com…") { editor = ScriptDraft(monday: true) }.disabled(busy)
                 Spacer()
                 Button("Refresh") { Task { await send("script_actions") } }.disabled(busy)
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -50,8 +51,8 @@ private struct ScriptList: View {
         }
         .padding(20).frame(width: 600, height: 460)
         .sheet(item: $editor) { draft in
-            ScriptEditor(folder: folder, draft: draft) { settings in
-                await send("script_action_save", id: draft.actionID, settings: settings)
+            ScriptEditor(folder: folder, draft: draft) { settings, token in
+                await send("script_action_save", id: draft.actionID, settings: settings, token: token)
                 return errorText
             }
         }
@@ -60,7 +61,9 @@ private struct ScriptList: View {
         ), presenting: removing) { action in
             Button("Remove", role: .destructive) { Task { await send("script_action_remove", id: action.id) } }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("The script file stays in the binder.") }
+        } message: { action in
+            Text(action.settings.mondayBoard == nil ? "The script file stays in the binder." : "The saved token will be removed. Imported files stay in the binder.")
+        }
         .task {
             await send("script_actions")
             while !Task.isCancelled {
@@ -82,7 +85,11 @@ private struct ScriptList: View {
                 Button("Remove…") { removing = action }
             }
             .buttonStyle(.borderless).disabled(busy || action.running)
-            Text(action.settings.script).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            if let board = action.settings.mondayBoard {
+                Text("Monday.com · Board \(board)").foregroundStyle(.secondary)
+            } else {
+                Text(action.settings.script).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }
             if let minute = action.settings.dailyMinute {
                 Text("Daily at \(ScriptDraft.clock(minute).formatted(date: .omitted, time: .shortened))")
             } else {
@@ -104,13 +111,14 @@ private struct ScriptList: View {
         }
     }
 
-    private func send(_ command: String, id: UUID? = nil, settings: ScriptAction.Settings? = nil) async {
+    private func send(_ command: String, id: UUID? = nil, settings: ScriptAction.Settings? = nil, token: String = "") async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
             var fields: [(String, JSONValue)] = []
             if let id { fields.append(("id", .str(id.uuidString))) }
+            if !token.isEmpty { fields.append(("token", .str(token))) }
             if let settings {
                 fields.append(("settings", .str(String(decoding: try JSONEncoder().encode(settings), as: UTF8.self))))
             }
@@ -129,13 +137,17 @@ struct ScriptDraft: Identifiable {
     var name: String
     var script: String
     var arguments: String
+    let monday: Bool
+    var board: String
     var daily: Bool
     var time: Date
 
-    init(_ action: ScriptAction? = nil) {
+    init(_ action: ScriptAction? = nil, monday: Bool = false) {
         actionID = action?.id
         let settings = action?.settings ?? ScriptAction.Settings()
-        name = settings.name
+        self.monday = monday || settings.mondayBoard != nil
+        board = settings.mondayBoard ?? ""
+        name = monday ? "Monday.com updates" : settings.name
         script = settings.script
         arguments = settings.arguments.joined(separator: "\n")
         daily = settings.dailyMinute != nil
@@ -150,6 +162,7 @@ struct ScriptDraft: Identifiable {
     var settings: ScriptAction.Settings {
         var value = ScriptAction.Settings()
         value.name = name
+        if monday { value.mondayBoard = board.trimmingCharacters(in: .whitespacesAndNewlines) }
         value.script = script
         value.arguments = arguments.split(whereSeparator: \.isNewline).map(String.init)
         if daily { value.dailyMinute = Calendar.current.component(.hour, from: time) * 60 + Calendar.current.component(.minute, from: time) }
@@ -160,30 +173,42 @@ struct ScriptDraft: Identifiable {
 private struct ScriptEditor: View {
     let folder: URL
     @State var draft: ScriptDraft
-    let save: (ScriptAction.Settings) async -> String?
+    let save: (ScriptAction.Settings, String) async -> String?
+    @State private var token = ""
     @Environment(\.dismiss) private var dismiss
     @State private var errorText: String?
     @State private var saving = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(draft.actionID == nil ? "Add Script Action" : "Edit Script Action").font(.title2.bold())
+            Text(draft.monday ? "Monday.com Updates" : (draft.actionID == nil ? "Add Script Action" : "Edit Script Action"))
+                .font(.title2.bold())
             Form {
                 TextField("Name", text: $draft.name)
-                HStack {
-                    TextField("Script", text: $draft.script, prompt: Text("scripts/report.py"))
-                    Button("Choose…", action: choose)
+                if draft.monday {
+                    TextField("Board ID", text: $draft.board, prompt: Text("Number after /boards/ in the URL"))
+                        .disabled(draft.actionID != nil)
+                    SecureField("API token", text: $token, prompt: Text(draft.actionID == nil ? "Personal API token" : "Leave blank to keep current token"))
+                    Text("Sprava stores this token in this Mac’s Keychain and uses it only to read Monday.com.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    HStack {
+                        TextField("Script", text: $draft.script, prompt: Text("scripts/report.py"))
+                        Button("Choose…", action: choose)
+                    }
+                    LabeledContent("Arguments") {
+                        TextEditor(text: $draft.arguments).font(.body.monospaced()).frame(height: 70)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
+                    }
+                    Text("One literal argument per line. Use . for the binder folder. Leave out passwords and keys.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-                LabeledContent("Arguments") {
-                    TextEditor(text: $draft.arguments).font(.body.monospaced()).frame(height: 70)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
-                }
-                Text("One literal argument per line. Use . for the binder folder. Leave out passwords and keys.")
-                    .font(.callout).foregroundStyle(.secondary)
                 Toggle("Run daily", isOn: $draft.daily)
                 if draft.daily { DatePicker("Local time", selection: $draft.time, displayedComponents: .hourAndMinute) }
             }
-            Text("Save only scripts you trust. They run with your permissions. If the script changes, review it and save again before it can run.")
+            Text(draft.monday
+                 ? "The first run imports the latest 25 updates as Markdown in intake. Later runs import new updates. Replies and attachments stay on Monday.com."
+                 : "Save only scripts you trust. They run with your permissions. If the script changes, review it and save again before it can run.")
                 .fixedSize(horizontal: false, vertical: true)
             if let errorText { Text(errorText).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
@@ -192,11 +217,11 @@ private struct ScriptEditor: View {
                 Button("Save") {
                     saving = true
                     Task {
-                        errorText = await save(draft.settings)
+                        errorText = await save(draft.settings, token)
                         saving = false
                         if errorText == nil { dismiss() }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(draft.name.isEmpty || draft.script.isEmpty)
+                }.keyboardShortcut(.defaultAction).disabled(draft.name.isEmpty || (draft.monday ? draft.board.isEmpty || (draft.actionID == nil && token.isEmpty) : draft.script.isEmpty))
             }
         }
         .padding(20).frame(width: 500).disabled(saving).interactiveDismissDisabled(saving)

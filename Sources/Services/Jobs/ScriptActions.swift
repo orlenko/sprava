@@ -12,6 +12,7 @@ public struct ScriptAction: Codable, Identifiable, Sendable, Equatable {
         public var script = ""
         public var arguments: [String] = []
         public var dailyMinute: Int?
+        public var mondayBoard: String?
         public init() {}
     }
 
@@ -58,6 +59,8 @@ public actor ScriptActions {
         let digest: Data
         var action: ScriptAction
         var throughDay: String?
+        var mondayCursor: String?
+        var mondayKey: UUID?
 
         func belongs(to current: BinderFolderIdentity, device: String) -> Bool {
             deviceID == device && folder.path == current.path && folder.matches(current)
@@ -67,20 +70,22 @@ public actor ScriptActions {
     private let commands: Commands
     private let log: @Sendable (String) -> Void
     private let runner: ScriptRunner
+    private let monday: MondayIntake?
     private let enqueue: @Sendable (@escaping @Sendable () -> Void) -> Void
     private var database: StateStore?
     private var entries: [Entry] = []
     private var dirty = false
 
-    public init(commands: Commands, log: @escaping @Sendable (String) -> Void) {
-        self.init(commands: commands, runner: .shared, log: log)
+    public init(commands: Commands, mondayWriter: DispatchQueue? = nil, log: @escaping @Sendable (String) -> Void) {
+        self.init(commands: commands, runner: .shared, monday: mondayWriter.map { .live(writer: $0) }, log: log)
     }
 
-    init(commands: Commands, runner: ScriptRunner, log: @escaping @Sendable (String) -> Void = { _ in },
+    init(commands: Commands, runner: ScriptRunner, monday: MondayIntake? = nil, log: @escaping @Sendable (String) -> Void = { _ in },
          enqueue: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.global(qos: .utility).async(execute: $0) }) {
         self.commands = commands
         self.log = log
         self.runner = runner
+        self.monday = monday
         self.enqueue = enqueue
     }
 
@@ -91,7 +96,7 @@ public actor ScriptActions {
             entries = try db.read { try $0.document([Entry].self, key: "actions") ?? [] }
             database = db
             for i in entries.indices where entries[i].action.running {
-                entries[i].action.history[0].result = "Sprava restarted. Check the script’s work before running again."
+                entries[i].action.history[0].result = "Sprava restarted. Check the result before running again."
                 dirty = true
             }
         }
@@ -137,11 +142,35 @@ public actor ScriptActions {
                 && entries[$0].action.settings.name.caseInsensitiveCompare(settings.name) == .orderedSame
         }) else { throw Commands.Failure(message: "Choose a different name. This binder already has that action.") }
         try Self.check(folder, commands: commands)
-        let hash = try Self.digest(settings.script, in: folder)
+        let previous = index.map { entries[$0] }
+        if let previous, previous.action.settings.mondayBoard != settings.mondayBoard {
+            throw Commands.Failure(message: "Add a new action for a different board.")
+        }
+        if let board = settings.mondayBoard {
+            guard monday != nil, MondayIntake.validID(board), settings.script.isEmpty, settings.arguments.isEmpty else {
+                throw Commands.Failure(message: "Enter the numeric board ID in the installed Sprava app.")
+            }
+            guard !entries.indices.contains(where: {
+                $0 != index && entries[$0].belongs(to: identity, device: commands.deviceID)
+                    && entries[$0].action.settings.mondayBoard == board
+            }) else { throw Commands.Failure(message: "This binder already imports that board.") }
+        }
+        let hash = settings.mondayBoard == nil ? try Self.digest(settings.script, in: folder) : Data()
         var action = index.map { entries[$0].action } ?? ScriptAction(id: UUID(), settings: settings)
         action.settings = settings
         var entry = Entry(folder: identity, deviceID: commands.deviceID, digest: hash, action: action,
-                          throughDay: index.flatMap { entries[$0].throughDay })
+                          throughDay: previous?.throughDay, mondayCursor: previous?.mondayCursor, mondayKey: previous?.mondayKey)
+        if settings.mondayBoard != nil, let monday {
+            if let token = request["token"]?.stringValue, !token.isEmpty {
+                // Stage a new item. A failed database commit must leave the previous credential usable.
+                let key = UUID()
+                guard MondayIntake.validToken(token), monday.write(key, token) else {
+                    throw Commands.Failure(message: "Could not store this token. Check the token and unlock Keychain.")
+                }
+                entry.mondayKey = key
+            }
+            guard entry.mondayKey != nil else { throw Commands.Failure(message: "Enter a Monday.com API token.") }
+        }
         // A newly enabled time that already passed starts tomorrow, without an immediate surprise run.
         let clock = Scheduler.ScriptClock(now)
         if clock.due(settings.dailyMinute, throughDay: entry.throughDay) {
@@ -149,7 +178,11 @@ public actor ScriptActions {
         }
         var next = entries
         if let index { next[index] = entry } else { next.append(entry) }
-        try save(next)
+        do { try save(next) } catch {
+            if let key = entry.mondayKey, key != previous?.mondayKey { _ = monday?.write(key, nil) }
+            throw error
+        }
+        if let key = previous?.mondayKey, key != entry.mondayKey { _ = monday?.write(key, nil) }
     }
 
     public static let names: Set<String> = ["script_actions", "script_action_save", "script_action_remove", "script_action_run"]
@@ -176,8 +209,11 @@ public actor ScriptActions {
                 guard let index else { throw Commands.Failure(message: "Choose an action first.") }
                 if name == "script_action_remove" {
                     var next = entries
-                    next.remove(at: index)
+                    let removed = next.remove(at: index)
                     try save(next)
+                    if let key = removed.mondayKey, monday?.write(key, nil) != true {
+                        throw Commands.Failure(message: "Action removed. Remove its remaining Sprava Monday.com token in Keychain Access.")
+                    }
                 } else {
                     try start(index, scheduled: false, now: now)
                 }
@@ -210,7 +246,7 @@ public actor ScriptActions {
 
     private func start(_ i: Int, scheduled: Bool, now: Date) throws {
         guard !busy(entries[i].folder.path) else {
-            throw Commands.Failure(message: "Another script is running in this binder. Wait for it to finish.")
+            throw Commands.Failure(message: "Another action is running in this binder. Wait for it to finish.")
         }
         let run = ScriptAction.Run(id: UUID(), started: now, scheduled: scheduled)
         var next = entries
@@ -218,12 +254,31 @@ public actor ScriptActions {
         if scheduled { next[i].throughDay = CalendarDate.today(now: now).description }
         try save(next)
         let entry = entries[i]
-        enqueue { [commands, runner] in
+        enqueue { [commands, runner, monday] in
             let folder = URL(fileURLWithPath: entry.folder.path, isDirectory: true)
+            let ready: @Sendable () -> Bool = {
+                guard let identity = try? BinderFolderIdentity(folder) else { return false }
+                return entry.belongs(to: identity, device: commands.deviceID) && (try? Self.check(folder, commands: commands)) != nil
+            }
+            if let board = entry.action.settings.mondayBoard {
+                Task {
+                    do {
+                        guard ready() else { throw MondayIntake.Problem.publish }
+                        guard let key = entry.mondayKey, let monday else { throw MondayIntake.Problem.credential }
+                        let batch = try await monday.load(board: board, action: key, after: entry.mondayCursor)
+                        try await monday.publish(batch, folder: folder, ready: ready)
+                        let count = batch.files.count
+                        let text = count == 0 ? "No new updates" : "Imported \(count) update\(count == 1 ? "" : "s") into intake"
+                        await self.finish(run.id, result: text, cursor: batch.cursor)
+                    } catch {
+                        let problem = (error as? MondayIntake.Problem) ?? .network
+                        await self.finish(run.id, result: problem.rawValue)
+                    }
+                }
+                return
+            }
             let result = runner.run(entry.action.settings, in: folder) {
-                guard let identity = try? BinderFolderIdentity(folder),
-                      entry.belongs(to: identity, device: commands.deviceID),
-                      (try? Self.check(folder, commands: commands)) != nil else {
+                guard ready() else {
                     return "Skipped. Check that the original binder is on the shelf and writable here."
                 }
                 guard (try? Self.digest(entry.action.settings.script, in: folder)) == entry.digest else {
@@ -235,8 +290,9 @@ public actor ScriptActions {
         }
     }
 
-    private func finish(_ id: UUID, result: String) {
+    private func finish(_ id: UUID, result: String, cursor: String? = nil) {
         guard let i = entries.firstIndex(where: { $0.action.history.first?.id == id }) else { return }
+        if let cursor { entries[i].mondayCursor = cursor }
         entries[i].action.history[0].finished = Date()
         entries[i].action.history[0].result = result
         dirty = true
