@@ -21,10 +21,11 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
     /// The remote door (docs/remote.md), set once before the listener starts; its settings are the app's to change.
     var remote: RemoteRuntime?
 
-    init(commands: Commands, watch: WatchBox?, companion: CompanionRuntimeRequests?, claude: ClaudeConversationRuntime? = nil, imap: BinderIMAPRuntime? = nil, log: @escaping @Sendable (String) -> Void) {
+    init(commands: Commands, watch: WatchBox?, development: Bool, companion: CompanionRuntimeRequests?, claude: ClaudeConversationRuntime? = nil, imap: BinderIMAPRuntime? = nil, log: @escaping @Sendable (String) -> Void) {
         self.commands = commands
-        scripts = ScriptActions(commands: commands, log: log)
-        queues = RequestQueues(watch: watch)
+        let queues = RequestQueues(watch: watch)
+        self.queues = queues
+        scripts = ScriptActions(commands: commands, mondayWriter: development ? nil : queues.commands, log: log)
         self.companion = companion
         self.claude = claude
         self.imap = imap

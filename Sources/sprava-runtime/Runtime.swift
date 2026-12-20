@@ -112,7 +112,7 @@ final class Runtime: @unchecked Sendable {
             let imap: BinderIMAPRuntime?
             do { imap = development ? nil : try BinderIMAPRuntime(support: support, log: { [weak self] in self?.log($0) }) }
             catch { imap = nil; log("imap_state_unavailable") }
-            let service = XPCService(commands: commands, watch: watch, companion: companion, claude: claude, imap: imap) { [weak self] line in self?.log(line) }
+            let service = XPCService(commands: commands, watch: watch, development: development, companion: companion, claude: claude, imap: imap) { [weak self] line in self?.log(line) }
             claude?.todoWriter.attach(commands: commands, queue: service.queue)
             // The remote door: off until the person turns it on in Settings, then a listener on the loopback address
             // whose requests take the routing the app's do (docs/remote.md section 2).
