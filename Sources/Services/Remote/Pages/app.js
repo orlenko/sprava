@@ -597,12 +597,15 @@ function inline(text) {
         if (writable.length) {
             const typed = newTodos.get('*') || {};
             const kept = typed.binder || lastBinder();
-            const chosen = writable.find((binder) => binder.id === kept) || writable.find((binder) => fold(binder.name) === 'general') || writable[0];
+            const chosen = writable.find((binder) => binder.id === kept) || writable.find((binder) => binder.id === state.general) || writable[0];
             const option = (value, words, selected) => h('option', { value, selected, text: words });
             const priority = h('select', { 'aria-label': 'Priority' }, ['normal', 'high', 'low'].map((word) => option(word, word, (typed.priority || 'normal') === word)));
             const offered = placeChoices(places, typed.context);
             const place = offered.length ? h('select', { 'aria-label': 'Place' }, option('', 'anywhere', !typed.context), offered.map((word) => option(word, word, typed.context === word))) : null;
-            const binder = h('select', { 'aria-label': 'Binder' }, writable.map((one) => option(one.id, one.name, one.id === chosen.id)));
+            const binder = h('select', { 'aria-label': 'Binder' }, writable.map((one) => {
+                const shared = writable.some((other) => other.id !== one.id && fold(other.name) === fold(one.name));
+                return option(one.id, shared ? one.name + ' (' + one.id + ')' : one.name, one.id === chosen.id);
+            }));
             const keep = () => newTodos.set('*', Object.assign({}, newTodos.get('*'), { priority: priority.value, context: place ? place.value : '', binder: binder.value }));
             for (const field of [priority, place, binder]) { if (field) field.addEventListener('change', keep); }
             form = addForm('*', [priority, place, binder], (item, sent) => {

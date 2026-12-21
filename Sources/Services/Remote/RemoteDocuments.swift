@@ -150,7 +150,8 @@ public enum RemoteDocuments {
 
     /// One brief as the app's own Briefs page lists it: the same briefs, by the same rule, as a remote page's.
     public struct Brief: Sendable, Equatable, Identifiable {
-        public let folder: URL, binder: String, ref: String, title: String, path: String, kind: String?
+        public let folder: URL, ref: String, title: String, path: String, kind: String?
+        public var binder: String
         public let summary: String, bytes: Int, day: CalendarDate?, current: Bool
         public init(folder: URL, binder: String, ref: String, title: String, path: String, kind: String?, summary: String, bytes: Int, day: CalendarDate?, current: Bool) {
             self.folder = folder; self.binder = binder; self.ref = ref; self.title = title; self.path = path; self.kind = kind
@@ -193,7 +194,7 @@ public enum RemoteDocuments {
         var found: [(binder: String, record: Record)] = [], binders: [JSONValue] = []
         for (id, row) in rows where !row.archived {
             let briefs = records(row.teka).filter { $0.isBrief && $0.isText }
-            if !briefs.isEmpty { binders.append(.obj([("id", .str(id)), ("name", .str(row.teka.name))])) }
+            if !briefs.isEmpty { binders.append(.obj([("id", .str(id)), ("name", .str(row.displayName))])) }
             found += briefs.map { (id, $0) }
         }
         found.sort { a, b in
@@ -227,7 +228,7 @@ public enum RemoteDocuments {
         guard let place = RemoteReads.place(of: id, support: support) else { return nil }
         let teka = Teka.read(place.folder)
         let all = records(teka).sorted(by: newestFirst)
-        var out = JSONObject([("id", .str(id)), ("name", .str(teka.name))])
+        var out = JSONObject([("id", .str(id)), ("name", .str(place.displayName ?? teka.name))])
         out.set("documents", .array(all.prefix(listLimit).map { .object($0.row) }))
         if all.count > listLimit { out.set("more", .int(all.count - listLimit)) }
         return out
@@ -242,7 +243,7 @@ public enum RemoteDocuments {
               let read = text(of: record, in: place.folder, timeZone: timeZone) else { return nil }
         var out = record.row
         out.set("binder", .str(id))
-        out.set("name", .str(teka.name))
+        out.set("name", .str(place.displayName ?? teka.name))
         out.set("body", .str(read.text))
         if let written = read.written { out.set("written", .str(written.description)) }
         return out

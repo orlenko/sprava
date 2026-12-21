@@ -38,7 +38,7 @@ struct ShelfPresentation: Sendable {
         self.counts = counts
         todos = TodoBoard(snapshot.rows.compactMap { row in
             counts[row.folder]?.page.map {
-                TodoBoard.Source(name: row.name, folder: row.folder, writable: row.teka.isAdopted && !row.teka.writesBlocked, page: $0)
+                TodoBoard.Source(name: row.displayName, folder: row.folder, writable: row.teka.isAdopted && !row.teka.writesBlocked, page: $0)
             }
         }, today: today)
     }

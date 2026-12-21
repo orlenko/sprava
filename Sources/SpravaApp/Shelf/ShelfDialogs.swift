@@ -7,7 +7,7 @@ typealias NewBinderAnswer = (template: String, name: String, year: String)
 /// The Shelf's dialogs. The model asks through closures that default to these, so tests show no UI.
 extension ShelfModel {
     /// The template, name and, for a tax year, the year, asked in one alert. `year` is the current year, the year field's
-    /// first value. For an empty folder the name starts from the folder's own, in the shape a new binder's name takes,
+    /// first value. For an empty folder the name starts from the folder's own spelling,
     /// and the folder is renamed to it when they differ. The name follows the template and the year until the person
     /// types one of their own. Any name and year are returned as typed; the model checks the year (`projectYear`) and turns
     /// the name into a valid one (`binderName`).
@@ -56,7 +56,7 @@ extension ShelfModel {
 
     /// The name the dialog suggests for a template and year.
     static func suggestedName(template: BinderTemplate, year: Int, empty: URL?) -> String {
-        empty.map { BinderCreator.name(for: $0.lastPathComponent, template: template, year: year) } ?? template.suggestedName(year)
+        empty?.lastPathComponent ?? template.suggestedName(year)
     }
 
     /// The name field after the template or year changed: the new suggestion while the field still holds the last one or

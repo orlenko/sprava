@@ -81,7 +81,7 @@ struct BrainsView: View {
 
     func names(_ connection: BrainsModel.Client) -> String {
         connection.binders.keys.map { path in
-            rows.first { $0.folder.standardizedFileURL.path == path }?.name ?? URL(fileURLWithPath: path).lastPathComponent
+            rows.first { $0.folder.standardizedFileURL.path == path }?.displayName ?? URL(fileURLWithPath: path).lastPathComponent
         }.sorted().joined(separator: ", ")
     }
 

@@ -42,7 +42,7 @@ extension Commands {
         let st = backup.status(checkUpload: false)
         // Read only, and never through a link: a status never makes a binder's backup id.
         let names = Dictionary(ShelfStore(supportDirectory: support).rows().compactMap { row in
-            Backup.existingBackupID(row.folder).map { ($0, row.name) }
+            Backup.existingBackupID(row.folder).map { ($0, row.displayName) }
         }, uniquingKeysWith: { a, _ in a })
         var upload: JSONValue = .null, uploadCheckedAt: JSONValue = .null
         if let primary = s.primary {

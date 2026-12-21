@@ -19,8 +19,7 @@ struct TodosView: View {
     var targets: [TodoModel.Target] {
         let adopted = rows.filter { $0.teka.isAdopted && !$0.teka.writesBlocked }
         return adopted.map { row in
-            let shared = adopted.filter { InboxView.fold($0.name) == InboxView.fold(row.name) }.count > 1
-            return TodoModel.Target(folder: row.folder, label: InboxView.label(name: row.name, folder: row.folder, sharesName: shared))
+            TodoModel.Target(folder: row.folder, label: InboxView.pickerLabel(row, among: adopted))
         }
     }
 

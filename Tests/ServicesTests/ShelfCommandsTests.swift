@@ -9,6 +9,35 @@ import Testing
 /// The Shelf's commands, which the runtime carries out for the app, and the read the app makes itself. Invented
 /// binders in temporary folders.
 @Suite(.serialized) struct ShelfCommandsTests: BinderCommandFixture {
+    @Test func shelfLabelsSurviveRefreshWithoutChangingTheBinderOrRoutingName() throws {
+        let c = commands()
+        let store = ShelfStore(supportDirectory: c.support)
+        let folder = try makeTeka(fixture: "sprava-v0", folderName: "garden-2")
+        let catalog = folder.appendingPathComponent("catalog.json")
+        let before = try Data(contentsOf: catalog)
+        let original = Teka.read(folder).name
+        let label = "🌿 Café / 庭 • PLAN #2"
+        func rename(_ name: String) throws -> Bool {
+            try call(c, [("command", .str("shelf_rename")), ("binder", .string(folder.path)),
+                         ("display_name", .string(name))])["ok"] == .bool(true)
+        }
+        #expect(try !rename(label))
+        try store.add(folder)
+        #expect(try rename("  " + label + "  "))
+        try store.add(folder)
+        let row = try #require(ShelfSnapshot.read(support: c.support).rows.first)
+        #expect(row.displayName == label && row.name == original)
+        #expect(try store.rowsForJobs().first?.name == original)
+        #expect(row.folder.standardizedFileURL == folder.standardizedFileURL)
+        #expect(try Data(contentsOf: catalog) == before)
+        #expect(try rename(""))
+        #expect(store.rows().first?.displayName == original)
+        #expect(try rename("🏡"))
+        try store.remove(folder)
+        try store.add(folder)
+        #expect(store.rows().first?.displayName == original)
+    }
+
     @Test func addingAndRemovingWriteOnlyTheShelf() throws {
         let c = commands()
         let binder = try makeTeka(fixture: "sprava-v0", folderName: "kitchen-reno")

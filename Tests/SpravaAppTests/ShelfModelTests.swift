@@ -287,6 +287,30 @@ private final class BlockedShelfSummary: @unchecked Sendable {
         #expect(reader.calls.value == 1)
     }
 
+    @Test func renameRefreshesTheSelectedBinderAndDisambiguatesMatchingLabels() async throws {
+        let support = try temporaryFolder()
+        let a = try makeTeka(fixture: "sprava-v0", folderName: "garden")
+        let b = try makeTeka(fixture: "sprava-v0", folderName: "garden-2")
+        let store = ShelfStore(supportDirectory: support)
+        try store.add(a, displayName: "🌿 Garden")
+        try store.add(b)
+        let runtime = StandInRuntime()
+        runtime.answers["shelf_rename"] = { request in
+            guard request["binder"]?.stringValue == b.path else { return #"{"ok":false}"# }
+            try? store.setDisplayName(request["display_name"]?.stringValue, for: b)
+            return #"{"ok":true}"#
+        }
+        let model = ShelfModel(support: support, client: runtime.client)
+        await model.refreshAndWait()
+        model.selection = b
+        let selected = try #require(model.selectedRow)
+        try await model.rename(selected, to: "🌿 GARDEN")
+        let row = try #require(model.selectedRow)
+        #expect(row.folder == selected.folder && row.displayName == "🌿 GARDEN")
+        #expect(InboxView.pickerLabel(row, among: model.rows).contains(b.lastPathComponent))
+        #expect(runtime.sent.count == 1)
+    }
+
     @Test func addingAndRemovingAreCommandsTheRuntimeCarriesOut() async throws {
         let support = try temporaryFolder()
         let binder = try makeTeka(fixture: "sprava-v0", folderName: "kitchen-reno")
@@ -358,6 +382,7 @@ private final class BlockedShelfSummary: @unchecked Sendable {
         model.binderParent = { parent }
         await model.startNewBinder()
         #expect(runtime.sent.first?["name"]?.stringValue == sent)
+        #expect(runtime.sent.first?["display_name"]?.stringValue == typed)
         #expect(model.note == nil)
     }
 

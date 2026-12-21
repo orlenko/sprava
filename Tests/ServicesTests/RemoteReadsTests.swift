@@ -43,6 +43,22 @@ import Testing
 
     func text(_ value: JSONObject) -> String { JSONWriter.compact(.object(value)) }
 
+    @Test func displayNamesFollowTheIDAndCannotRedirectGeneral() throws {
+        let first = try binder("garden")
+        let second = try binder("general-2")
+        _ = try GeneralBinder(support: support).ensure { second }
+        let store = ShelfStore(supportDirectory: support)
+        try store.setDisplayName("General", for: first)
+        try store.setDisplayName("📬 Ideas", for: second)
+        let board = RemoteReads.todos(support: support)
+        #expect(board["general"] == .str("b2"))
+        #expect(board["binders"]?.arrayValue?.first { $0["id"] == .str("b2") }?["name"] == .str("📬 Ideas"))
+        #expect(RemoteReads.binder("b2", support: support)?["name"] == .str("📬 Ideas"))
+        #expect(RemoteDocuments.documents("b2", support: support)?["name"] == .str("📬 Ideas"))
+        #expect(RemoteReads.folder(of: "b1", support: support)?.path == first.path)
+        #expect(!text(board).contains(second.path))
+    }
+
     @Test func theListNamesEachBinderByItsIdAndNeverByAPath() throws {
         let first = try binder("estate-example")
         let second = try binder("invented-garden", adopted: false)

@@ -125,7 +125,7 @@ public enum HealthSnapshot {
         let mine = { (folder: URL) in id.map { Owner.device(of: folder) == $0 } ?? true }
         out.backups = ShelfStore(supportDirectory: support).rows().filter { $0.teka.isAdopted && mine($0.folder) }.map { row in
             let record = Backup.existingBackupID(row.folder).flatMap { records[$0] }
-            return BackupLine(name: row.name, at: record?.0.flatMap { ISOTime.date($0) }, error: record?.1)
+            return BackupLine(name: row.displayName, at: record?.0.flatMap { ISOTime.date($0) }, error: record?.1)
         }
         return out
     }

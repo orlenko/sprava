@@ -91,6 +91,10 @@ import Testing
         #expect(try create("tax-2026", in: other) == "tax-2026-3")
         try FileManager.default.createDirectory(at: other.appendingPathComponent("tax-2027"), withIntermediateDirectories: true)
         #expect(try create("TAX-2027", in: other, year: 2027) == "tax-2027-2")
+        let labels = ShelfSnapshot.read(support: c.support).rows
+        #expect(labels.first { $0.name == "tax-2027-2" }?.displayName == "TAX-2027")
+        #expect(labels.first { $0.name == "tax-2026-3" }?.displayName == "tax-2026")
+        #expect(labels.first { $0.name == "tax-2026-2" }?.displayName == "日本")
         #expect(try FileManager.default.contentsOfDirectory(atPath: other.appendingPathComponent("tax-2027").path).isEmpty)
         for name in try FileManager.default.contentsOfDirectory(atPath: parent.path) {
             #expect(Teka.read(parent.appendingPathComponent(name)).catalog?["meta"]?["name"] == .string(name))

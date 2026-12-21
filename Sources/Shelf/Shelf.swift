@@ -14,6 +14,16 @@ public struct ShelfStore: Sendable {
     struct Contents: Codable {
         var schemaVersion = 1
         var folders: [String] = []
+        /// Optional Shelf labels keyed by the same standardized paths as the binder IDs.
+        var displayNames: [String: String]?
+
+        mutating func label(_ path: String, _ name: String?) {
+            var names = displayNames ?? [:]
+            let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            names[path] = trimmed?.isEmpty == false ? trimmed : nil
+            displayNames = names.isEmpty ? nil : names
+        }
+
         /// Whether lifeproj's registry is on the Shelf. Off unless set: older binders come in one at a time,
         /// with Add Folder (author's call, 2026-10-08).
         var showRegistry: Bool?
@@ -32,7 +42,9 @@ public struct ShelfStore: Sendable {
 
     /// The Shelf: picked folders, plus lifeproj's registry when it is shown.
     public func rows(includeArchived: Bool = false) -> [ShelfRow] {
-        Shelf.rows(registry: try? registryForShelf(), picked: pickedFolders(), includeArchived: includeArchived)
+        let listing = try? readListing()
+        return Shelf.rows(registry: try? registryForShelf(), picked: listing?.folders ?? [], includeArchived: includeArchived,
+                          displayNames: listing?.displayNames ?? [:])
     }
 
     /// The error of every state file that exists but cannot be read (SpravaKit's `StateFile`).
@@ -41,7 +53,12 @@ public struct ShelfStore: Sendable {
     /// The picked folders. A missing file is an empty shelf; a file that exists but cannot be read or decoded
     /// throws, so nothing ever saves over it (Sprava's own state, never a binder's).
     public func readFolders() throws -> [URL] {
-        try readContents().folders.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        try readListing().folders
+    }
+
+    package func readListing() throws -> (folders: [URL], displayNames: [String: String]) {
+        let c = try readContents()
+        return (c.folders.map { URL(fileURLWithPath: $0, isDirectory: true) }, c.displayNames ?? [:])
     }
 
     /// shelf.json through `StateFile`: a link to state out of reach is unreadable, never absent.
@@ -58,21 +75,44 @@ public struct ShelfStore: Sendable {
         return c
     }
 
-    public func add(_ folder: URL) throws {
+    public func add(_ folder: URL, displayName: String? = nil) throws {
         try locked {
             var c = try writableContents()
             let path = folder.standardizedFileURL.path
             guard !c.folders.contains(where: { Shelf.identity($0) == Shelf.identity(path) }) else { return }
             c.folders.append(path)
+            if let displayName { c.label(path, displayName) }
             try save(c)
         }
     }
+
+    /// Labels are local presentation state. Never rename a folder or edit its catalog or routing history.
+    public func setDisplayName(_ name: String?, for folder: URL) throws {
+        let path = folder.standardizedFileURL.path
+        try locked {
+            var c = try writableContents()
+            if !c.folders.contains(path) {
+                let entries = try registryForShelf()?.entries ?? []
+                guard entries.contains(where: { entry in
+                    guard !entry.archived, let dir = entry.workingDir else { return false }
+                    return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL.path == path
+                }) else { throw LabelError.offShelf }
+            }
+            c.label(path, name)
+            try save(c)
+        }
+    }
+
+    public enum LabelError: Error { case offShelf }
 
     public func remove(_ folder: URL) throws {
         let path = folder.standardizedFileURL.path
         try locked {
             var c = try writableContents()
-            c.folders.removeAll { Shelf.identity($0) == Shelf.identity(path) }
+            let identity = Shelf.identity(path)
+            let removed = Set(c.folders.filter { Shelf.identity($0) == identity })
+            c.folders.removeAll { removed.contains($0) }
+            for key in removed { c.label(key, nil) }
             try save(c)
         }
     }
@@ -108,14 +148,17 @@ public struct ShelfRow: Sendable {
     public let source: Source
     public let archived: Bool
     public let teka: Teka
+    public let displayName: String
 
-    package init(folder: URL, source: Source, archived: Bool, teka: Teka) {
+    package init(folder: URL, source: Source, archived: Bool, teka: Teka, displayName: String? = nil) {
         self.folder = folder
         self.source = source
         self.archived = archived
         self.teka = teka
+        self.displayName = displayName ?? teka.name
     }
 
+    /// Stable catalog name used for routing, including capture and the hub.
     public var name: String { teka.name }
 
     /// The Shelf's state word: "not yet adopted" until a full implementation adopts the binder.
@@ -136,17 +179,18 @@ public enum Shelf {
 
     /// Every binder the shelf knows: the registry's live entries (archived ones too, marked), then picked folders,
     /// each folder once, even when reached through a link. Reading never writes inside any binder.
-    public static func rows(registry: LifeprojRegistry?, picked: [URL], includeArchived: Bool = false) -> [ShelfRow] {
+    public static func rows(registry: LifeprojRegistry?, picked: [URL], includeArchived: Bool = false,
+                            displayNames: [String: String] = [:]) -> [ShelfRow] {
         var seen = Set<String>()
         var rows: [ShelfRow] = []
         for entry in registry?.entries ?? [] where includeArchived || !entry.archived {
             guard let dir = entry.workingDir else { continue }
             let url = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
             guard seen.insert(identity(url.path)).inserted else { continue }
-            rows.append(ShelfRow(folder: url, source: .registry, archived: entry.archived, teka: Teka.read(url)))
+            rows.append(ShelfRow(folder: url, source: .registry, archived: entry.archived, teka: Teka.read(url), displayName: displayNames[url.path]))
         }
         for url in picked.map(\.standardizedFileURL) where seen.insert(identity(url.path)).inserted {
-            rows.append(ShelfRow(folder: url, source: .picked, archived: false, teka: Teka.read(url)))
+            rows.append(ShelfRow(folder: url, source: .picked, archived: false, teka: Teka.read(url), displayName: displayNames[url.path]))
         }
         return rows
     }

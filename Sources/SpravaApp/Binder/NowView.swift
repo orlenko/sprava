@@ -24,6 +24,7 @@ struct NowView: View {
     var conversation: ClaudeBinderConversation? = nil
     /// Shows the Brains page, for the conversation's one-time setup.
     var openBrains: () -> Void = {}
+    var rename: (() -> Void)?
     @ObservedObject var actions = BinderActions()
     @ObservedObject var documents = FiledDocuments()
     @ObservedObject var todoAdd = TodoModel()
@@ -97,7 +98,11 @@ struct NowView: View {
         let teka = row.teka
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(teka.name).font(.title2.bold())
+                Text(row.displayName).font(.title2.bold())
+                if let rename {
+                    Button("Rename Binder…", systemImage: "pencil", action: rename)
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("Rename Binder…")
+                }
                 Spacer()
                 if teka.isAdopted {
                     if showsSettings {
@@ -185,7 +190,7 @@ struct NowView: View {
     @ViewBuilder private var todos: some View {
         let teka = row.teka
         if teka.isAdopted, !teka.writesBlocked {
-            DirectTodoSection(model: todoAdd, target: .init(folder: row.folder, label: row.name), reload: { refresh() })
+            DirectTodoSection(model: todoAdd, target: .init(folder: row.folder, label: row.displayName), reload: { refresh() })
         }
         // The box for lines to review is gone from this page, which adds to-dos in its top row; a draft already typed
         // into it stays in sight until it is sent or cleared.
