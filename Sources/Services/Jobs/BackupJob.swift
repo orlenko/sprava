@@ -87,8 +87,12 @@ public enum BackupJob {
         if m.failedParts.contains("cloud_metadata") {
             return .error(code: "backup_metadata_offline", culprit: nil)
         }
+        if m.waitingForCloudMaintenance {
+            context.log("backup waiting=cloud_maintenance")
+            if m.failed == 0, requestOutcome == .ok { return .waitingForMaintenance }
+        }
         if m.failed == 1, m.failedParts == ["cloud_maintenance"], requestOutcome == .ok {
-            return .error(code: "backup_maintenance_offline", culprit: nil)
+            return .error(code: "backup_maintenance_request_failed", culprit: nil)
         }
         // Sprava's own state snapshot, retention and the check fail the job as a binder does (docs/backup.md §3.3).
         let culprit = "\(m.failed) failure(s)" + (m.failedParts.isEmpty ? " in binder backups" : ", including " + m.failedParts.joined(separator: ", "))

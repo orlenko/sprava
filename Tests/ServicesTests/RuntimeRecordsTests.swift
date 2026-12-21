@@ -56,6 +56,50 @@ import Testing
         #expect(loaded.jobs["sentinel"]?.running == false)
     }
 
+    @Test func cloudMaintenanceRetriesOnlyTheOldDownloadErrorAndPersistsTheWait() throws {
+        let url = try folder().appendingPathComponent("breakers.json")
+        var records = JobRecords()
+        var old = JobRecord()
+        let previous = now.addingTimeInterval(-10 * 86_400)
+        old.finish(.ok, at: previous, durationMS: 1, threshold: 3)
+        old.finish(.error(code: "backup_maintenance_offline", culprit: nil), at: now, durationMS: 2, threshold: 1)
+        old.backoffStep = 3
+        records.jobs = ["backup": old, "hub": old]
+        try records.save(url)
+        let loaded = JobRecords.loadAtStart(url, jobs: ["backup", "hub"], now: now).0
+        #expect(loaded.jobs["hub"] == old)
+        var r = try #require(loaded.jobs["backup"])
+        let allowed = r.mayRun(now: now)
+        #expect(allowed && r.breaker == "half_open")
+        r.start(at: now)
+        r.finish(.waitingForMaintenance, at: now, durationMS: 1, threshold: 3)
+        #expect(r.breaker == "closed" && r.consecutiveFailures == 0 && r.backoffStep == 0)
+        #expect(r.lastSuccess == previous && r.lastIdle == nil)
+        records.jobs["backup"] = r
+        try records.save(url)
+        let later = now.addingTimeInterval(60)
+        var resumed = try #require(JobRecords.loadAtStart(url, jobs: ["backup"], now: now).0.jobs["backup"])
+        let early = resumed.mayRun(now: later.addingTimeInterval(-1))
+        let due = resumed.mayRun(now: later)
+        #expect(!early && due)
+        resumed.start(at: later)
+        resumed.finish(.waitingForMaintenance, at: later, durationMS: 1, threshold: 3)
+        let spec = try #require(Scheduler.specs["backup"])
+        let pending = resumed.heartbeatJob(spec: spec, now: later, wedged: false)
+        #expect(pending.maintenance_wait_since == ISOTime.string(now))
+        #expect(pending.retry_eligible_at == ISOTime.string(later.addingTimeInterval(60)))
+        #expect(pending.last_outcome == "skipped" && pending.consecutive_failures == 0)
+        resumed.finish(.ok, at: later.addingTimeInterval(60), durationMS: 1, threshold: 3)
+        #expect(resumed.heartbeatJob(spec: spec, now: later, wedged: false).maintenance_wait_since == nil)
+        #expect(resumed.retryEligibleAt == nil && resumed.lastSuccess == later.addingTimeInterval(60))
+
+        r.finish(.error(code: "backup_metadata_offline", culprit: nil), at: later, durationMS: 1, threshold: 1)
+        #expect(r.heartbeatJob(spec: spec, now: later, wedged: false).maintenance_wait_since == nil)
+        records.jobs["backup"] = r
+        try records.save(url)
+        #expect(JobRecords.loadAtStart(url, jobs: ["backup"], now: later).0.jobs["backup"] == r)
+    }
+
     @Test func unreadableBreakersAreSetAsideAndEveryJobStartsHalfOpen() throws {
         let url = try folder().appendingPathComponent("breakers.json")
         let bad = Data("{\"jobs\": {".utf8)

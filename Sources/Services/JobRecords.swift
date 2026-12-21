@@ -30,7 +30,15 @@ public struct JobRecords: Codable, Sendable {
     /// starts half-open, so each gets one trial run and its breaker opens again on a failure. Starting never fails,
     /// which would bring back the launchd restart loop. Returns where the file was put, when it could be.
     public static func loadAtStart(_ url: URL, jobs: [String], now: Date = Date()) -> (JobRecords, setAside: URL?) {
-        if let records = try? read(url) { return (records, nil) }
+        if var records = try? read(url) {
+            // 0.1.8 counted accepted downloads and rejected requests alike. Give only that
+            // paused job an immediate trial so the next result can tell them apart.
+            if let backup = records.jobs["backup"], backup.breaker == "open",
+               backup.lastOutcome == "error", backup.lastErrorCode == "backup_maintenance_offline" {
+                records.jobs["backup"]?.breaker = "half_open"
+            }
+            return (records, nil)
+        }
         var records = JobRecords()
         for key in jobs { records.jobs[key, default: JobRecord()].breaker = "half_open" }
         // Saved once the unreadable file is out of the way, so a watchdog exit before the first ordinary save still

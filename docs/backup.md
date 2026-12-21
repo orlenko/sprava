@@ -116,7 +116,10 @@ checked yet":
   requests any evicted configuration and encrypted key records in the primary repository before starting
   restic. Before weekly maintenance it also requests cloud-only indexes, snapshot records and packs
   identified by filenames in restic’s metadata cache, up to 256 files or 32 MiB per pass. Restic still
-  verifies the repository itself. Deferred checks stay due, and Health shows when Sprava can retry.
+  verifies the repository itself. Deferred checks stay due. When downloads are the only pending work,
+  Health shows the wait and the next automatic retry after one minute. After 15 minutes it shows an
+  amber warning. Waiting neither counts as success nor opens the breaker. A rejected download request
+  or another failure still counts as an error.
   The archive stays eligible for eviction, and a restore downloads what it needs.
 
 Offload gates need a fresh upload result after their writes. Each waits at most two minutes for iCloud; a stalled

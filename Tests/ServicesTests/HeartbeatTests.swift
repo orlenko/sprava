@@ -40,6 +40,30 @@ import Testing
         #expect(Heartbeat.read(url) == .failure(.missing))
     }
 
+    @Test func cloudMaintenanceWarnsOnlyAfterGraceAndKeepsRealFailuresVisible() throws {
+        let url = try folder().appendingPathComponent(Heartbeat.fileName)
+        let old = now.addingTimeInterval(-10 * 86_400)
+        var backup = Heartbeat.Job(last_start: ISOTime.string(now), last_success: ISOTime.string(old),
+                                   last_outcome: "skipped", retry_eligible_at: ISOTime.string(now.addingTimeInterval(60)),
+                                   maintenance_wait_since: ISOTime.string(now), expected_cadence_s: 86_400)
+        var beat = beat()
+        beat.jobs["backup"] = backup
+        try AtomicFile.write(try beat.encoded(), to: url)
+        #expect(try Heartbeat.read(url).get() == beat)
+        func grade(_ seconds: TimeInterval) -> HealthGrade {
+            HealthGrade.job(backup, key: "backup", startedAt: old, lastWake: nil, now: now.addingTimeInterval(seconds))
+        }
+        #expect(grade(0) == .green)
+        #expect(grade(899) == .green)
+        #expect(grade(900) == .amber)
+        #expect(grade(8 * 86_400) == .red)
+        backup.wedged = true
+        #expect(grade(0) == .red)
+        backup.wedged = false
+        backup.breaker = "open"
+        #expect(grade(0) == .red)
+    }
+
     @Test func impossibleValuesAreUnreadableNeverGreen() throws {
         let url = try folder().appendingPathComponent(Heartbeat.fileName)
         let changes: [(inout Heartbeat) -> Void] = [
@@ -61,6 +85,7 @@ import Testing
             { $0.jobs["hub"] = Heartbeat.Job(last_success: "yesterday") },
             { $0.jobs["hub"] = Heartbeat.Job(last_start: "2026-13-40") },
             { $0.jobs["hub"] = Heartbeat.Job(due_since: "late") },
+            { $0.jobs["backup"] = Heartbeat.Job(maintenance_wait_since: "late") },
             { $0.jobs["hub"] = Heartbeat.Job(last_error: .init(at: "then", code: "x")) },
             { $0.jobs["hub"] = Heartbeat.Job(watchdog_exits: -1) },
             // 200 characters as the schema counts them (Unicode scalars), though Swift sees one.

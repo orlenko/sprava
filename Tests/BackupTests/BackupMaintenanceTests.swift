@@ -97,12 +97,13 @@ import Testing
         let folder = try adopted()
         b.maintenancePending = { _, _ in true }
         let first = maintain(b, [folder])
-        #expect(first.failedParts == ["cloud_maintenance"])
+        #expect(first.waitingForCloudMaintenance && first.failed == 0 && first.failedParts.isEmpty)
         #expect(first.stateSnapshot && first.snapshots == 1 && !first.retention && !first.checked)
         #expect(try b.state().lastCheck == nil)
         #expect(try b.state().lastForget == nil)
         b.maintenancePending = { _, _ in false }
         let next = maintain(b, [folder], at: now.addingTimeInterval(60))
+        #expect(!next.waitingForCloudMaintenance)
         #expect(next.failed == 0 && next.retention && next.checked && next.snapshots == 0)
     }
 

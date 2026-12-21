@@ -81,6 +81,14 @@ struct JobWords: Equatable {
 
     static func retryStatus(_ job: Heartbeat.Job, now: Date) -> String? {
         guard let timing = retryTiming(job, now: now) else { return nil }
+        if let since = ISOTime.date(job.maintenance_wait_since), job.last_outcome == "skipped" {
+            let guidance = now.timeIntervalSince(since) >= HealthGrade.maintenanceGrace
+                ? "Check your connection and free space on this Mac. " : ""
+            return "Backup maintenance is waiting for files from iCloud. " + guidance + timing
+        }
+        if job.last_outcome == "error", job.last_error?.code == "backup_maintenance_request_failed" {
+            return "Sprava couldn’t request the files it needs from iCloud. Check iCloud Drive and free space on this Mac. " + timing
+        }
         if job.last_outcome == "error", job.last_error?.code == "backup_ownership_unverified" {
             return "Sprava couldn’t verify which Mac uses this backup folder. Check that the folder is available. " + timing
         }
@@ -95,10 +103,10 @@ struct JobWords: Equatable {
 
     private static func retryTiming(_ job: Heartbeat.Job, now: Date) -> String? {
         guard !job.wedged else { return nil }
-        if job.last_outcome == "running", job.breaker == "half_open" || job.consecutive_failures > 0 {
+        if job.last_outcome == "running", job.breaker == "half_open" || job.consecutive_failures > 0 || job.maintenance_wait_since != nil {
             return "Automatic retry in progress."
         }
-        if job.breaker == "open" {
+        if job.breaker == "open" || job.maintenance_wait_since != nil {
             guard let eligible = ISOTime.date(job.retry_eligible_at) else {
                 return "Sprava will try again automatically after a pause."
             }
@@ -128,6 +136,9 @@ struct JobWords: Equatable {
             lastRan = "has not run yet"
         }
         var words = JobWords(name: name(key), lastRan: lastRan)
+        if key == "backup", grade == .green, job.maintenance_wait_since != nil {
+            words.problem = retryStatus(job, now: now)
+        }
         guard grade != .green, grade != .waking, grade != .unknown else { return words }
         if job.wedged {
             words.problem = "Stuck on its current run. Restarting the background part ends it."
@@ -196,6 +207,7 @@ enum SupportDetails {
         var parts: [String] = [job.last_outcome]
         parts.append(job.last_success.map { "last success \($0)" } ?? "no success yet")
         if job.breaker != "closed" { parts.append("breaker \(job.breaker.replacingOccurrences(of: "_", with: "-"))") }
+        if let since = job.maintenance_wait_since { parts.append("maintenance waiting for iCloud since \(since)") }
         if let retry = job.retry_eligible_at { parts.append("retry eligible at \(retry)") }
         if job.wedged { parts.append("wedged") }
         if job.consecutive_failures > 0 { parts.append("failures in a row \(job.consecutive_failures)") }
