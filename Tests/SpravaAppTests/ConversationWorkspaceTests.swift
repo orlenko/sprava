@@ -119,6 +119,25 @@ import Testing
         #expect(host.fittingSize.width <= 44)
     }
 
+    @Test func discussingATodoRevealsThePrefilledNativeComposer() async throws {
+        let model = try await fixture()
+        let selection = BinderWorkspaceSelection()
+        selection.showCards(in: folder)
+        let host = NSHostingView(rootView: surface(model, selection: selection))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        await settle(host)
+        selection.showConversation(in: folder)
+        let item = Item(raw: .obj([("id", .str("item-4")), ("title", .str("Order strings"))]), index: 0)
+        model.discuss(item, in: folder, alreadyOpen: true)
+        await settle(host)
+        let composer = try #require(descendants(host, of: NSTextView.self).first { $0.isEditable })
+        #expect(composer.string == "Let’s talk about the to-do item-4 (Order strings): ")
+        #expect(host.bounds.contains(host.convert(composer.bounds, from: composer)))
+        #expect(composer.selectedRange().location == composer.string.utf16.count)
+    }
+
     @Test func nativeTranscriptGrowsWithTheWindowAndTheComposerStaysReachable() async throws {
         let model = try await fixture()
         let selection = BinderWorkspaceSelection()

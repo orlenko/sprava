@@ -71,6 +71,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         let turnID: UUID
     }
     private var pending: [URL: SavedTurn] = [:]
+    @Published private(set) var discussionPrompts: [URL: String] = [:]
     private(set) var folder: URL?
     let client: RuntimeClient
     var changed: () -> Void = {}
@@ -111,6 +112,27 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
     var hasSavedScope: Bool { folder.flatMap { scopes[$0] } != nil }
     init(client: RuntimeClient = RuntimeClient()) { self.client = client }
 
+    /// Today can open a binder before its opaque conversation ID is known. Do not put
+    /// the prompt into the previously visible thread or a temporary folder-only thread.
+    func discuss(_ item: Item, in folder: URL, alreadyOpen: Bool) {
+        let folder = folder.standardizedFileURL
+        let title = item.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let brief = title.count > 160 ? String(title.prefix(159)) + "…" : title
+        let reference = item.id.map { " \($0)" } ?? ""
+        let prompt = "Let’s talk about the to-do\(reference) (\(brief)): "
+        let prior = discussionPrompts[folder] ?? ""
+        discussionPrompts[folder] = prior.isEmpty ? prompt : prior + "\n\n" + prompt
+        if alreadyOpen { insertDiscussion(in: folder) }
+    }
+
+    func dismissDiscussion(in folder: URL) { discussionPrompts[folder.standardizedFileURL] = nil }
+
+    private func insertDiscussion(in folder: URL) {
+        guard self.folder == folder, chat.folder == folder, connected, scopeID != nil,
+              let prompt = discussionPrompts.removeValue(forKey: folder) else { return }
+        chat.insertDiscussion(prompt)
+    }
+
     func show(_ folder: URL) async {
         let folder = folder.standardizedFileURL
         self.folder = folder
@@ -131,6 +153,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
         guard self.folder == folder else { return }
         accountReady = ready
         await chat.show(folder)
+        insertDiscussion(in: folder)
         if connected { await refreshLeftRunning(folder) }
         resumePending(in: folder)
     }

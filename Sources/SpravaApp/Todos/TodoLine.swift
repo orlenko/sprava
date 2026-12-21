@@ -4,7 +4,15 @@ import SwiftUI
 
 /// Whether a to-do list has the width for its priority and binder columns.
 struct TodoListIsWideKey: EnvironmentKey { static let defaultValue = false }
+private struct DiscussTodoKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (URL, Item) -> Void)? = nil
+}
 extension EnvironmentValues {
+    var discussTodo: (@MainActor @Sendable (URL, Item) -> Void)? {
+        get { self[DiscussTodoKey.self] }
+        set { self[DiscussTodoKey.self] = newValue }
+    }
+
     var todoListIsWide: Bool {
         get { self[TodoListIsWideKey.self] }
         set { self[TodoListIsWideKey.self] = newValue }
@@ -51,6 +59,7 @@ struct TodoLine: View {
     let reload: () -> Void
 
     @Environment(\.todoListIsWide) private var wide
+    @Environment(\.discussTodo) private var discuss
     @State private var firstField = TodoLineEditor.Field.title
     @State private var more = false
     @State private var hovering = false
@@ -95,7 +104,7 @@ struct TodoLine: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .contextMenu { if changeable { menuItems } }
+        .contextMenu { menuItems }
         .onChange(of: editing) { _, open in if !open { more = false } }
     }
 
@@ -148,16 +157,21 @@ struct TodoLine: View {
         Menu { menuItems } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .frame(width: 16)
-            .opacity(hovering && changeable ? 1 : 0)
-            .disabled(!changeable)
+            .opacity(hovering && (changeable || discuss != nil) ? 1 : 0)
+            .disabled(!changeable && discuss == nil)
             .accessibilityLabel("More for this to-do")
     }
 
     @ViewBuilder private var menuItems: some View {
-        Button("Edit") { edit(.title) }
-        Button("More\u{2026}") { more = true; edit(.title) }
-        Button("Mark Done", action: complete)
-        Button("Cancel to-do", action: cancel)
+        if changeable {
+            Button("Edit") { edit(.title) }
+            Button("More\u{2026}") { more = true; edit(.title) }
+            Button("Mark Done", action: complete)
+            Button("Cancel to-do", action: cancel)
+        }
+        if let discuss {
+            Button("Chat about this to-do", systemImage: "bubble.left.and.bubble.right") { discuss(folder, item) }
+        }
         if let open, let binder { Button("Open \(binder)", action: open) }
     }
 
