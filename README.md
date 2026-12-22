@@ -34,6 +34,8 @@ Download the signed Sprava app from [GitHub Releases](https://github.com/orlenko
 
 To publish from the release Mac, bump `CFBundleShortVersionString` in `Resources/App-Info.plist` and merge the release changes. Run `./scripts/release.sh` from that commit on main. It builds with Developer ID, signs the archive and update feed, tags the commit as `v<version>`, and publishes the ZIP and feed together. The Sparkle signing key lives in the release Mac’s Keychain under the account `ca.orlenko.sprava.updates`. Official releases use the release Mac’s `voiceislocal-notary` Keychain profile by default. Set `SPRAVA_NOTARY_PROFILE` to use another stored notarytool profile. Publication requires Apple’s acceptance, a valid stapled ticket, and a successful Gatekeeper check on the app extracted from the final ZIP.
 
+After publishing, check the open to-dos in **Improvements** against the shipped version. Use **Mark Done** for each suggestion whose requested behavior you verified. Leave partial fixes and workarounds open. Keep the suggestions and any examples from binders out of public release notes.
+
 ## Build and test
 
 Requires macOS 27, Swift 6.4 and Xcode (27.2 or later) selected with `xcode-select`. Command Line Tools alone
