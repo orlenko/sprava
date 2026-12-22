@@ -136,7 +136,8 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         // callback reaps this child without submitting the line; it must never become an untracked turn.
         do { try launch.onSpawn(child.pid) } catch { throw Failure.startFailed }
         var decoder = try AgentJSONLines(maximumLineBytes: 2 * 1024 * 1024)
-        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: text, tools: launch.tools, appTools: launch.appTools != nil)
+        var frames = ClaudeReadOnlyFrames(sessionID: launch.sessionID, original: text, tools: launch.tools,
+                                          appTools: launch.appTools != nil, canRetrySignIn: launch.routed)
         var supervisor = TurnSupervisorPolicy(limits: limits)
         let clock = ContinuousClock(), started = ContinuousClock.now
         var outgoing = frame, offset = 0, outputBytes = 0
@@ -186,11 +187,14 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
                     guard outputBytes <= (launch.tools.isEmpty ? 8 : 64) * 1024 * 1024 else { throw Failure.outputLimit }
                     if index == 0 {
                         do {
-                            try decoder.append(Data(buffer.prefix(count))) { value in
+                            try decoder.appendUntil(Data(buffer.prefix(count))) { value in
                                 try frames.receive(value)
                                 lock.withLock { activity = frames.activity }
                                 // Valid frames only. The overall deadline still bounds a chatty engine.
                                 pending += supervisor.event(at: started.duration(to: clock.now))
+                                // A background completion can start another CLI turn in this same read.
+                                // Its init, including a split line, is not part of the person's answer.
+                                return frames.ended && frames.backgroundTaskStarted
                             }
                         } catch let failure as Failure { throw failure }
                         catch { throw Failure.protocolMismatch }
@@ -220,7 +224,10 @@ package final class ClaudeReadOnlyTurn: @unchecked Sendable {
         guard child.finish() else { lock.withLock { quarantined = true }; throw Failure.exitUnconfirmed }
         if isStopped(id) { return .interrupted }
         if supervisor.phase == .terminating || supervisor.phase == .killing { return try completeStoppedProcess() }
-        guard child.successfulExit else {
+        // Closing stdin does not prevent a queued task notification from starting a follow-up.
+        // Only our own teardown of that process can stand in for a clean exit after a valid reply.
+        let endedFollowUp = frames.backgroundTaskStarted && frames.reply != nil && child.signalledDuringCleanup
+        guard child.successfulExit || endedFollowUp else {
             if supervisor.stopCause == .person { return .interrupted }
             throw Failure.engineFailed
         }

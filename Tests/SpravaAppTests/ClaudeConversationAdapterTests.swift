@@ -14,6 +14,7 @@ import Testing
         var loseTaskReply = false
         var enabled = true
         /// What claude_status says: whether Claude is set up in Sprava; nil makes the read itself fail.
+        var preview: String?
         var accountReady: Bool? = true
         /// Whether claude_enable refuses, as the runtime does for a binder while Claude is not set up.
         var refuseEnable = false
@@ -37,6 +38,11 @@ import Testing
                 fields += [("request_id", .str(request.uuidString)), ("turn_id", .str(turn.uuidString)), ("binder_id", .str(scope.uuidString))]
             case "chat_poll":
                 let request = try #require(value["request_id"]?.stringValue.flatMap(UUID.init(uuidString:))), turn = try #require(turns[request])
+                if let preview {
+                    fields += [("phase", .str("running")), ("request_id", .str(request.uuidString)),
+                               ("turn_id", .str(turn.uuidString)), ("binder_id", .str(scope.uuidString)), ("reply_preview", .str(preview))]
+                    break
+                }
                 let reply = JSONWriter.compact(.obj([("answer", .str("The invented bylaw covers pets.")),
                     ("citations", .array([.obj([("path", .str("documents/bylaw.pdf")), ("page", .int(2))])])),
                     ("task", .obj([("title", .str("Ask the board")), ("details", .str("Request written permission."))])),
@@ -58,6 +64,20 @@ import Testing
     func model(_ server: Server) -> ClaudeBinderConversation {
         ClaudeBinderConversation(client: RuntimeClient(answer: { try server.answer($0) }))
     }
+    @Test func previewDoesNotFinishOrDuplicateTheReply() async {
+        let server = Server(), model = model(server)
+        server.preview = "Invented early draft"
+        await model.show(folder)
+        model.chat.draft = "Draft before filing"
+        await model.chat.send()
+        await until { model.chat.entries.last?.preview == server.preview }
+        #expect(model.chat.isReplying && model.chat.entries.last?.text == "")
+        server.preview = nil
+        await until { !model.chat.isReplying }
+        #expect(model.chat.entries.last?.preview == nil)
+        #expect(model.chat.entries.last?.text.contains("invented bylaw") == true)
+    }
+
     @Test func theRealAdapterKeepsExactWordsAndRecoversALostAcceptanceReply() async throws {
         let server = Server(), model = model(server); server.loseSendReply = true
         await model.show(folder); model.chat.draft = "  Which pet bylaw?\n Keep the exact line. "

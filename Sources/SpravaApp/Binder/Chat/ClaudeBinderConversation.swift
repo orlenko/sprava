@@ -329,6 +329,7 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                 guard let self else { continuation.finish(); return }
                 let began = ContinuousClock.now
                 var shown = Self.activityLine(doing: nil, steps: 0, elapsed: .zero)
+                var preview: String?
                 var asked: ChatSiteQuestion?
                 continuation.yield(.activity(shown))
                 // However the watching ends, a line Claude asked with in the binder's browser goes with it.
@@ -362,6 +363,10 @@ final class ClaudeBinderConversation: ObservableObject, DraftOwner {
                             if let refused = Self.refusedSites(value) { continuation.yield(.refusedSites(refused)) }
                             continuation.yield(.failed(.turnFailed(value["reason"]?.stringValue, account: value["account"]?.stringValue, engine: value["engine"]?.stringValue))); return
                         case "accepted", "running":
+                            if let text = value["reply_preview"]?.stringValue, text != preview {
+                                preview = text
+                                continuation.yield(.preview(text))
+                            }
                             let line = Self.activityLine(doing: value["activity"]?.stringValue,
                                                          steps: value["steps"]?.numberValue?.safeInteger.map { Int(clamping: $0) } ?? 0,
                                                          elapsed: began.duration(to: .now))

@@ -118,7 +118,9 @@ import Testing
                                                reach: .init(folder: f.binder, proxyPort: 4242, open: false, setup: setup))
         for (plan, home) in [(plain, "plain"), (walled, "walled")] {
             #expect(plan.arguments.contains("--safe-mode") && !plan.arguments.contains("--plugin-dir") && !plan.tools.contains("Skill"))
-            #expect(value(after: "--tools", in: plan.arguments) == ClaudeReadLaunch.tools.joined(separator: ","))
+            let background = home == "plain" ? ClaudeReadLaunch.backgroundTools : []
+            #expect(value(after: "--tools", in: plan.arguments) == (ClaudeReadLaunch.tools + background).joined(separator: ","))
+            #expect(plan.environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == (home == "plain" ? nil : "1"))
             #expect(!FileManager.default.fileExists(atPath: f.root.appendingPathComponent(home + "/person").path))
         }
     }

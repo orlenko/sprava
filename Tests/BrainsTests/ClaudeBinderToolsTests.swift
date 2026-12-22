@@ -542,7 +542,14 @@ import Testing
         #expect(free.tools.isEmpty && free.arguments.contains("*") && free.environment["HTTPS_PROXY"] == nil)
         let tools = try ClaudeReadLaunch.plan(program: program, home: f.root.appendingPathComponent("tools"), sessionID: UUID(), credential: credential, policy: "p",
                                               reach: .init(folder: f.binder, proxyPort: 4242))
-        #expect(tools.tools == Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]))
+        #expect(tools.tools == Set(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit", "TaskStop", "TaskOutput"]))
+        #expect(tools.environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == nil)
+        #expect(free.environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1")
+        for flag in ["--tools", "--allowedTools"] {
+            let index = try #require(tools.arguments.firstIndex(of: flag))
+            let names = tools.arguments[index + 1].split(separator: ",")
+            #expect(names.contains("TaskStop") && names.contains("TaskOutput"))
+        }
         #expect(tools.directory.path == f.binder.path)
         // The session finds the proxy in every spelling it reads. An open one goes around it only for this Mac, which
         // the proxy would refuse; one kept inside its binder is told of no way around it.
@@ -676,6 +683,8 @@ import Testing
         #expect(marks < .seconds(2))
         #expect(ClaudeTurnActivity.words(tool: "mcp__sprava__update_notes", input: nil) == "Updating the notes")
         #expect(ClaudeTurnActivity.words(tool: "mcp__sprava__search_binder", input: nil) == "Searching the documents")
+        #expect(ClaudeTurnActivity.words(tool: "mcp__sprava__show_reply_preview", input: nil) == "Preparing a preview")
+        #expect(ClaudeTurnActivity.words(tool: "mcp__sprava__file_documents", input: nil) == "Filing documents")
         #expect(ClaudeTurnActivity.words(tool: "mcp__sprava__add_todo", input: nil) == "Updating the to-dos")
     }
 

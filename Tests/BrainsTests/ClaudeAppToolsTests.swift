@@ -105,7 +105,7 @@ import Testing
         #expect(argument("--mcp-config", todosOnly) == #"{"mcpServers":{"sprava":{"type":"sdk","name":"sprava"}}}"#)
 
         let withFiles = try plan(reach: .init(folder: binder, proxyPort: 9), appTools: tools)
-        #expect(withFiles.tools == Set(ClaudeReadLaunch.tools + [Self.name]))
+        #expect(withFiles.tools == Set(ClaudeReadLaunch.tools + ClaudeReadLaunch.backgroundTools + [Self.name]))
         #expect(argument("--allowedTools", withFiles)?.contains(Self.name) == true && argument("--allowedTools", withFiles)?.split(separator: ",").contains("Bash") == true)
     }
 

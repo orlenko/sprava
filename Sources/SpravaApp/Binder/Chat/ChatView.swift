@@ -151,6 +151,16 @@ private struct EntryView: View {
                     .buttonStyle(.link).font(.caption)
                 }
             }
+            if let preview = entry.preview {
+                Text("Preview · Still working").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: preview).textSelection(.enabled)
+                    .padding(8).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                Button("Copy preview") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(preview, forType: .string)
+                }
+                .buttonStyle(.link).font(.caption)
+            }
             if let activity = entry.activity {
                 Label { Text(verbatim: activity) } icon: { ProgressView().controlSize(.small) }
                     .font(.caption).foregroundStyle(.secondary)

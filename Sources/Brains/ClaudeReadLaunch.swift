@@ -29,6 +29,7 @@ package enum ClaudeReadLaunch {
         package var customMirror: Mirror { Mirror(self, children: ["folder": folder.path, "proxyPort": proxyPort, "variables": variables.count]) }
     }
     static let tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"]
+    static let backgroundTools = ["TaskStop", "TaskOutput"]
     /// What only Sprava writes in a binder, and the person in the two instruction files: the CLI's rules that
     /// refuse its file tools there. A rule names a path from the root of the disk with two slashes and reads it as
     /// a pattern, so the characters a pattern gives a meaning are escaped; a rule written from the working folder
@@ -371,7 +372,7 @@ package enum ClaudeReadLaunch {
             "HOME": home.path, "CLAUDE_CONFIG_DIR": home.appendingPathComponent("config").path,
             "CLAUDE_CODE_TMPDIR": home.appendingPathComponent("tmp").path, "TMPDIR": home.appendingPathComponent("tmp").path,
             "CLAUDE_CODE_OAUTH_TOKEN": credential, "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_TELEMETRY": "1"
         ]
         if let router {
@@ -403,12 +404,16 @@ package enum ClaudeReadLaunch {
         let person = personServers(setup?.servers ?? JSONObject(), variables: reach.map { CommandVariables.given($0.variables, open: $0.open) } ?? [:],
                                    marked: [AgentContainment.variable: mark])
         if reach != nil { try directory.write(Data(JSONWriter.compact(person.configuration).utf8), to: "person-servers.json") }
-        let offered = tools + (setup == nil ? [] : ["Skill"])
+        // Disabling background tasks also removes run_in_background from Bash and Agent.
+        // Leave native task control available during an open binder turn.
+        let background = reach?.open == true ? backgroundTools : []
+        if background.isEmpty { environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1" }
+        let offered = tools + background + (setup == nil ? [] : ["Skill"])
         let toolList = offered.joined(separator: ",")
         let appNames = appTools?.names ?? []
         let toolArguments = reach == nil
             ? (appNames.isEmpty ? ["--tools", "", "--disallowedTools", "*"] : ["--tools", "", "--allowedTools", appNames.joined(separator: ",")])
-            : ["--tools", toolList, "--allowedTools", (allowedTools + (setup == nil ? [] : ["Skill"]) + appNames + person.names.map { "mcp__" + $0 }).joined(separator: ",")]
+            : ["--tools", toolList, "--allowedTools", (allowedTools + background + (setup == nil ? [] : ["Skill"]) + appNames + person.names.map { "mcp__" + $0 }).joined(separator: ",")]
         let servers = appTools == nil ? "{\"mcpServers\":{}}" : JSONWriter.compact(.obj([("mcpServers", .obj([(ClaudeAppTools.server, .obj([("type", .str("sdk")), ("name", .str(ClaudeAppTools.server))]))]))]))
         if let reach {
             environment[AgentContainment.variable] = mark
