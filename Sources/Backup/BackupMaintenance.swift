@@ -15,6 +15,8 @@ extension Backup {
         public var stateSnapshot = false
         public var retention = false
         public var checked = false
+        /// Downloads were requested successfully. Retention and the primary check remain due.
+        public var waitingForCloudMaintenance = false
         /// What failed apart from the binders, by name (`backup_settings`, `backup_state`, `backup_key`, `other_mac`,
         /// `ownership_check`, `cloud_metadata`, `cloud_maintenance`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
         /// run tries it again.
@@ -154,10 +156,17 @@ extension Backup {
         var primaryDue = due(\.lastCheck, Self.weekly)
         // Snapshot work above can succeed even when older packs are cloud-only. Never mark a deferred
         // retention or verification as complete. Keep the independent second check on its own schedule.
-        if (retentionDue || primaryDue) && (try? maintenancePending(mirror, dir.appendingPathComponent("cache"))) != false {
-            fail("cloud_maintenance")
-            primaryDue = false
-        } else if retentionDue {
+        var readyForMaintenance = false
+        if retentionDue || primaryDue {
+            do {
+                m.waitingForCloudMaintenance = try maintenancePending(mirror, dir.appendingPathComponent("cache"))
+                readyForMaintenance = !m.waitingForCloudMaintenance
+            } catch {
+                fail("cloud_maintenance")
+            }
+            if !readyForMaintenance { primaryDue = false }
+        }
+        if retentionDue && readyForMaintenance {
             do {
                 try applyRetention(now: now)
                 m.retention = true

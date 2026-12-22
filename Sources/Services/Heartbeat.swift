@@ -52,7 +52,7 @@ public struct Heartbeat: Codable, Sendable, Equatable {
         enum CodingKeys: String, CodingKey {
             case last_start, last_success, last_idle, last_outcome, last_error, consecutive_failures, breaker
             case breaker_opened_at, expected_cadence_s, due_since, wedged, watchdog_exits, median_ms
-            case slowest_of_twenty_ms, retry_eligible_at
+            case slowest_of_twenty_ms, retry_eligible_at, maintenance_wait_since
         }
 
         /// The schema requires these keys even when empty, so they are written as null, never left out.
@@ -67,6 +67,7 @@ public struct Heartbeat: Codable, Sendable, Equatable {
             try c.encode(breaker, forKey: .breaker)
             try c.encode(breaker_opened_at, forKey: .breaker_opened_at)
             try c.encodeIfPresent(retry_eligible_at, forKey: .retry_eligible_at)
+            try c.encodeIfPresent(maintenance_wait_since, forKey: .maintenance_wait_since)
             try c.encode(expected_cadence_s, forKey: .expected_cadence_s)
             try c.encodeIfPresent(due_since, forKey: .due_since)
             try c.encode(wedged, forKey: .wedged)
@@ -86,6 +87,7 @@ public struct Heartbeat: Codable, Sendable, Equatable {
         public var breaker: String
         public var breaker_opened_at: String?
         public var retry_eligible_at: String?
+        public var maintenance_wait_since: String?
         public var expected_cadence_s: Int?
         public var due_since: String?
         public var wedged: Bool
@@ -95,7 +97,8 @@ public struct Heartbeat: Codable, Sendable, Equatable {
 
         public init(last_start: String? = nil, last_success: String? = nil, last_idle: String? = nil, last_outcome: String = "none",
                     last_error: JobError? = nil, consecutive_failures: Int = 0, breaker: String = "closed",
-                    breaker_opened_at: String? = nil, retry_eligible_at: String? = nil, expected_cadence_s: Int? = nil,
+                    breaker_opened_at: String? = nil, retry_eligible_at: String? = nil, maintenance_wait_since: String? = nil,
+                    expected_cadence_s: Int? = nil,
                     due_since: String? = nil,
                     wedged: Bool = false, watchdog_exits: Int? = nil, median_ms: Int? = nil,
                     slowest_of_twenty_ms: Int? = nil) {
@@ -108,6 +111,7 @@ public struct Heartbeat: Codable, Sendable, Equatable {
             self.breaker = breaker
             self.breaker_opened_at = breaker_opened_at
             self.retry_eligible_at = retry_eligible_at
+            self.maintenance_wait_since = maintenance_wait_since
             self.expected_cadence_s = expected_cadence_s
             self.due_since = due_since
             self.wedged = wedged

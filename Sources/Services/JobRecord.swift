@@ -26,6 +26,8 @@ public enum JobOutcome: Sendable, Equatable {
     /// Nothing to do because the feature is not set up here (no hub spool, an empty Shelf). Not a success either,
     /// but a job that keeps finding nothing to do is not overdue.
     case idle
+    /// All other due work succeeded. The primary repository needs iCloud files for maintenance.
+    case waitingForMaintenance
     case error(code: String, culprit: String?)
     case timeout
 }
@@ -48,14 +50,21 @@ public struct JobRecord: Codable, Sendable, Equatable {
     public var watchdogExits = 0
     public var durationsMS: [Int] = []
     public var running = false
+    struct MaintenanceWait: Codable, Sendable, Equatable {
+        let since: Date
+        let retryAt: Date
+        static let interval: TimeInterval = 60
+    }
+    private var maintenanceWait: MaintenanceWait?
 
     public init() {}
 
     /// Backoff after the breaker opens: 1, 5, 15, then 60 minutes (architecture 3.5).
     public static let backoff: [TimeInterval] = [60, 300, 900, 3600]
 
-    /// The end of an open breaker's backoff. The scheduler may dispatch the job later.
+    /// The end of a download wait or an open breaker's backoff. Dispatch can be later.
     var retryEligibleAt: Date? {
+        if breaker == "closed", !running { return maintenanceWait?.retryAt }
         guard breaker == "open", let breakerOpenedAt else { return nil }
         let step = max(0, min(backoffStep, Self.backoff.count - 1))
         return breakerOpenedAt.addingTimeInterval(Self.backoff[step])
@@ -65,6 +74,9 @@ public struct JobRecord: Codable, Sendable, Equatable {
     /// open breaker past its backoff becomes half-open for one trial.
     public mutating func mayRun(now: Date) -> Bool {
         guard !running else { return false }
+        // A clock rollback must not postpone backups beyond one polling interval.
+        if breaker == "closed", let wait = maintenanceWait, now < wait.retryAt,
+           wait.retryAt.timeIntervalSince(now) <= MaintenanceWait.interval { return false }
         switch breaker {
         case "open":
             guard let retryEligibleAt, now >= retryEligibleAt else { return false }
@@ -84,13 +96,18 @@ public struct JobRecord: Codable, Sendable, Equatable {
         running = false
         durationsMS.append(durationMS)
         if durationsMS.count > 20 { durationsMS.removeFirst(durationsMS.count - 20) }
+        if outcome != .waitingForMaintenance { maintenanceWait = nil }
         switch outcome {
         case .skipped:
             // A run that did nothing on purpose is never a success: failures and the breaker stay as they were.
             lastOutcome = "skipped"
-        case .idle, .ok:
-            // A completed check that finds the feature unconfigured also resolves its previous failure.
-            if outcome == .idle {
+        case .waitingForMaintenance, .idle, .ok:
+            // A successful download request ends a failure streak without claiming a completed check.
+            if outcome == .waitingForMaintenance {
+                lastOutcome = "skipped"
+                maintenanceWait = MaintenanceWait(since: min(maintenanceWait?.since ?? now, now),
+                                                  retryAt: now.addingTimeInterval(MaintenanceWait.interval))
+            } else if outcome == .idle {
                 lastOutcome = "skipped"
                 lastIdle = now
             } else {
@@ -118,6 +135,7 @@ public struct JobRecord: Codable, Sendable, Equatable {
     /// (architecture 3.4).
     public mutating func recordWatchdogExit(at now: Date, threshold: Int) {
         running = false
+        maintenanceWait = nil
         watchdogExits += 1
         lastOutcome = "error"
         lastErrorAt = now
@@ -177,6 +195,7 @@ public struct JobRecord: Codable, Sendable, Equatable {
             breaker: breaker,
             breaker_opened_at: breakerOpenedAt.map { ISOTime.string($0) },
             retry_eligible_at: retryEligibleAt.map { ISOTime.string($0) },
+            maintenance_wait_since: maintenanceWait.map { ISOTime.string($0.since) },
             expected_cadence_s: spec.expectedCadence,
             due_since: due.flatMap { $0 < now ? ISOTime.string($0) : nil },
             wedged: wedged,
@@ -205,6 +224,7 @@ extension JobRecord {
         watchdogExits = try c.decodeIfPresent(Int.self, forKey: .watchdogExits) ?? 0
         durationsMS = try c.decodeIfPresent([Int].self, forKey: .durationsMS) ?? []
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        maintenanceWait = try c.decodeIfPresent(MaintenanceWait.self, forKey: .maintenanceWait)
         // A record this code could never have written is unreadable, so the start sets the file aside and every job
         // gets a half-open trial (`JobRecords.loadAtStart`): an out-of-range step would crash every launch, and an
         // open breaker with no opening time would pause its job for good.

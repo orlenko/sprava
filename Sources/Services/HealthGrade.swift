@@ -5,6 +5,8 @@ import SpravaKit
 public enum HealthGrade: Int, Sendable, Comparable {
     case green, waking, amber, red, unknown
 
+    public static let maintenanceGrace: TimeInterval = 15 * 60
+
     public static func < (lhs: HealthGrade, rhs: HealthGrade) -> Bool { lhs.rawValue < rhs.rawValue }
 
     /// The beat's age is counted from the later of the last beat and the last wake. Under 2 minutes is green,
@@ -28,8 +30,15 @@ public enum HealthGrade: Int, Sendable, Comparable {
         if job.breaker == "open" || job.wedged { return .red }
         let failed = job.consecutive_failures > 0 || ["error", "timeout"].contains(job.last_outcome)
         var grade: HealthGrade = failed ? .amber : .green
+        // A recent pass reached the download step without a failure. Warn about a prolonged
+        // wait separately from a scheduler that has stopped making attempts.
+        var pendingAttempt: Date?
+        if key == "backup", !failed, job.breaker == "closed", let since = ISOTime.date(job.maintenance_wait_since) {
+            if now.timeIntervalSince(since) >= maintenanceGrace { grade = .amber }
+            pendingAttempt = ISOTime.date(job.last_start)
+        }
         if let cadence = job.expected_cadence_s {
-            let base = [ISOTime.date(job.last_success), ISOTime.date(job.last_idle), lastWake, startedAt].compactMap { $0 }.max()!
+            let base = [ISOTime.date(job.last_success), ISOTime.date(job.last_idle), pendingAttempt, lastWake, startedAt].compactMap { $0 }.max()!
             let age = now.timeIntervalSince(base)
             let (amber, red) = overdue(key: key, cadence: TimeInterval(cadence))
             if age > red { grade = .red } else if age > amber { grade = max(grade, .amber) }

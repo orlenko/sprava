@@ -163,7 +163,17 @@ import Testing
         try b.setUp(primary: base.appendingPathComponent("mirror"), iCloudKeychain: false, deviceID: c.deviceID)
         b.maintenancePending = { _, _ in true }
         let outcome = BackupJob.run(context(c, rows: []), backup: b, now: now) { _, _, _ in }
-        #expect(outcome == .error(code: "backup_maintenance_offline", culprit: nil))
+        #expect(outcome == .waitingForMaintenance)
+        b.maintenancePending = { _, _ in throw CocoaError(.fileReadUnknown) }
+        #expect(BackupJob.run(context(c, rows: []), backup: b, now: now) { _, _, _ in }
+            == .error(code: "backup_maintenance_request_failed", culprit: nil))
+        #expect(try b.state().lastCheck == nil)
+        #expect(try b.state().lastForget == nil)
+        // A successful download request cannot hide a separate queue failure.
+        b.maintenancePending = { _, _ in true }
+        try Data("[{".utf8).write(to: c.support.appendingPathComponent("backup/backup.sqlite"))
+        #expect(BackupJob.run(context(c, rows: []), backup: b, now: now) { _, _, _ in }
+            == .error(code: "backup_requests_unreadable", culprit: nil))
     }
 
     @Test(.enabled(if: hasRestic)) func theJobRunsARequestThenWhatIsDue() throws {

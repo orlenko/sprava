@@ -57,6 +57,26 @@ import Testing
         #expect(!failed.restartHelps && failed.problem?.hasPrefix("The last run took too long.") == true)
     }
 
+    @Test func cloudMaintenanceExplainsNormalWaitBeforeOfferingTroubleshooting() throws {
+        var backup = job {
+            $0.last_outcome = "skipped"
+            $0.maintenance_wait_since = ISOTime.string(Self.now)
+            $0.retry_eligible_at = ISOTime.string(Self.now.addingTimeInterval(60))
+        }
+        let words = JobWords.of(backup, key: "backup", grade: .green, now: Self.now)
+        let message = try #require(words.problem)
+        #expect(message.contains("waiting for files from iCloud") && message.contains("retry automatically after"))
+        #expect(!message.contains("failed") && !message.contains("connection") && !words.restartHelps)
+        #expect(SupportDetails.job(backup).contains("waiting for iCloud since"))
+        let late = JobWords.of(backup, key: "backup", grade: .amber, now: Self.now.addingTimeInterval(900))
+        #expect(late.problem?.contains("Check your connection") == true && !late.restartHelps)
+        backup.maintenance_wait_since = nil
+        backup.last_outcome = "error"
+        backup.last_error = .init(at: ISOTime.string(Self.now), code: "backup_maintenance_request_failed")
+        let failed = JobWords.of(backup, key: "backup", grade: .amber, now: Self.now)
+        #expect(failed.problem?.contains("couldn’t request") == true)
+    }
+
     @Test func cloudChecksShowWhatIsWaitingAndKeepAutomaticRetryVisible() {
         let backup = job {
             $0.breaker = "open"
