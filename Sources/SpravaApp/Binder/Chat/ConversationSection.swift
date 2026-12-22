@@ -30,6 +30,12 @@ struct ConversationSection: View {
                 // SwiftUI measures the window's minimum with almost no width, so opening one pushed the page above the window's top.
                 if !model.connected {
                     ConnectionPanel(model: model, adopted: row.teka.isAdopted, folder: row.folder, openBrains: openBrains)
+                    if let prompt = model.discussionPrompts[row.folder.standardizedFileURL] {
+                        HStack {
+                            Text(verbatim: prompt).foregroundStyle(.secondary)
+                            Button("Dismiss") { model.dismissDiscussion(in: row.folder) }
+                        }
+                    }
                 }
                 ChatView(chat: model.chat, connected: model.connected && !model.startingNew, openAssistant: openBrains,
                          restartBackground: restartBackground, suggestion: suggestion)

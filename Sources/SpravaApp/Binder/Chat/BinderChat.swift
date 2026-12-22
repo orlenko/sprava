@@ -58,6 +58,7 @@ final class BinderChat: ObservableObject {
     /// One binder's conversation as the page keeps it.
     struct Thread {
         var draft = ""
+        var focusRequest: UUID?
         var queued: [Queued] = []
         /// The person asked for a queued message now: it goes when the reply being stopped has ended, however it ends.
         var sendAfterStop = false
@@ -150,6 +151,20 @@ final class BinderChat: ObservableObject {
             }
         }
     }
+    var focusRequest: UUID? { shown.focusRequest }
+
+    /// Only edit the composer. A running turn and its queue are untouched.
+    func insertDiscussion(_ prompt: String) {
+        guard let shownKey else { return }
+        draft = draft.isEmpty ? prompt : draft + "\n\n" + prompt
+        threads[shownKey]?.focusRequest = UUID()
+    }
+
+    func focused(_ request: UUID) {
+        guard let shownKey, focusRequest == request else { return }
+        threads[shownKey]?.focusRequest = nil
+    }
+
     /// Names files in the message being written for `folder`'s binder: one quoted path on a line, as a terminal
     /// session puts a dragged file's path in its prompt (plan section 8 row 17). The person sees them in the box and
     /// can take any out; the binder's agent reads the files it is told of. Quoted, so a path stays whole when the

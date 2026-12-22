@@ -215,11 +215,18 @@ private extension EntryView {
 private struct Composer: View {
     @ObservedObject var chat: BinderChat
     @StateObject private var measure = ComposerMeasure()
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !chat.queued.isEmpty { QueuedLines(chat: chat) }
             DraftEditor(text: Binding(get: { chat.draft }, set: { chat.draft = $0 }))
+                .focused($focused)
+                .onChange(of: chat.focusRequest, initial: true) { _, request in
+                    guard let request else { return }
+                    focused = true
+                    chat.focused(request)
+                }
                 .frame(height: measure.height(chat.draft))
                 .background(MessageBox())
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measure.width = $0 }

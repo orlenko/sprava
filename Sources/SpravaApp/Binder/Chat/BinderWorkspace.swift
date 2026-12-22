@@ -25,6 +25,13 @@ final class BinderWorkspaceSelection: ObservableObject {
         settings.remove(folder.standardizedFileURL)
     }
 
+    /// Both layouts must reveal chat, including before the binder's first conversation.
+    func showConversation(in folder: URL) {
+        settings.remove(folder.standardizedFileURL)
+        setOpensConversation(true, for: folder)
+        choose(.conversation, for: folder)
+    }
+
     /// The parts of Project, one at a time, so the documents and history are not below a long to-do list (issue #593).
     enum PageTab: String, CaseIterable, Hashable { case todos = "To-dos", explore = "Explore", history = "History", instructions = "Instructions" }
     /// One choice for the window, kept through reloads, polls, edits and other binders: a tab is picked for a task, such as finding

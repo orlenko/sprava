@@ -536,6 +536,11 @@ struct ShelfView: View {
             }
             }
         }
+        .environment(\.discussTodo, { folder, item in
+            binderWorkspace.showConversation(in: folder)
+            binderConversation.discuss(item, in: folder, alreadyOpen: model.selection == folder)
+            model.selection = folder
+        })
         .sheet(item: $renaming) { target in
             BinderRenameSheet(row: target.row) { try await model.rename(target.row, to: $0) }
         }
