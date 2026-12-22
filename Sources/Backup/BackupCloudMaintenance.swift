@@ -3,6 +3,32 @@ import Foundation
 import SpravaKit
 
 extension Backup {
+    private static func children(_ directory: URL) -> [URL] {
+        guard SafeFile.isTrustedFolder(directory) else { return [] }
+        return (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [],
+                                                             options: .skipsHiddenFiles)) ?? []
+    }
+
+    /// A partially used pack can contain years of archived documents. Check flags only, stopping
+    /// at the first placeholder. Restic still verifies the repository and decides what is unused.
+    static func hasCloudOnlyPack(in repository: URL,
+                                 isCloudOnly: (URL, UInt32) -> Bool = { _, flags in flags & UInt32(SF_DATALESS) != 0 }) -> Bool {
+        guard SafeFile.isTrustedFolder(repository) else { return false }
+        for shard in children(repository.appendingPathComponent("data")) {
+            let prefix = shard.lastPathComponent
+            guard prefix.wholeMatch(of: /[0-9a-f]{2}/) != nil else { continue }
+            for file in children(shard) {
+                let name = file.lastPathComponent
+                var info = stat()
+                guard name.hasPrefix(prefix), name.wholeMatch(of: /[0-9a-f]{64}/) != nil,
+                      lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid()
+                else { continue }
+                if isCloudOnly(file, info.st_flags) { return true }
+            }
+        }
+        return false
+    }
+
     /// Restic checks the real repository with a fresh cache. Its normal cache gives us a hint about
     /// which packs hold directory trees. Use names only, never cache bytes in place of a repository read.
     /// A missing or incomplete cache just leaves more work to restic.
@@ -11,13 +37,8 @@ extension Backup {
                                        flags & UInt32(SF_DATALESS) != 0 && FileManager.default.isUbiquitousItem(at: file)
                                    },
                                    download: (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) }) throws -> Bool {
-        let fm = FileManager.default
         var requests = 0
         var remaining = 32 * 1024 * 1024
-        func children(_ directory: URL) -> [URL] {
-            guard SafeFile.isTrustedFolder(directory) else { return [] }
-            return (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [], options: .skipsHiddenFiles)) ?? []
-        }
         func request(_ file: URL) throws {
             var info = stat()
             guard file.lastPathComponent.wholeMatch(of: /[0-9a-f]{64}/) != nil,

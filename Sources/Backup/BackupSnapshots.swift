@@ -96,21 +96,23 @@ extension Backup {
         // Sprava's own state snapshots follow the same rule as the binders', so a capture attachment deleted long ago
         // does not stay in them for ever.
         let tags = st.binders.keys.sorted().map { "binder:\($0)" } + ["sprava-state"]
-        func apply(_ r: Restic) throws {
+        func apply(_ r: Restic, mirror: Bool) throws {
             let hosts = macs + (Self.adoptsLegacy(s, r.repository) ? [Self.legacyHost] : [])
             for tag in tags {
                 try r.forget(tag: tag, hosts: hosts, keepLast: s.keepLast, keepWithinDays: s.keepWithinDays,
                              keepMonthly: s.keepMonthly, keepYearly: s.keepYearly, prune: false)
             }
-            try r.prune()
+            // Still reclaim whole unused packs. Rewriting partially used data packs would have
+            // to read archived documents back from the cloud just to run weekly cleanup.
+            try r.prune(repackCacheableOnly: mirror && mirrorHasCloudOnlyPacks(r.repository))
         }
-        try apply(engine(s.primary))
+        try apply(engine(s.primary), mirror: true)
         st.lastForget = ISOTime.string(now)
         try save(st)
         // The second backup holds pinned copies (always kept) and its own drill snapshots, which follow the rule too.
         // One that is away fails here and is tried with the next weekly run; the mirror's retention still counts.
         if s.second != nil {
-            do { try apply(engine(s.second)) } catch {
+            do { try apply(engine(s.second), mirror: false) } catch {
                 throw Failure(message: "retention could not run on the second backup (\(error))")
             }
         }

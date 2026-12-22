@@ -396,8 +396,8 @@ public struct Restic: Sendable {
         return out
     }
 
-    public func prune() throws {
-        try checked(["prune"])
+    public func prune(repackCacheableOnly: Bool = false) throws {
+        try checked(repackCacheableOnly ? ["prune", "--repack-cacheable-only"] : ["prune"])
     }
 
     public func check(readDataSubset: String? = nil) throws {
