@@ -68,6 +68,7 @@ public enum BackupJob {
         if m.snapshots > 0 || m.failed > 0 || m.retention || m.checked {
             context.log("backup snapshots=\(m.snapshots) unchanged=\(m.unchanged) failed=\(m.failed) failed_parts=\(m.failedParts.joined(separator: ",")) state=\(m.stateSnapshot) retention=\(m.retention) checked=\(m.checked)")
         }
+        if m.readBackWaiting { context.log("backup waiting=cloud_read_back") }
         if !m.maintenanceErrors.isEmpty {
             context.log("backup maintenance " + m.maintenanceErrors.joined(separator: " "))
         }

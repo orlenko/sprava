@@ -97,7 +97,10 @@ attachments remain ordinary files, including attachments whose names end in `.sq
   long; it is cancelled only after a stretch with no progress, as architecture 3.4 already requires for
   backups.
 - Weekly: `restic check` of the repository's structure. Monthly: `restic check --read-data-subset n/12`, with
-  n going from 1 to 12 in turn, so every byte is read back over a year.
+  n going from 1 to 12 in turn, so every byte is read back over a year. While any pack of the mirror is only in
+  iCloud, the read-back waits and the structure check runs without it: restic would fail on that pack, and
+  Sprava does not download the archive to read it. A mirror that always has evicted packs is therefore checked
+  for structure, never read back.
 
 ### 3.4 Is it really in iCloud?
 
