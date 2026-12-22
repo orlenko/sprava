@@ -4,9 +4,12 @@
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 python3 - "$repo" <<'PY'
+import bz2
+import hashlib
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +17,11 @@ import tempfile
 import unittest
 
 REPO = Path(sys.argv[1])
+# curl: serves the stand-in for the file the URL names, and records that it was asked.
+CURL = '''echo "curl $*" >> "$TEST_LOG"
+while [ $# -gt 1 ]; do [ "$1" != -o ] || out=$2; shift; done
+case "$1" in *.bz2) cp "$TEST_DOWNLOADS/restic.bz2" "$out" ;; */LICENSE) cp "$TEST_DOWNLOADS/LICENSE" "$out" ;; *) exit 22 ;; esac
+'''
 PRODUCTS = ["SpravaApp", "sprava", "sprava-runtime", "sprava-mcp", "sprava-extract"]
 
 
@@ -48,10 +56,6 @@ class BuildAppTests(unittest.TestCase):
         (framework / "Autoupdate").touch()
         for name in PRODUCTS:
             (self.products / name).write_text(name + "\n")
-        self.restic = self.root / "restic" / "bin" / "restic"
-        self.restic.parent.mkdir(parents=True)
-        self.restic.write_text("restic\n")
-        self.restic.chmod(0o755)
         self.log = self.root / "events"
         self.log.touch()
         self.bin = self.root / "bin"
@@ -119,14 +123,38 @@ sys.exit(0)
         fake.chmod(0o755)
         for name in ["swift", "codesign", "plutil", "pgrep", "security"]:
             (self.bin / name).symlink_to(fake)
+        # Another restic on PATH, as Homebrew leaves one; the build never takes it.
+        for name, text in [("restic", "echo unpinned"), ("curl", CURL)]:
+            (self.bin / name).write_text("#!/bin/sh\n" + text)
+            (self.bin / name).chmod(0o755)
+        self.downloads = self.root / "downloads"
+        self.downloads.mkdir()
+        (self.downloads / "restic.bz2").write_bytes(bz2.compress(b"pinned restic\n"))
+        (self.downloads / "LICENSE").write_text("restic licence\n")
+        self.pin_restic()
         self.bundle = self.root / "staging with spaces" / "Sprava.app"
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", TEST_LOG=str(self.log),
-                        TEST_PRODUCTS=str(self.products), SPRAVA_RESTIC=str(self.restic),
+                        TEST_PRODUCTS=str(self.products), TEST_DOWNLOADS=str(self.downloads),
                         SPRAVA_APP_BUNDLE=str(self.bundle), TEST_IDENTITIES="Developer ID Application")
-        self.env.pop("SPRAVA_SIGN_IDENTITY", None)
+        for name in ["SPRAVA_SIGN_IDENTITY", "SPRAVA_RESTIC"]:
+            self.env.pop(name, None)
         # Run from a hook, git's own variables would point build-app.sh at the real repository instead of this copy.
         for name in [k for k in self.env if k.startswith("GIT_")]:
             del self.env[name]
+
+    def pin_restic(self):
+        """The real fetch-restic.sh, pinned to the stand-in downloads."""
+        source = REPO / "scripts/fetch-restic.sh"
+        if not source.exists():
+            return
+        text = source.read_text()
+        for name, file in [("sha256", "restic.bz2"), ("license_sha256", "LICENSE")]:
+            digest = hashlib.sha256((self.downloads / file).read_bytes()).hexdigest()
+            text, count = re.subn(rf"(?m)^{name}=[0-9a-f]{{64}}$", f"{name}={digest}", text)
+            self.assertEqual(count, 1, name)
+        script = self.repo / "scripts/fetch-restic.sh"
+        script.write_text(text)
+        script.chmod(0o755)
 
     def previous(self):
         self.bundle.mkdir(parents=True)
@@ -231,13 +259,27 @@ sys.exit(0)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual((self.bundle / "version").read_text(), "old\n")
 
-    def test_missing_restic_builds_and_copies_nothing(self):
+    def test_the_pinned_restic_is_bundled_whatever_restic_is_installed(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.bundle / "Contents/MacOS/restic").read_text(), "pinned restic\n")
+        self.assertEqual((self.bundle / "Contents/Resources/restic-LICENSE.txt").read_text(), "restic licence\n")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(self.log.read_text().count("curl "), 2)    # kept for the second build
+
+    def test_a_restic_download_that_is_not_the_pinned_one_builds_nothing(self):
         self.previous()
-        result = self.run_script(SPRAVA_RESTIC=str(self.root / "missing" / "restic"))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("restic not found", result.stderr)
-        self.assertNotIn("swift", self.log.read_text())
-        self.assertEqual((self.bundle / "version").read_text(), "old\n")
+        for name in ["restic.bz2", "LICENSE"]:
+            with self.subTest(name):
+                good = (self.downloads / name).read_bytes()
+                (self.downloads / name).write_bytes(bz2.compress(b"tampered\n"))
+                result = self.run_script()
+                (self.downloads / name).write_bytes(good)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not the pinned", result.stderr)
+                self.assertNotIn("swift", self.log.read_text())
+                self.assertFalse((self.repo / "build/restic/restic").exists())
+                self.assertEqual((self.bundle / "version").read_text(), "old\n")
 
     def test_failed_model_helper_build_builds_nothing_else(self):
         self.previous()

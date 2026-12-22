@@ -32,7 +32,7 @@ Nothing touches a live binder until you adopt it in the app.
 
 Download the signed Sprava app from [GitHub Releases](https://github.com/orlenko/sprava/releases/latest). Extract the ZIP, move Sprava to Applications and open it. Starting with 0.1.2, Sprava checks for updates automatically and asks before installing one. Choose **Sprava → Check for Updates…** for a manual check. Earlier versions need one manual installation to acquire the updater.
 
-To publish from the release Mac, bump `CFBundleShortVersionString` in `Resources/App-Info.plist` and merge the release changes. Run `./scripts/release.sh` from that commit on main. It builds with Developer ID, signs the archive and update feed, tags the commit as `v<version>`, and publishes the ZIP and feed together. The Sparkle signing key lives in the release Mac’s Keychain under the account `ca.orlenko.sprava.updates`. Official releases use the release Mac’s `voiceislocal-notary` Keychain profile by default. Set `SPRAVA_NOTARY_PROFILE` to use another stored notarytool profile. Publication requires Apple’s acceptance, a valid stapled ticket, and a successful Gatekeeper check on the app extracted from the final ZIP.
+To publish from the release Mac, bump `CFBundleShortVersionString` in `Resources/App-Info.plist` and merge the release changes. Run `./scripts/release.sh` from that commit on main. It builds with Developer ID, signs the archive and update feed, and uploads both as a draft release that nobody is offered. Try that build, then type its version at the prompt: the script tags the commit as `v<version>` and makes the release public. It refuses if no pass of the whole test suite is recorded for the commit. [Releasing](docs/manual-checks.md#releasing) has the steps for a run without a terminal, the smoke check, and what to do about a bad release. The Sparkle signing key lives in the release Mac’s Keychain under the account `ca.orlenko.sprava.updates`. Official releases use the release Mac’s `voiceislocal-notary` Keychain profile by default. Set `SPRAVA_NOTARY_PROFILE` to use another stored notarytool profile. Publication requires Apple’s acceptance, a valid stapled ticket, and a successful Gatekeeper check on the app extracted from the final ZIP.
 
 After publishing, check the open to-dos in **Improvements** against the shipped version. Use **Mark Done** for each suggestion whose requested behavior you verified. Leave partial fixes and workarounds open. Keep the suggestions and any examples from binders out of public release notes.
 
@@ -48,6 +48,7 @@ $(swift build --show-bin-path)/sprava shelf
 $(swift build --show-bin-path)/sprava now ~/binders/kitchen-reno
 ./scripts/build-app.sh         # build/Sprava.app, signed (docs/manual-checks.md, "Signing"), not launched; replaced only when the build succeeds
 ./scripts/test-build-app.sh    # tests build-app.sh with stand-in tools
+./scripts/fetch-restic.sh      # build/restic/restic, the pinned restic build-app.sh bundles; kept once fetched
 ./scripts/build-llm.sh         # build/llm/sprava-llm, the pinned llama-server build-app.sh bundles; kept once built
 ./scripts/restart-app.sh       # build, install in /Applications, restart background work and open
 ./scripts/make-app-icon.sh     # Resources/AppIcon: AppIcon.icns, and with Xcode Assets.car, from the sketches; run when they change
@@ -56,9 +57,9 @@ $(swift build --show-bin-path)/sprava now ~/binders/kitchen-reno
 For a fresh machine, install Xcode from the App Store, open it once to accept its licence and install its components,
 and select it (`sudo xcode-select -s /Applications/Xcode.app`; `xcode-select -p` then prints
 `/Applications/Xcode.app/Contents/Developer`). Then install restic
-(`brew install restic`, or set `SPRAVA_RESTIC` to its executable) and cmake (`brew install cmake`, which
-`scripts/build-llm.sh` needs to build the pinned llama.cpp of the local model helper once), clone this repository, and run
-`./scripts/restart-app.sh`. The machine needs macOS 27, Swift 6.4 and Xcode. In the app, use
+(`brew install restic`, or set `SPRAVA_RESTIC` to its executable; only the tests use it, since the app bundles the
+release `scripts/fetch-restic.sh` pins) and cmake (`brew install cmake`, which `scripts/build-llm.sh` needs to build
+the pinned llama.cpp of the local model helper once), clone this repository, and run `./scripts/restart-app.sh`. The machine needs macOS 27, Swift 6.4 and Xcode. In the app, use
 Health › Set Up Background Work and approve Sprava in Login Items, then create a binder with invented
 notes and documents. Each machine has its own app state and background-work approval.
 

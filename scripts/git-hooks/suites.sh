@@ -4,7 +4,8 @@
 # how it is tested: Sources/, Tests/, Resources/ (the manifest links a plist from there), Package.swift, the
 # dependency lockfile Package.resolved, scripts/test.sh, or any .swift file; the companion suite (companion/test.sh)
 # when they touch companion/; and the hook suite (scripts/git-hooks/test-hooks.sh, test-pr-check.sh and test-gate.sh, in throwaway
-# repositories) when they touch the hooks or the scripts beside them that the gate runs. Its own changes are
+# repositories, and $script_tests below) when they touch the hooks, the scripts beside them that the gate runs, or
+# those that build, install and release the app. Its own changes are
 # those against its first parent (for a merge, what it brings to that line), or every file for a root commit;
 # renames count as a removal and an addition, so both paths are seen.
 # A suite passes only when its runner exits with status zero; the summary line is only reported. A pass is then
@@ -28,6 +29,8 @@ tree="$hooks/push-tree"
 cache_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/sprava-hooks
 cache="$cache_dir/passed-trees"
 suites_run=0; suites_cached=0; commits_skipped=0
+# The tests of the scripts that build, install and release the app, and of test.sh itself, all with stand-in tools.
+script_tests="test-build-app test-notarize-release test-release-notes test-release test-restart-app test-test"
 
 # Puts the commit in the persistent worktree: a forced detached checkout, then removal of everything untracked
 # except .build. A missing or broken worktree is recreated.
@@ -45,6 +48,12 @@ checkout_tree() {
 run_suite() {    # <folder> <runner> <log> [<runner argument>...]
     folder=$1; runner=$2; log=$3; shift 3
     (cd "$folder" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX && "$runner" "$@") > "$log" 2>&1 </dev/null 9>&-
+}
+
+run_script_tests() {
+    for name in $script_tests; do
+        [ ! -x "$dir/scripts/$name.sh" ] || run_suite "$dir" "scripts/$name.sh" "$work/out" || return
+    done
 }
 
 # Which Swift tests a commit needs: ALL, NONE or a --filter pattern (scripts/affected-tests.sh in the commit's own
@@ -99,6 +108,7 @@ test_commit() {
     grep -qE '^(Sources|Tests|Resources)/|^Package\.(swift|resolved)$|^scripts/test\.sh$|\.swift$' "$work/changed" && need_swift=1    # as in pre-commit
     grep -q '^companion/' "$work/changed" && need_companion=1
     grep -qE '^scripts/(git-hooks/|install-hooks\.sh$|pr-check\.sh$|affected-tests\.sh$|merge-pr\.sh$)' "$work/changed" && need_hooks=1
+    grep -qE '^scripts/((build|restart)-app|build-llm|fetch-restic|(notarize-)?release|test|test-[a-z-]*)\.sh$|^scripts/release-notes\.sed$' "$work/changed" && need_hooks=1
     if [ $((need_swift + need_companion + need_hooks)) -eq 0 ]; then commits_skipped=$((commits_skipped + 1)); return 0; fi
     drop_cached
     [ $((need_swift + need_companion + need_hooks)) -eq 0 ] && return 0
@@ -163,12 +173,13 @@ $who: companion tests failed for $short ($label): companion/test.sh exit status 
             suites_run=$((suites_run + 1))
             if run_suite "$dir" scripts/git-hooks/test-hooks.sh "$work/out" \
                 && { [ ! -x "$dir/scripts/git-hooks/test-pr-check.sh" ] || run_suite "$dir" scripts/git-hooks/test-pr-check.sh "$work/out"; } \
-                && { [ ! -x "$dir/scripts/git-hooks/test-gate.sh" ] || run_suite "$dir" scripts/git-hooks/test-gate.sh "$work/out"; }; then
+                && { [ ! -x "$dir/scripts/git-hooks/test-gate.sh" ] || run_suite "$dir" scripts/git-hooks/test-gate.sh "$work/out"; } \
+                && run_script_tests; then
                 record_pass hooks "$tree_sha"
                 echo "$who: $short ($label): hook tests passed" >&2
             else
                 status=$?
-                details=$(grep -E -A3 '^FAIL' "$work/out" | head -20 || true)
+                details=$(grep -E -A3 '^(FAIL|ERROR)' "$work/out" | head -20 || true)
                 [ -n "$details" ] || details=$(tail -30 "$work/out")
                 fail "$details
 $who: hook tests failed for $short ($label): exit status $status"

@@ -111,6 +111,40 @@ Later updates signed by the same team keep the constraint and need only step 5 a
     app renews its background registration before starting the new runtime. Check Health for a working
     connection and verify that the update did not produce a runtime launch-constraint crash.
 
+## Releasing
+
+From the release Mac, on a clean checkout of main that holds the new version number:
+
+1. `./scripts/release.sh`. It checks that the whole suite passed on this commit, builds, signs, notarizes, and uploads
+   the ZIP and update feed as a draft release. A draft is visible only to people who can write to the repository.
+2. Smoke check that exact build: `./scripts/restart-app.sh --install build/Sprava.app --team <team id>` installs it as
+   an update does. Health shows the runtime running and the new version, a binder opens, and what this release
+   changed works. The update dialog itself cannot be tried before the release is public.
+3. Type the version at the prompt. The script tags the commit and makes the release public. Any other answer leaves
+   the draft.
+
+An agent, or any run without a terminal, stops after step 1. Whoever did the smoke check then runs
+`./scripts/release.sh publish --smoke-passed <version>`. Main may have moved on by then; what is published is still
+the prepared build. If the smoke check fails, merge the fix and run step 1 again: it replaces the draft under the
+same version.
+
+### Withdraw a bad release
+
+A published version cannot be taken back from a Mac that installed it. Sparkle never installs an older build over
+a newer one, and nothing can remove or disable a copy remotely.
+
+1. **Stop offering it.** `gh release edit v<previous> -R orlenko/sprava --latest`. The feed address follows the release
+   marked latest, so Macs that have not updated are told they are up to date, and the download link gives the previous
+   version. A Mac that already downloaded the update may still install it.
+2. **Say so.** Put a line at the top of the bad release's notes. Leave its tag and files: the tag records what was
+   shipped.
+3. **Ship a higher version.** Revert or fix the change, bump the version and release again. This is the only way to
+   repair Macs that already updated; they get it at their next daily check.
+
+Someone who cannot wait can quit Sprava and replace it by hand with the previous ZIP. That is safe only if the bad
+release did not change how Sprava stores its data; check that first. Never reuse the version number: `release.sh`
+refuses one that is published, or whose tag names another commit.
+
 ## Increment 5: the capture inbox and the intake cards
 
 Use an invented binder adopted in the installed app (never a live one).
