@@ -1,0 +1,45 @@
+# Runs the whole Swift suite, the one scripts/merge-pr.sh runs before a merge, on a clean GitHub Mac.
+#
+# It is advice. The gate stays the git hooks and merge-pr.sh on the machine that merges: nothing there waits for this
+# run or reads its result, and it must not become a required check. It exists to catch what passes only on that
+# machine, and a merge made without the gate.
+name: Swift suite (advisory)
+
+on:
+  # What the package builds from and how it is tested, as in scripts/git-hooks/suites.sh, and this file.
+  pull_request:
+    paths: &inputs ['Sources/**', 'Tests/**', 'Resources/**', 'Package.swift', 'Package.resolved', 'scripts/test.sh', '**.swift', '.github/workflows/swift-suite.yml']
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run of an older one. Runs on main are kept: each is a different merge.
+concurrency:
+  group: swift-suite-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Without restic the backup tests skip themselves, and the run would pass with backups untested.
+      - name: Install restic
+        run: brew install restic && restic version
+
+      - name: Say what this runs on
+        run: sw_vers && swift --version && sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+
+      - name: Run the suite
+        run: ./scripts/test.sh
