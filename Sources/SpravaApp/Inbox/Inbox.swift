@@ -210,7 +210,12 @@ struct InboxView: View {
 
     /// A binder's name in a picker, with its whole folder path when another binder has the same name: two such
     /// binders can sit in folders whose own names match too, and the person must see which one a card goes to.
-    func label(_ row: ShelfRow) -> String { Self.label(name: row.name, folder: row.folder, sharesName: sharesName(row)) }
+    func label(_ row: ShelfRow) -> String { Self.pickerLabel(row, among: adopted) }
+
+    static func pickerLabel(_ row: ShelfRow, among rows: [ShelfRow]) -> String {
+        let shared = rows.contains { $0.folder != row.folder && fold($0.displayName) == fold(row.displayName) }
+        return label(name: row.displayName, folder: row.folder, sharesName: shared)
+    }
 
     static func label(name: String, folder: URL, sharesName: Bool) -> String {
         sharesName ? "\(name) (\((folder.standardizedFileURL.path as NSString).abbreviatingWithTildeInPath))" : name
@@ -328,7 +333,7 @@ struct InboxView: View {
                                 HStack {
                                     Text(r.title).font(.headline)
                                     Spacer()
-                                    Text(rows.first { $0.folder.standardizedFileURL.path == r.binder }?.name ?? "").foregroundStyle(.secondary)
+                                    Text(rows.first { $0.folder.standardizedFileURL.path == r.binder }?.displayName ?? "").foregroundStyle(.secondary)
                                 }
                                 if let s = r.summary { Text(s).font(.callout) }
                                 Text((r.reasons.lines + (r.reasons.more > 0 ? ["and \(r.reasons.more) more"] : [])).joined(separator: "; "))

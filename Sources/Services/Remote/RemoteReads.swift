@@ -41,15 +41,16 @@ public enum RemoteReads {
     /// Where `id` is on the shelf, found without reading any binder: every request of a page names its binder, a
     /// running turn's every second or two. The folders are the ones `Shelf.rows` lists: the registry's entries
     /// that are not archived, when the person shows the registry, then the picked folders.
-    static func place(of id: String, support: URL) -> (folder: URL, source: ShelfRow.Source)? {
+    static func place(of id: String, support: URL) -> (folder: URL, source: ShelfRow.Source, displayName: String?)? {
         guard isID(id), let ids = try? BinderIDs.load(support.appendingPathComponent("binder-ids.json")) else { return nil }
         let store = ShelfStore(supportDirectory: support)
+        let listing = try? store.readListing()
         for entry in ((try? store.registryForShelf()) ?? nil)?.entries ?? [] where !entry.archived {
             guard let dir = entry.workingDir else { continue }
             let url = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
-            if ids.byPath[url.path] == id { return (url, .registry) }
+            if ids.byPath[url.path] == id { return (url, .registry, listing?.displayNames[url.path]) }
         }
-        for url in ((try? store.readFolders()) ?? []).map(\.standardizedFileURL) where ids.byPath[url.path] == id { return (url, .picked) }
+        for url in (listing?.folders ?? []).map(\.standardizedFileURL) where ids.byPath[url.path] == id { return (url, .picked, listing?.displayNames[url.path]) }
         return nil
     }
 
@@ -70,7 +71,7 @@ public enum RemoteReads {
         let today = CalendarDate.today(in: timeZone, now: now)
         let teka = Teka.read(place.folder)
         let page = teka.nowPage(today: today, timeZone: timeZone)
-        var out = summary(id, ShelfRow(folder: place.folder, source: place.source, archived: false, teka: teka), today, timeZone)
+        var out = summary(id, ShelfRow(folder: place.folder, source: place.source, archived: false, teka: teka, displayName: place.displayName), today, timeZone)
         out.set("today", .str(today.description))
         out.set("buckets", .array(buckets.compactMap { bucket in
             guard let items = page.items[bucket], !items.isEmpty else { return nil }
@@ -103,12 +104,12 @@ public enum RemoteReads {
         // An archived binder is listed and cannot be opened (`place`), so nothing of it could be changed here.
         for (id, row) in rows where !row.archived {
             let teka = row.teka, page = teka.nowPage(today: today, timeZone: timeZone)
-            binders.append(.obj([("id", .str(id)), ("name", .str(teka.name)), ("writable", .bool(teka.isAdopted && !teka.writesBlocked))]))
+            binders.append(.obj([("id", .str(id)), ("name", .str(row.displayName)), ("writable", .bool(teka.isAdopted && !teka.writesBlocked))]))
             hidden += page.hiddenCount
             for (bucket, items) in page.items {
                 // An entry of `open_items[]` that is no object has nothing a page could show or change.
                 for item in items where item.object != nil {
-                    found[bucket, default: []].append(Open(binder: id, name: teka.name, bucket: bucket, item: item))
+                    found[bucket, default: []].append(Open(binder: id, name: row.displayName, bucket: bucket, item: item))
                     contexts.formUnion(item.contexts)
                 }
             }
@@ -123,6 +124,11 @@ public enum RemoteReads {
             }))])
         }))
         out.set("binders", .array(binders))
+        // Choosing a label such as “General” must never redirect the default destination.
+        if let folder = try? GeneralBinder(support: support).folder(),
+           let entry = rows.first(where: { $0.row.folder.standardizedFileURL == folder.standardizedFileURL }) {
+            out.set("general", .str(entry.id))
+        }
         out.set("contexts", .array(contexts.sorted(by: Open.textLess).map { .str($0) }))
         if hidden > 0 { out.set("hidden", .int(hidden)) }
         if unlisted > 0 { out.set("unlisted", .int(unlisted)) }
@@ -171,7 +177,7 @@ public enum RemoteReads {
     private static func summary(_ id: String, _ row: ShelfRow, _ today: CalendarDate, _ timeZone: TimeZone) -> JSONObject {
         let teka = row.teka
         let page = teka.nowPage(today: today, timeZone: timeZone)
-        var out = JSONObject([("id", .str(id)), ("name", .str(teka.name))])
+        var out = JSONObject([("id", .str(id)), ("name", .str(row.displayName))])
         if case .string(let text)? = teka.catalog?["meta"]?["description"], !text.isEmpty { out.set("description", .str(text)) }
         if row.archived { out.set("archived", .bool(true)) }
         // A binder Sprava cannot write shows what it holds and takes no change; the page says so.

@@ -31,9 +31,9 @@ struct WaitingCards: Equatable, Sendable {
         for row in rows where row.teka.isAdopted && !row.teka.writesBlocked && Owner.device(of: row.folder) == device {
             do {
                 let count = try ProposalStore.boundedList(in: row.folder).filter { $0.0.state == "proposed" }.count
-                if count > 0 { out.binders.append(Binder(folder: row.folder, name: row.name, count: count)) }
+                if count > 0 { out.binders.append(Binder(folder: row.folder, name: row.displayName, count: count)) }
             } catch {
-                out.unreadable.append(Binder(folder: row.folder, name: row.name, count: 0))
+                out.unreadable.append(Binder(folder: row.folder, name: row.displayName, count: 0))
             }
         }
         // A stable sort: `sorted` promises none, so the Shelf's order is kept by its index.

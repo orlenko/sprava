@@ -569,7 +569,7 @@ struct DrillPicker: View {
 
     var body: some View {
         Picker("Binder", selection: $chosen) {
-            ForEach(rows, id: \.folder) { Text($0.name).tag(Optional($0.folder)) }
+            ForEach(rows, id: \.folder) { Text(InboxView.pickerLabel($0, among: rows)).tag(Optional($0.folder)) }
         }
         .labelsHidden()
         .frame(maxWidth: 280)

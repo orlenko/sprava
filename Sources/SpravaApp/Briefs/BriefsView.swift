@@ -98,7 +98,12 @@ final class BriefsModel: ObservableObject {
         let binders = rows.filter { !$0.archived }.map { (folder: $0.folder, teka: $0.teka) }
         let found = await Task.detached(priority: .userInitiated) { list(binders) }.value
         guard mine == listing else { return }
-        briefs = found
+        let names = Dictionary(rows.map { ($0.folder, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        briefs = found.map { brief in
+            var result = brief
+            result.binder = names[brief.folder] ?? brief.binder
+            return result
+        }
         loaded = true
         if selected != nil { if selectedBrief == nil { selected = nil } else { read(keeping: true) } }
         // The page opens on the newest brief, so the one most likely wanted is already there to read.

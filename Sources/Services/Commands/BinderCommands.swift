@@ -388,7 +388,9 @@ extension Commands {
                                                template: template, deviceID: deviceID, knownNames: names, year: year, today: today,
                                                client: client, now: now, existing: existing)
         if let card = created.checklistCard { try recordDigests([card], in: created.folder) }
-        try store.add(created.folder)
+        // The folder may need a suffix even when the label the person chose is unique on screen.
+        let label = (r["display_name"]?.stringValue ?? typed).trimmingCharacters(in: .whitespacesAndNewlines)
+        try store.add(created.folder, displayName: label == free ? nil : label)
         try FilingList(support: support).set(created.folder, .init(description: template.description(year), filing: false))
         return JSONObject([(key: "binder", value: .string(created.folder.path)),
                            (key: "proposal", value: created.checklistCard.map(JSONValue.string) ?? .null)])

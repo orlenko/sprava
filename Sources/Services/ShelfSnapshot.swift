@@ -23,9 +23,9 @@ public enum ShelfSnapshot {
         do { registry = try store.registryForShelf() } catch {
             notes.append("lifeproj's registry could not be read: \(error.localizedDescription)")
         }
-        var picked: [URL] = []
-        do { picked = try store.readFolders() } catch { notes.append("\(error)") }
-        out.rows = RecentBinders.order(Shelf.rows(registry: registry, picked: picked),
+        var listing: (folders: [URL], displayNames: [String: String]) = ([], [:])
+        do { listing = try store.readListing() } catch { notes.append("\(error)") }
+        out.rows = RecentBinders.order(Shelf.rows(registry: registry, picked: listing.folders, displayNames: listing.displayNames),
                                        opened: RecentBinders(supportDirectory: support).opened())
         out.note = notes.isEmpty ? nil : notes.joined(separator: "\n")
         return out

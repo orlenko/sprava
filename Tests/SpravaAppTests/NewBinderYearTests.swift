@@ -98,7 +98,7 @@ import Testing
         #expect(ShelfModel.suggestedName(template: try TemplateLibrary.bundled("tax-year"), year: 2025, empty: nil) == "tax-2025")
         #expect(ShelfModel.suggestedName(template: try TemplateLibrary.bundled("blank"), year: 2025, empty: nil) == "")
         let shed = URL(fileURLWithPath: "/invented/Garden Shed")
-        #expect(ShelfModel.suggestedName(template: try TemplateLibrary.bundled("tax-year"), year: 2025, empty: shed) == "garden-shed")
+        #expect(ShelfModel.suggestedName(template: try TemplateLibrary.bundled("tax-year"), year: 2025, empty: shed) == "Garden Shed")
         // Picking the tax template after blank's suggestion, then another year, moves the name along.
         #expect(ShelfModel.followSuggestion(name: "new-binder", last: "new-binder", next: "tax-2026") == "tax-2026")
         #expect(ShelfModel.followSuggestion(name: "tax-2026", last: "tax-2026", next: "tax-2025") == "tax-2025")

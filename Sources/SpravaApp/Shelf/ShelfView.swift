@@ -30,6 +30,9 @@ final class ShelfModel: ObservableObject, DraftOwner {
         rows.filter { $0.folder != general && $0.folder != improvements } + rows.filter { $0.folder == improvements && $0.folder != general }
             + rows.filter { $0.folder == general }
     }
+    var sharedLabels: Set<String> {
+        Set(Dictionary(grouping: rows, by: { InboxView.fold($0.displayName) }).filter { $0.value.count > 1 }.keys)
+    }
     /// The binder opened is recorded at once (the Shelf's own UI state, `recent.json`); the Shelf reorders on its
     /// next refresh, so the row never jumps away under the pointer.
     @Published var selection: URL? {
@@ -242,7 +245,7 @@ final class ShelfModel: ObservableObject, DraftOwner {
             }
             if let failure = await create(parent: url.deletingLastPathComponent(), name: Self.binderName(answer, year: year, template: template, existing: url),
                                           template: answer.template, fingerprint: template.fingerprint,
-                                          year: year, existing: url) {
+                                          year: year, existing: url, displayName: answer.name) {
                 failed.append("\(url.lastPathComponent) did not become a binder: \(failure)")
             }
         }
@@ -250,6 +253,12 @@ final class ShelfModel: ObservableObject, DraftOwner {
             failed.append("Not added (no catalog.json; New Binder makes a binder): \(skipped.joined(separator: ", "))")
         }
         if !failed.isEmpty { operationNote = failed.joined(separator: "\n") }
+    }
+
+    func rename(_ row: ShelfRow, to name: String) async throws {
+        _ = try await client.command("shelf_rename", binder: row.folder, [("display_name", .string(name))])
+        snapshotGeneration &+= 1
+        await refreshAndWait(afterChanges: true)
     }
 
     func removeFromShelf(_ row: ShelfRow) async {
@@ -272,7 +281,7 @@ final class ShelfModel: ObservableObject, DraftOwner {
             waiting = waiting.keeping(rows)
             if selection == row.folder { selection = landing }
         } catch {
-            failure = "Could not remove \(row.name): \(error)"
+            failure = "Could not remove \(row.displayName): \(error)"
         }
         await refreshAndWait(afterChanges: true)
         if let failure { operationNote = failure }
@@ -309,7 +318,7 @@ final class ShelfModel: ObservableObject, DraftOwner {
             return
         }
         operationNote = await create(parent: parent, name: Self.binderName(answer, year: year, template: template),
-                                     template: template.key, fingerprint: template.fingerprint, year: year)
+                                     template: template.key, fingerprint: template.fingerprint, year: year, displayName: answer.name)
     }
 
     private func availableTemplates() async throws -> [BinderTemplate] {
@@ -363,10 +372,12 @@ final class ShelfModel: ObservableObject, DraftOwner {
     }
 
     /// Asks the runtime for the binder and selects it; returns what went wrong, if anything.
-    private func create(parent: URL, name: String, template: String, fingerprint: String? = nil, year: Int, existing: URL? = nil) async -> String? {
+    private func create(parent: URL, name: String, template: String, fingerprint: String? = nil, year: Int,
+                        existing: URL? = nil, displayName: String? = nil) async -> String? {
         var fields: [(String, JSONValue)] = [("parent", .string(parent.path)), ("name", .string(name)),
                                             ("template", .string(template)), ("year", .int(year))]
         if let existing { fields.append(("folder", .string(existing.path))) }
+        if let displayName { fields.append(("display_name", .string(displayName))) }
         if let fingerprint { fields.append(("template_fingerprint", .str(fingerprint))) }
         do {
             let r = try await client.global("create_binder", fields)
@@ -410,6 +421,7 @@ let inboxSelection = URL(string: "sprava:inbox")!
 
 struct ShelfView: View {
     @ObservedObject var model: ShelfModel
+    @State private var renaming: BinderRename?
     @Environment(\.openSettings) private var openSettings
     @StateObject private var inbox = InboxModel()
     @StateObject private var binderTodos = BinderTodoModels()
@@ -443,10 +455,13 @@ struct ShelfView: View {
                     .tag(inboxSelection)
                 }
                 Section("Shelf") {
+                    let shared = model.sharedLabels
                     ForEach(model.shelfRows, id: \.folder) { row in
-                        ShelfRowView(row: row, counts: model.counts[row.folder] ?? ShelfCounts(), cards: model.waiting.count(in: row.folder), isGeneral: row.folder == model.general)
+                        ShelfRowView(row: row, counts: model.counts[row.folder] ?? ShelfCounts(), cards: model.waiting.count(in: row.folder), isGeneral: row.folder == model.general,
+                                     sharesLabel: shared.contains(InboxView.fold(row.displayName)))
                             .tag(row.folder)
                             .contextMenu {
+                                Button("Rename Binder…") { renaming = BinderRename(row) }
                                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([row.folder]) }
                                 if row.folder == model.improvements {
                                     Button("Export Suggestions\u{2026}") { Task { await model.exportSuggestions() } }
@@ -503,7 +518,7 @@ struct ShelfView: View {
                     NowView(row: row, today: model.today,
                             page: model.counts[row.folder]?.page ?? NowPage(items: [], log: [], today: model.today, timeZone: .current),
                             reload: { model.refresh() }, health: model.health, note: binderNote, rows: model.rows, editor: itemEditor, conversation: binderConversation,
-                            openBrains: { model.openSettings(.assistant) }, actions: binderActions,
+                            openBrains: { model.openSettings(.assistant) }, rename: { renaming = BinderRename(row) }, actions: binderActions,
                             documents: model.documents.model(for: row.folder), todoAdd: binderTodos.model(for: row.folder), workspace: binderWorkspace,
                             instructions: binderInstructions.model(for: row.folder))
                 } else {
@@ -521,11 +536,14 @@ struct ShelfView: View {
             }
             }
         }
+        .sheet(item: $renaming) { target in
+            BinderRenameSheet(row: target.row) { try await model.rename(target.row, to: $0) }
+        }
         .background(WindowCloseGuard(registry: drafts).allowsHitTesting(false))
         .onAppear {
             todo.generalTarget = {
                 let folder = try await model.ensureGeneral()
-                return TodoModel.Target(folder: folder, label: "General")
+                return TodoModel.Target(folder: folder, label: model.rows.first { $0.folder == folder }?.displayName ?? "General")
             }
             model.openSettings = { [openSettings] in openSettings() }
             drafts.track(model); drafts.track(inbox); drafts.track(todo); drafts.track(binderNote); drafts.track(itemEditor)
@@ -563,6 +581,7 @@ struct ShelfRowView: View {
     let counts: ShelfCounts
     var cards = 0
     var isGeneral = false
+    var sharesLabel = false
 
     struct Signal: Equatable {
         enum Tone: Equatable { case trouble, needsYou, quiet }
@@ -586,7 +605,12 @@ struct ShelfRowView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.name).font(.headline).lineLimit(1).foregroundStyle(isGeneral ? .secondary : .primary)
+                Text(row.displayName).font(.headline).lineLimit(1).foregroundStyle(isGeneral ? .secondary : .primary)
+                    .help(row.folder.path)
+                if sharesLabel {
+                    Text(verbatim: (row.folder.path as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
                 if let signal = Self.signal(row, chase: counts.count(.nudge), cards: cards) { line(signal) }
             }
             Spacer(minLength: 0)
