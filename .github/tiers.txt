@@ -1,0 +1,47 @@
+# Sensitive paths, read by the review-record check on every pull request
+# (https://github.com/orlenko/software-quality/blob/main/docs/process.md#checks).
+# B <glob>                a change to these files is tier B
+# skip <glob>             never raises a change to B
+# release <glob> <regex>  version-only when every changed line matches the regex
+# reviewer <name>         a name the record's `Reviewed:` lines may use
+# `*` stays in one folder, `**` crosses folders. An entry that matches no file fails the check.
+
+two-reviewers-for-B
+reviewer local-review
+reviewer cloud-review
+
+# Secrets, Keychain, signing, launchd
+B Sources/SpravaKit/{LocalKeychainSecret,LegacyKeychainInteraction}.swift
+B Sources/Services/DeviceID.swift
+B Sources/Services/Claude/ClaudeSubscriptionSecrets.swift
+B Sources/SpravaApp/Health/{RuntimeKeeper,WatcherRepair,BundleSignature}.swift
+B Sources/sprava-runtime/**
+B Resources/LaunchAgents/**
+release Resources/App-Info.plist ^\s*(<key>CFBundle(ShortVersionString|Version)</key>)?\s*<string>[0-9.]+</string>\s*$
+B Resources/{*.entitlements,App-Info.plist}
+B scripts/{build-app,build-llm,restart-app,release,notarize-release}.sh
+B Sources/SpravaApp/AppUpdates.swift
+# Writing, moving or deleting documents; backup and restore
+B Sources/Backup/**
+B Sources/Services/Commands/BackupCommands.swift
+B Sources/BinderFormat/DocumentPaths.swift
+B Sources/SpravaKit/{SafeFile,AtomicFile,StateDirectory}.swift
+B Sources/SpravaApp/Binder/Drop/IntakeDropModel.swift
+B Sources/BinderStore/{OpApplier,TransactionGuard,Undo,TekaStore+*,TurnHistory*,Adoption,AdoptionStamp,DashboardKeeper,DocumentPaths+Writing,CompanionOperationTransaction,ProposalStore+BoundedReading}.swift
+B Sources/Capture/{BinderWrite,CaptureInbox+Carry,CaptureInbox+Handoff,CaptureInbox+Retraction,CaptureInbox+Unfiled}.swift
+# Network and data leaving the Mac
+B Sources/Capture/IMAP/**
+B Sources/Services/Jobs/DraftPlacing.swift
+B Sources/Services/Jobs/{ScriptActions,ScriptRunner,MondayIntake}.swift
+B Sources/Services/XPCPeer.swift
+skip Sources/Services/Remote/Pages/*.css
+B Sources/Services/Remote/**
+B Sources/sprava-mcp/**
+B Sources/Brains/{MCPSocket,MCPServer*,MCPTools}.swift
+B Sources/Companion/{CompanionKeychain,OwnerVault,PairingKeys,OwnerRelay,RelayStream,SealedObject,Wire,OwnerPublication,IndexPublication,OutcomesPublication,ViewProjection,OwnerPairingDelivery,BinderSharing,SelfRevocation}.swift
+B companion/relay/src/**
+B companion/web/src/{relay-client,pairing-*}.ts
+# Agent sandbox
+B Sources/Brains/{AgentContainment,AgentEgressProxy,AgentSessionAdmission,AgentToolSocket,ClaudeReadLaunch,CodexLaunch,CodexTurn,LLMHelper}.swift
+B Sources/AgentSandboxProbe/**
+B Sources/Extract/ExtractHelper.swift
