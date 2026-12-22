@@ -29,6 +29,7 @@ public struct Backup: Sendable {
 
     /// Separate from opening a repository for hourly snapshots. Tests simulate delayed cloud downloads.
     var maintenancePending: @Sendable (URL, URL) throws -> Bool = { try prepareMaintenance(in: $0, cache: $1) }
+    var mirrorHasCloudOnlyPacks: @Sendable (URL) -> Bool = { hasCloudOnlyPack(in: $0) }
 
     func step(_ name: String) { atStep?(name) }
 

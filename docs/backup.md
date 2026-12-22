@@ -136,7 +136,12 @@ with `--keep-last N --keep-within Xd`, which keeps the union. Proposed defaults,
 - then one a month for 2 years, and one a year for 10 years;
 - an offloaded binder's snapshot is pinned (tag `offloaded`, kept with `--keep-tag`) and never forgotten.
 
-`forget` and `prune` run weekly. Deleting a document for good (binder-v0's expunge) also removes it from
+`forget` and `prune` run weekly. When the mirror contains cloud-only packs, Sprava uses
+`prune --repack-cacheable-only`. This still removes wholly unused packs and repacks metadata.
+Unused bytes in partially used data packs can take up cloud space until the packs become entirely
+unused or a weekly run finds all packs local. The second backup keeps its usual cleanup.
+
+Deleting a document for good (binder-v0's expunge) also removes it from
 every snapshot, in the mirror and in the second backup, with `restic rewrite --exclude --forget`, then prunes.
 Without `--forget`, restic keeps the original snapshots, and the document with them. The rule: the rewrite
 also drops from older snapshots every backed-up file Sprava writes that can quote a document (the transcript,

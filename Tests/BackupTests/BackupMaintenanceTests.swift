@@ -68,6 +68,48 @@ import Testing
                                               download: { _ in Issue.record("already local") }))
     }
 
+    @Test(.enabled(if: hasRestic)) func cloudRetentionPreservesMixedPacksUntilLocal() throws {
+        let base = try temp("retention")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mirror = base.appendingPathComponent("mirror")
+        var b = backup(base.appendingPathComponent("support"))
+        try b.setUp(primary: mirror, iCloudKeychain: false, deviceID: "dev")
+        let r = try b.engine(b.settings().primary)
+        let source = base.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        // The first pack holds both files. Forgetting the first snapshot leaves one unused blob.
+        var bytes = Data(count: 128 * 1024)
+        bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        let kept = bytes.prefix(32 * 1024)
+        try kept.write(to: source.appendingPathComponent("keep"))
+        let expired = source.appendingPathComponent("expire")
+        try bytes.dropFirst(kept.count).write(to: expired)
+        let first = try #require(r.backup(source, tags: ["fixture"], excludes: []).snapshot)
+        try FileManager.default.removeItem(at: expired)
+        let latest = try #require(r.backup(source, tags: ["fixture"], excludes: []).snapshot)
+        try r.checked(["forget", first])
+
+        // Simulate the dataless flag on the mixed pack. Only names and file attributes are needed.
+        b.mirrorHasCloudOnlyPacks = { repo in
+            Backup.hasCloudOnlyPack(in: repo) { file, _ in
+                ((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 100_000
+            }
+        }
+        #expect(b.mirrorHasCloudOnlyPacks(mirror))
+        try b.applyRetention(now: now)
+        #expect(b.mirrorHasCloudOnlyPacks(mirror))
+        #expect(try b.state().lastForget == ISOTime.string(now))
+        let restored = base.appendingPathComponent("restored")
+        try r.restore(latest, into: restored)
+        #expect(try Data(contentsOf: restored.appendingPathComponent("keep")) == kept)
+
+        // A later run on a fully local mirror can reclaim the unused bytes.
+        let local = backup(base.appendingPathComponent("support"))
+        try local.applyRetention(now: now.addingTimeInterval(Backup.weekly))
+        #expect(!b.mirrorHasCloudOnlyPacks(mirror))
+        try r.check(readDataSubset: "1/1")
+    }
+
     @Test func cloudMaintenanceBoundsEachDownloadBatch() throws {
         let base = try temp("batch")
         defer { try? FileManager.default.removeItem(at: base) }
