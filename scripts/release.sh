@@ -1,12 +1,13 @@
 #!/bin/bash
 # Release Sprava from the release Mac (docs/manual-checks.md, "Releasing"):
-#   ./scripts/release.sh            both steps: prepare, then ask whoever did the smoke check to type the version
+#   ./scripts/release.sh            both steps: prepare, then ask whoever tried the build to type its commit
 #   ./scripts/release.sh prepare    build, sign, notarize and upload a draft; nobody is offered it
-#   ./scripts/release.sh publish --smoke-passed <version>    make that draft the current release
+#   ./scripts/release.sh publish --smoke-passed <commit>    make that draft the current release
+# The commit is the short one that Sprava > About shows, so a confirmation counts only for the build that was tried.
 # Without a terminal to ask in, the first form stops at the draft. A retry of prepare replaces an unpublished draft.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { echo "usage: scripts/release.sh [prepare | publish [--smoke-passed <version>]]" >&2; exit 2; }
+usage() { echo "usage: scripts/release.sh [prepare | publish [--smoke-passed <commit>]]" >&2; exit 2; }
 step=${1:-both}
 smoke_passed=
 case "$step" in
@@ -30,9 +31,15 @@ hold_lock "$common/sprava-release.lock" release
 # What prepare uploaded for this version: the commit, then a "<sha256>  <asset>" line for each asset.
 prepared="$common/sprava-release/$tag"
 
-draft_state() { gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft 2>/dev/null || true; }
+# Sets $draft: true, false (published) or none. A GitHub that cannot be asked stops the script; it is never "none".
+read_draft() {
+    if draft=$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft 2>"$work/gh.err"); then return; fi
+    grep -q "release not found" "$work/gh.err" || fail "Cannot read $tag on GitHub: $(cat "$work/gh.err")"
+    draft=none
+}
 require_unpublished() {
-    [[ $(draft_state) != false ]] || fail "$tag is already published. Bump the app version for a new release."
+    read_draft
+    [[ $draft != false ]] || fail "$tag is already published. Bump the app version for a new release."
 }
 check_source() {
     [[ $(git rev-parse HEAD) == "$commit" ]] && git diff-index --quiet HEAD -- &&
@@ -105,13 +112,15 @@ prepare() {
     require_on_main
 
     # The draft names the commit; publish creates the tag, so a draft that fails its smoke check uses up no version.
-    if [[ -z $(draft_state) || $(gh release view "$tag" -R "$repo" --json targetCommitish --jq .targetCommitish) != "$commit" ]]; then
+    read_draft
+    if [[ $draft == none || $(gh release view "$tag" -R "$repo" --json targetCommitish --jq .targetCommitish) != "$commit" ]]; then
         gh api "repos/$repo/releases/generate-notes" -f tag_name="$tag" -f target_commitish="$commit" --template '{{.body}}' |
             sed -E -f scripts/release-notes.sed > "$work/notes.md"
-        if [[ -z $(draft_state) ]]; then action=create; else action=edit; fi
+        if [[ $draft == none ]]; then action=create; else action=edit; fi
         gh release "$action" "$tag" -R "$repo" --draft --target "$commit" --title "Sprava $version" --notes-file "$work/notes.md"
     fi
-    [[ $(draft_state) == true ]] || fail "$tag is not a draft on GitHub."
+    read_draft
+    [[ $draft == true ]] || fail "$tag is not a draft on GitHub."
     gh release upload "$tag" -R "$repo" "$work/assets/$zip" "$feed" --clobber
     (cd "$work/assets" && shasum -a 256 "$zip" appcast.xml) > "$work/digests"
     check_uploaded < "$work/digests"
@@ -121,20 +130,22 @@ prepare() {
     echo "Smoke check this build (docs/manual-checks.md, \"Releasing\"): $app"
 }
 
-# Someone who tried the build says so: by typing its version here, or with --smoke-passed <version>.
+# Someone who tried the build says so: by typing its commit here, or with --smoke-passed <commit>.
 confirm_smoke() {
+    local tried=${commit:0:7}
     if [[ -z $smoke_passed && -t 0 ]]; then
-        printf 'Type %s once its smoke check has passed, to publish it: ' "$version"
+        printf 'Once the smoke check of %s has passed, type %s to publish it: ' "$version" "$tried"
         read -r smoke_passed || true
     fi
-    [[ -n $smoke_passed ]] || fail "No smoke check confirmed. Try the build, then pass --smoke-passed $version."
-    [[ $smoke_passed == "$version" ]] ||
-        fail "The confirmation reads \"$smoke_passed\", not $version. Nothing was published; the draft stays."
+    [[ -n $smoke_passed ]] || fail "No smoke check confirmed. Try the build, then pass --smoke-passed $tried."
+    [[ $smoke_passed == "$tried" ]] ||
+        fail "The confirmation reads \"$smoke_passed\"; the draft of $version is $tried. Nothing was published; the draft stays."
 }
 
 publish() {
     require_unpublished
-    [[ -f $prepared && $(draft_state) == true ]] || fail "No draft of $tag prepared on this Mac. Run ./scripts/release.sh prepare."
+    [[ -f $prepared && $draft == true ]] ||
+        fail "No draft of $tag, this checkout's version, was prepared on this Mac. Run ./scripts/release.sh prepare."
     commit=$(head -1 "$prepared")
     require_suite
     confirm_smoke
@@ -142,12 +153,14 @@ publish() {
     check_uploaded < <(tail -n +2 "$prepared")
     # A non-forced tag push binds the release to precisely the commit that produced the signed binary.
     git push origin "$commit:refs/tags/$tag"
-    gh release edit "$tag" -R "$repo" --draft=false --latest
+    # The tag now names the commit. The target goes back to main: GitHub refuses, as "not found", to edit a release whose
+    # target is an older commit once main's workflow files differ from it. That would also block a later withdrawal.
+    gh release edit "$tag" -R "$repo" --draft=false --latest --target main
 }
 
 [[ $step == publish ]] || prepare
 if [[ $step == publish || ($step == both && -t 0) ]]; then
     publish
 else
-    echo "Then publish it: ./scripts/release.sh publish --smoke-passed $version"
+    echo "Then publish it: ./scripts/release.sh publish --smoke-passed ${commit:0:7}"
 fi

@@ -33,8 +33,14 @@ def option(name):
     return args[args.index(name) + 1] if name in args else None
 def origin(*command):
     return subprocess.run(["git", "-C", os.environ["TEST_ORIGIN"], *command], capture_output=True, text=True)
+def target_allowed(target):
+    # GitHub answers 404 to a token without the workflow scope when the resolved target's workflow files differ from main's.
+    if target != "main" and origin("diff", "--quiet", target, "main", "--", ".github/workflows").returncode:
+        sys.exit("HTTP 404: Not Found")
 def save():
     store.write_text(json.dumps(releases))
+if (state / "offline").exists():
+    sys.exit("error connecting to api.github.com")
 if args[:2] == ["repo", "view"]:
     print("orlenko/sprava")
 elif args[0] == "api" and args[1].endswith("/commits/main"):
@@ -53,6 +59,7 @@ elif args[0] == "release":
     if args[1] == "create":
         if "--verify-tag" in args and origin("rev-parse", "-q", "--verify", "refs/tags/" + tag).returncode:
             sys.exit("tag missing")
+        target_allowed(option("--target") or "main")
         releases[tag] = {"isDraft": "--draft" in args, "targetCommitish": option("--target"), "assets": {}, "latest": False}
     elif release is None:
         sys.exit("release not found")
@@ -67,6 +74,7 @@ elif args[0] == "release":
             if name.startswith("/"):
                 release["assets"][Path(name).name] = "sha256:" + hashlib.sha256(Path(name).read_bytes()).hexdigest()
     elif args[1] == "edit":
+        target_allowed(option("--target") or release["targetCommitish"])
         if "--draft=false" in args: release["isDraft"] = False
         if "--latest" in args: release["latest"] = True
         if "--target" in args: release["targetCommitish"] = option("--target")
@@ -193,9 +201,17 @@ echo '<rss xmlns:s="urn:invented"><channel><item><enclosure s:edSignature="inven
         self.assertTrue(self.github() is None or self.github()["isDraft"])
 
     def prepare(self):
+        """Prepares a draft; returns the short commit its app shows, which confirms the smoke check."""
         result = self.release("prepare")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.github()["isDraft"])
+        return self.short()
+
+    def short(self):
+        return self.git("rev-parse", "--short=7", "HEAD")
+
+    def publish(self, commit):
+        return self.release("publish", "--smoke-passed", commit)
 
     def test_a_run_nobody_confirms_stops_at_a_draft(self):
         for args in [[], ["prepare"]]:
@@ -205,65 +221,75 @@ echo '<rss xmlns:s="urn:invented"><channel><item><enclosure s:edSignature="inven
                 self.assertTrue(self.github()["isDraft"])
                 self.assertEqual(sorted(self.github()["assets"]), ["Sprava-1.2.3.zip", "appcast.xml"])
                 self.assertIsNone(self.tag())
-                self.assertIn("./scripts/release.sh publish --smoke-passed 1.2.3", result.stdout)
+                self.assertIn("./scripts/release.sh publish --smoke-passed " + self.short(), result.stdout)
 
     def test_a_confirmed_draft_is_published_and_tagged_although_main_moved_on(self):
         commit = self.git("rev-parse", "HEAD")
-        self.prepare()
-        (self.repo / "Resources/later").write_text("later\n")
+        tried = self.prepare()
+        # What moved includes a workflow file, which GitHub holds against a release that targets an older commit.
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/invented.yml").write_text("on: push\n")
         self.commit("Later work")
-        result = self.release("publish", "--smoke-passed", "1.2.3")
+        result = self.publish(tried)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.github()["isDraft"])
         self.assertTrue(self.github()["latest"])
+        self.assertEqual(self.github()["targetCommitish"], "main")    # so it can still be edited, to withdraw it
         self.assertEqual(self.tag(), commit)
         self.assertEqual((self.state / "builds").read_text(), "built\n")
-        for step in [["prepare"], ["publish", "--smoke-passed", "1.2.3"]]:
+        for step in [["prepare"], ["publish", "--smoke-passed", tried]]:
             result = self.release(*step)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("already published", result.stderr)
 
-    def test_in_a_terminal_one_command_publishes_once_the_version_is_typed(self):
+    def test_in_a_terminal_one_command_publishes_once_the_commit_is_typed(self):
         result = self.in_terminal("looks fine\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.github()["isDraft"])
         self.assertIsNone(self.tag())
-        result = self.in_terminal("1.2.3\n")
+        result = self.in_terminal(self.short() + "\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.github()["isDraft"])
 
-    def test_publishing_needs_a_smoke_confirmation_for_this_version(self):
+    def test_publishing_needs_a_smoke_confirmation_for_this_build(self):
         self.prepare()
         self.assert_refused(self.release("publish"), "smoke")
-        self.assert_refused(self.release("publish", "--smoke-passed", "1.2.2"), "1.2.2")
+        self.assert_refused(self.publish("1.2.3"), "1.2.3")
 
     def test_the_whole_suite_must_have_passed_on_these_sources(self):
         self.passes().write_text("swift:SomeTests 0123\n")
         self.assert_refused(self.release("prepare"), "SPRAVA_FULL_SUITE=1 ./scripts/git-hooks/test-tree.sh")
         self.assertFalse((self.state / "builds").exists())
         self.record_suite()
-        self.prepare()
+        tried = self.prepare()
         self.passes().unlink()
-        self.assert_refused(self.release("publish", "--smoke-passed", "1.2.3"), "SPRAVA_FULL_SUITE=1")
+        self.assert_refused(self.publish(tried), "SPRAVA_FULL_SUITE=1")
 
     def test_only_the_prepared_draft_is_published(self):
-        self.assert_refused(self.release("publish", "--smoke-passed", "1.2.3"), "release.sh prepare")
-        self.prepare()
+        self.assert_refused(self.publish(self.short()), "release.sh prepare")
+        tried = self.prepare()
         releases = json.loads((self.state / "releases.json").read_text())
         releases["v1.2.3"]["assets"]["appcast.xml"] = "sha256:" + "0" * 64
         (self.state / "releases.json").write_text(json.dumps(releases))
-        self.assert_refused(self.release("publish", "--smoke-passed", "1.2.3"), "appcast.xml")
+        self.assert_refused(self.publish(tried), "appcast.xml")
+
+    def test_a_github_that_does_not_answer_is_not_taken_for_a_missing_draft(self):
+        tried = self.prepare()
+        (self.state / "offline").touch()
+        result = self.publish(tried)
+        self.assert_refused(result, "error connecting")
+        self.assertNotIn("release.sh prepare", result.stderr)
 
     def test_a_commit_that_left_main_is_not_published(self):
         first = self.git("rev-parse", "HEAD")
-        self.prepare()
+        tried = self.prepare()
         self.git("commit", "-q", "--amend", "-m", "Rewritten")
         self.git("push", "-q", "--force", "origin", "HEAD:main")
         self.assertNotEqual(self.git("rev-parse", "HEAD"), first)
-        self.assert_refused(self.release("publish", "--smoke-passed", "1.2.3"), "not on main")
+        self.assert_refused(self.publish(tried), "not on main")
 
     def test_a_fix_after_a_failed_smoke_check_replaces_the_draft_under_the_same_version(self):
-        self.prepare()
+        earlier = self.prepare()
         before = self.github()["assets"]["Sprava-1.2.3.zip"]
         (self.repo / "Resources/fix").write_text("fix\n")
         fixed = self.commit("Fix what the smoke check found")
@@ -271,7 +297,9 @@ echo '<rss xmlns:s="urn:invented"><channel><item><enclosure s:edSignature="inven
         self.prepare()
         self.assertEqual(self.github()["targetCommitish"], fixed)
         self.assertNotEqual(self.github()["assets"]["Sprava-1.2.3.zip"], before)
-        self.assertEqual(self.release("publish", "--smoke-passed", "1.2.3").returncode, 0)
+        # A smoke check of the replaced build does not cover this one.
+        self.assert_refused(self.publish(earlier), earlier)
+        self.assertEqual(self.publish(self.short()).returncode, 0)
         self.assertEqual(self.tag(), fixed)
 
     def test_a_version_whose_tag_names_another_commit_is_not_reused(self):
