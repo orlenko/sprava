@@ -173,49 +173,14 @@ enum ReplyMarkdown {
     }
 }
 
-/// A reply as it reads: each block on its own line, its links open by click. Long replies stay plain text.
+/// The same rendering and link policy in a conversation and in a brief.
 struct ReplyText: View {
     let text: String
     let folder: URL?
+    var group: ChatSelection?
 
     var body: some View {
-        Group {
-            if text.utf8.count > ReplyMarkdown.longestRendered {
-                Text(verbatim: text)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(ReplyMarkdown.blocks(text).enumerated()), id: \.offset) { _, block in view(block) }
-                }
-            }
-        }
-        .font(.system(size: 14))
-        .textSelection(.enabled)
-        .environment(\.openURL, OpenURLAction { [folder] in ReplyMarkdown.open($0, folder: folder) })
-    }
-
-    @ViewBuilder private func view(_ block: ReplyMarkdown.Block) -> some View {
-        switch block {
-        case .heading(let level, let words):
-            Text(ReplyMarkdown.inline(words, folder: folder))
-                .font(.system(size: level == 1 ? 18 : level == 2 ? 16 : 14, weight: .semibold))
-                .padding(.top, 4)
-                .accessibilityAddTraits(.isHeader)
-        case .item(let marker, let depth, let words):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(verbatim: marker).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 22, alignment: .trailing)
-                Text(ReplyMarkdown.inline(words, folder: folder))
-            }
-            .padding(.leading, CGFloat(depth) * 16)
-        case .paragraph(let words):
-            Text(ReplyMarkdown.inline(words, folder: folder))
-        case .code(let lines):
-            Text(verbatim: lines)
-                .font(.system(size: 12.5, design: .monospaced))
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-        case .rule:
-            Divider()
-        }
+        SelectableMessage(text: text, folder: folder, formatted: true, group: group)
+            .environment(\.openURL, OpenURLAction { [folder] in ReplyMarkdown.open($0, folder: folder) })
     }
 }

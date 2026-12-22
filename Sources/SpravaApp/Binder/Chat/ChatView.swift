@@ -18,6 +18,7 @@ struct ChatView: View {
     var openAssistant: () -> Void = {}
     var restartBackground: () -> Void = {}
     var suggestion: (UUID) -> AnyView = { _ in AnyView(EmptyView()) }
+    @State private var selection = ChatSelection()
     @StateObject private var viewport = ConversationViewport()
 
     static let emptyHint = "Ask about this binder's to-dos and documents, or ask for a draft."
@@ -72,7 +73,7 @@ struct ChatView: View {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(chat.entries) { entry in
                             VStack(alignment: .leading, spacing: 8) {
-                                EntryView(entry: entry, chat: chat, openAssistant: openAssistant, restartBackground: restartBackground)
+                                EntryView(entry: entry, chat: chat, selection: selection, openAssistant: openAssistant, restartBackground: restartBackground)
                                 suggestion(entry.id)
                             }
                             .frame(maxWidth: 820).frame(maxWidth: .infinity)
@@ -93,7 +94,7 @@ struct ChatView: View {
                     viewport.measured(atBottom: current.atBottom,
                         movedEarlier: current.viewport == previous.viewport && current.offset < previous.offset - 1)
                     if viewport.followsLatest,
-                       previous.viewport != current.viewport || previous.contentHeight != current.contentHeight {
+                       previous.viewport != current.viewport || previous.contentHeight < current.contentHeight {
                         scroller.scrollTo("latest", anchor: .bottom)
                     }
                 }
@@ -117,6 +118,7 @@ struct ChatView: View {
                 }
             }
             .id(chat.folder)
+            .onChange(of: chat.folder) { selection = ChatSelection() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -124,6 +126,7 @@ struct ChatView: View {
 private struct EntryView: View {
     let entry: BinderChat.Entry
     @ObservedObject var chat: BinderChat
+    let selection: ChatSelection
     let openAssistant: () -> Void
     let restartBackground: () -> Void
 
@@ -134,30 +137,27 @@ private struct EntryView: View {
             if !entry.text.isEmpty {
                 Group {
                     if entry.speaker == .person {
-                        Text(verbatim: entry.text).font(.system(size: 14)).textSelection(.enabled)
+                        SelectableMessage(text: entry.text, group: selection)
                     } else {
-                        ReplyText(text: entry.text, folder: chat.folder)
+                        ReplyText(text: entry.text, folder: chat.folder, group: selection)
                     }
                 }
                 .padding(8)
                 .background(entry.speaker == .person ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.08),
                             in: RoundedRectangle(cornerRadius: 8))
                 if entry.speaker != .person, entry.state != .replying {
-                    // Selecting stops at the end of each block, so a whole reply is copied here.
                     Button("Copy reply") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(entry.text, forType: .string)
+                        ChatText.copy(ChatText.reply(entry.text, folder: chat.folder), source: entry.text)
                     }
                     .buttonStyle(.link).font(.caption)
                 }
             }
             if let preview = entry.preview {
                 Text("Preview · Still working").font(.caption).foregroundStyle(.secondary)
-                Text(verbatim: preview).textSelection(.enabled)
+                SelectableMessage(text: preview, group: selection)
                     .padding(8).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 Button("Copy preview") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(preview, forType: .string)
+                    ChatText.copy(ChatText.plain(preview))
                 }
                 .buttonStyle(.link).font(.caption)
             }
