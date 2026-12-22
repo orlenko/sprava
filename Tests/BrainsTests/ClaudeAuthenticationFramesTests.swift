@@ -4,6 +4,30 @@ import Testing
 @testable import Brains
 
 @Suite struct ClaudeAuthenticationFramesTests {
+    @Test func routedCLIHasOneChanceToRefreshWithoutReplayingTheTurn() throws {
+        let session = UUID()
+        var frames = try opened(session)
+        frames.canRetrySignIn = true
+        let retry = JSONObject([("type", .str("system")), ("subtype", .str("api_retry")),
+            ("error", .str("authentication_failed")), ("error_status", .int(401))])
+        try frames.receive(retry)
+        #expect(!frames.ended && frames.reply == nil)
+        var repeated = frames
+        #expect(throws: ClaudeReadOnlyTurn.Failure.authentication) { try repeated.receive(retry) }
+        try frames.receive(result(session, failed: false))
+        #expect(frames.ended && frames.reply == "Invented reply")
+
+        var afterTool = try opened(session)
+        afterTool.canRetrySignIn = true
+        afterTool.tools = ["Bash"]
+        try afterTool.receive(JSONObject([("type", .str("assistant")), ("message", .obj([
+            ("content", .array([.obj([("type", .str("tool_use")), ("name", .str("Bash"))])]))]))]))
+        try afterTool.receive(retry)
+        #expect(throws: ClaudeReadOnlyTurn.Failure.authenticationMidTurn) {
+            try afterTool.receive(result(session, failed: true, status: 401))
+        }
+    }
+
     @Test func native401RetriesAreAuthenticationFailuresRatherThanBadProtocol() throws {
         let session = UUID()
         var frames = ClaudeReadOnlyFrames(sessionID: session, original: "Connection check")

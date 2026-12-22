@@ -1158,7 +1158,8 @@ As built (`ClaudeReadLaunch.sandbox`, `AgentEgressProxy`): the agent has Read, W
 binder, under a `sandbox-exec` profile, once the person ticks "Let Claude change and delete files" when connecting, which
 needs both sharing choices since the tools can read the whole folder; no earlier connection has this consent, and only a
 binder with it keeps a history. It may read but not write `.sprava`, `catalog.json`, `DASHBOARD.md`, `AGENTS.md` and `CLAUDE.md`. Outbound
-connections are allowed to one loopback port only, Sprava's proxy, which passes `api.anthropic.com` to the agent and the
+connections are allowed to one loopback port only, Sprava's proxy, which passes `api.anthropic.com`
+and `platform.claude.com` to the agent and the
 binder's sites as below, and refuses every other host. The proxy applies 18.3.1's checks: the
 name in one form, the vendor's hosts, public addresses only, and a ClientHello naming the `CONNECT` host; and it tells
 a command in the agent's sandbox from the agent. The binder's sites are kept and a turn's gate (`AgentSiteGate`) holds,
@@ -1180,7 +1181,10 @@ and listening on a port is closed. If a turn's changes cannot be recorded, its l
 over, `AgentContainment` kills every process still in that session's sandbox, detached ones included, so nothing goes on
 changing the binder after its turn is recorded. **Changed 2026-11-29 (D56, plan section 8 row 11):** a turn that reached
 its reply leaves what its commands still run, as a terminal session does: a local server, a long download, a watcher. The
-session is told to start such work detached (`nohup … > log 2>&1 &`) and to say what it left. `chat_background` gives
+session is told to start such work detached (`nohup … > log 2>&1 &`) and to say what it left.
+Open binders also allow the Claude CLI to run shell commands and helpers in parallel during the
+turn. These CLI tasks can end with the CLI. Sprava's document tools require a running turn.
+`chat_background` gives
 the number of processes the binder's earlier turns left running, and the conversation shows it with a Stop
 button (`chat_background_stop`). All of it is ended when a turn is stopped or fails, when the session is given up (the
 conversation cleared or filed, the binder disconnected or turned off, another account taking over), and when a turn was
@@ -1233,7 +1237,10 @@ another binder was answered "busy".
    all digits, so `127.1` is not a name. `localhost` and names under `local`, `localhost`, `internal` and `home.arpa` are
    refused without asking.
 4. **The vendor's hosts.** A host that is `anthropic.com`, `claude.ai` or `claude.com`, or ends in a dot and one of
-   them, is refused without asking, for the agent and commands alike, unless it is a model host and the agent asks. The
+   them, is refused without asking, except when the CLI itself connects to the model API or its OAuth
+   refresh host above. The proxy sees the host only. The CLI handles the refresh and Sprava never reads
+   the routed login. A routed CLI may retry one authentication failure in place. A final 401 still
+   fails the attempt, and Sprava never replays a turn on another account after a tool ran. The
    CLI's background traffic is already off; whatever is left of it must not become prompts, and a person would allow a
    familiar name.
 5. **The binder's sites and this turn's answers.** A host on the binder's list for this caller, or allowed once in this
@@ -1517,6 +1524,12 @@ added entries offers no Undo. The agent is told to add one only when the person 
 summary or a brief, or one the person names. Nothing moves, and the record is private as everything a conversation
 adds is. The turn's Undo removes the record (`unfile_document` in place, binder-v0 6.10) and then, as for any file the
 turn wrote, the file.
+
+For a time-sensitive answer or draft alongside a slow task, the binder can call `show_reply_preview` first.
+The Mac and remote chat show up to 16 KiB of plain text while that turn runs. Only `chat_poll` for that turn
+carries it. A preview sends no mail and is absent from history. The assistant should repeat the answer in its
+final reply. Filing still runs inside the turn so each move belongs to its undo history. Stopping the turn
+also ends the preview.
 
 **The agent files what is in `intake/`** (decisions.md D54; until 2026-11-28 the tool refused every path there and the
 session was told never to file it, which sent the person to file each arrival by hand). With `from`, a path under

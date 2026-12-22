@@ -185,6 +185,7 @@ import Testing
         #expect(attaching.refused && attaching.content["message"]?.stringValue?.contains("does not share the binder's documents") == true)
         #expect(tools.appTools.call("search_binder", .init([(key: "query", value: .str("invented"))])).refused)
         #expect(tools.appTools.call("update_notes", .init([(key: "text", value: .str("Invented"))])).refused)
+        #expect(tools.appTools.call("show_reply_preview", .init([(key: "text", value: .str("Invented"))])).refused)
         #expect(try notes(s) == before)
     }
 
@@ -354,6 +355,28 @@ import Testing
             }
             throw ClaudeConversationRuntime.Refused.unavailable
         }
+    }
+
+    @Test func previewIsOnlyVisibleOnTheLiveTurn() async throws {
+        let c = try await Conversation()
+        c.engine.lock.withLock { c.engine.hold = true }
+        defer { c.engine.lock.withLock { c.engine.hold = false } }
+        let request = JSONValue.str(UUID().uuidString)
+        let started = try await c.request("chat_send", [("request_id", request), ("text", .str("Draft then file"))])
+        for _ in 0..<200 where !c.engine.lock.withLock({ c.engine.running }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let tools = try #require(c.engine.lock.withLock { c.engine.appTools })
+        let draft = JSONValue.str("Please confirm the invented appointment.")
+        #expect(!tools.call("show_reply_preview", .init([(key: "text", value: draft)])).refused)
+        #expect(tools.call("show_reply_preview", .init([(key: "text", value: .str(String(repeating: "x", count: 16_385)))])).refused)
+        let polled = try await c.request("chat_poll", [("request_id", request)])
+        #expect(polled["reply_preview"] == draft && polled["reply"] == .null)
+        let history = try await c.request("chat_history")
+        #expect(history["turns"]?.arrayValue?.first?.objectValue?["reply_preview"] == nil)
+        _ = try await c.request("chat_stop", [("request_id", request), ("turn_id", try #require(started["turn_id"]))])
+        let stopped = try await c.request("chat_poll", [("request_id", request)])
+        #expect(stopped["reply_preview"] == nil)
     }
 
     // A binder's conversation ran on Opus whatever the person wanted. A message now names the model, and only one of

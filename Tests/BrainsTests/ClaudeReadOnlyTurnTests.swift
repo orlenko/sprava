@@ -23,7 +23,8 @@ import Testing
             locator.waitUntilExit()
             guard locator.terminationStatus == 0, path.hasPrefix("/") else { throw ClaudeReadOnlyTurn.Failure.startFailed }
             runner = ClaudeReadOnlyTurn(launch: .init(executable: URL(fileURLWithPath: path),
-                arguments: ["-I", "-S", "-u", script.path, mode], environment: environment, directory: directory, sessionID: UUID(), routed: routed, onSpawn: onSpawn),
+                arguments: ["-I", "-S", "-u", script.path, mode], environment: environment, directory: directory, sessionID: UUID(),
+                tools: mode.hasPrefix("background") ? ["Bash", "TaskStop"] : [], routed: routed, onSpawn: onSpawn),
                 limits: try .init(inactivity: inactivity, overall: overall, terminationGrace: .milliseconds(100)))
         }
         deinit { try? FileManager.default.removeItem(at: directory) }
@@ -58,7 +59,7 @@ import Testing
             emit(dict(type='system', subtype='future_startup_telemetry', session_id=sid))
         if mode != 'no_init':
             emit(dict(type='system', subtype='init', session_id='wrong' if mode == 'session' else sid,
-                tools=['shell'] if mode == 'tools' else [], mcp_servers=['outside'] if mode == 'mcp' else [],
+                tools=['Bash'] if mode.startswith('background') else ['shell'] if mode == 'tools' else [], mcp_servers=['outside'] if mode == 'mcp' else [],
                 permissionMode='default' if mode == 'permissions' else 'dontAsk'))
         line = json.loads(sys.stdin.readline())
         assert line['client_composed'] and line['session_id'] == sid
@@ -96,6 +97,14 @@ import Testing
             # Larger than a pipe/read buffer: the parent must drain before interpreting process exit.
             result('a' * 200000)
         elif mode == 'error': result('invented-private-marker', True)
+        elif mode.startswith('background'):
+            emit(dict(type='system', subtype='task_started', session_id=sid))
+            answer = json.dumps(dict(type='result', session_id=sid, subtype='success', is_error=False, result='first reply'))
+            more = json.dumps(dict(type='system', subtype='init', session_id=sid, tools=['Bash'], mcp_servers=[]))
+            tail = {'background-next': more + '\n', 'background-partial': more[:9]}.get(mode, '')
+            os.write(1, (answer + '\n' + tail).encode())
+            if mode == 'background-wait': time.sleep(30)
+            if mode == 'background-failed': sys.exit(9)
         elif mode == 'abnormal':
             result(); sys.exit(9)
         elif mode in ['metadata', 'partial', 'stream_tool', 'stream_tool_delta', 'metadata_scope', 'metadata_hook', 'no_init', 'missing_result']:
@@ -140,7 +149,13 @@ import Testing
         #expect(try await fixture.runner.run("next invented line", resume: true) == .text("next invented line"))
     }
 
-    @Test(arguments: ["session", "tools", "mcp", "permissions", "ack", "tool", "truncated", "invalid", "error", "abnormal", "flood", "stderr",
+    @Test(arguments: ["background-next", "background-partial", "background-wait"])
+    func backgroundNotificationCannotReplaceACompletedAnswer(_ mode: String) async throws {
+        let fixture = try Fixture(mode)
+        #expect(try await fixture.runner.run("invented input", resume: false) == .text("first reply"))
+    }
+
+    @Test(arguments: ["background-failed", "session", "tools", "mcp", "permissions", "ack", "tool", "truncated", "invalid", "error", "abnormal", "flood", "stderr",
                       "metadata_scope", "metadata_hook", "no_init", "stream_tool", "stream_tool_delta", "missing_result"])
     func malformedOrIncompleteResponsesAreNeverPresentedAsReplies(_ mode: String) async throws {
         let fixture = try Fixture(mode)

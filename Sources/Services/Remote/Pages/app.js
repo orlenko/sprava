@@ -727,6 +727,16 @@ function inline(text) {
             const parts = [h('div', { class: 'said', text: turn.text })];
             if (typeof turn.reply === 'string' && turn.reply) parts.push(...replyParts(turn, id, earlier, say));
             if (turn.phase === 'accepted' || turn.phase === 'running') {
+                if (typeof turn.reply_preview === 'string' && turn.reply_preview) {
+                    parts.push(h('div', { class: 'status', text: 'Preview · Still working' }),
+                        h('pre', { class: 'plain', text: turn.reply_preview }));
+                    if (navigator.clipboard?.writeText) {
+                        parts.push(h('button', { class: 'quiet', text: 'Copy preview', onclick: async () => {
+                            try { await navigator.clipboard.writeText(turn.reply_preview); }
+                            catch { say('Select the preview text to copy it.'); }
+                        } }));
+                    }
+                }
                 const doing = turn.activity ? turn.activity + (turn.steps > 1 ? ' · step ' + turn.steps : '') : 'Working…';
                 parts.push(h('div', { class: 'status', text: doing }));
                 if (turn.site_question) parts.push(question(turn));
@@ -794,7 +804,8 @@ function inline(text) {
                 if (mine !== view) return;
                 const stick = atBottom();
                 say('');
-                draw(node, fresh);
+                // Keep the selection while the person is copying a draft between polls.
+                if (!fresh.reply_preview || JSON.stringify(fresh) !== JSON.stringify(running)) draw(node, fresh);
                 running = fresh;
                 if (stick) toBottom();
                 if (settled.includes(fresh.phase)) { busy(null); return; }

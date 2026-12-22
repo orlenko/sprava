@@ -67,7 +67,11 @@ final class ClaudeTodoTools: @unchecked Sendable {
     private var searches = 0
     private var drafts = 0, rules = 0, rewrites = 0, suggestions = 0
     private let search: (@Sendable (String, Int) throws -> ClaudeBinderContext.Found)?
-    static let wholeBinderTools: Set<String> = ClaudeDocumentTools.names.union(["search_binder", "update_notes"])
+    static let wholeBinderTools: Set<String> = ClaudeDocumentTools.names.union(["search_binder", "update_notes", "show_reply_preview"])
+    // Polling must not wait for the writer lock held through a filing batch.
+    private let previewLock = NSLock()
+    private var preview: String?
+    var replyPreview: String? { previewLock.withLock { preview } }
     /// The document tools, for a session that shares the binder's documents.
     private let documents: ClaudeDocumentTools?
     static let maximumSearchBytes = 64 * 1024, maximumNotesBytes = 32 * 1024
@@ -116,6 +120,14 @@ final class ClaudeTodoTools: @unchecked Sendable {
 
     private func handle(_ name: String, _ args: JSONObject) throws -> JSONValue {
         guard search != nil || !Self.wholeBinderTools.contains(name) else { throw Refusal.invalid("No such tool.") }
+        if name == "show_reply_preview" {
+            guard let text = args["text"]?.stringValue, text.utf8.count <= 16_384,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Refusal.invalid("Provide the text for the person, up to 16 KiB.")
+            }
+            previewLock.withLock { preview = text }
+            return .obj([("ok", .bool(true))])
+        }
         if name == "list_todos" { return try lock.withLock { try list() } }
         if name == "search_binder" { return try searchBinder(args) }
         if name == "propose_email_draft" { return try lock.withLock { try proposeDraft(args) } }
@@ -426,6 +438,9 @@ final class ClaudeTodoTools: @unchecked Sendable {
         ("priority", .obj([("type", .str("string")), ("enum", .array([.str("high"), .str("normal"), .str("low")]))])),
     ]
     static let tools: [ClaudeAppTools.Tool] = [
+        .init(name: "show_reply_preview",
+              description: "Show the person a time-sensitive draft or answer in chat before starting a slow task. Plain text only, up to 16 KiB. Replaces the previous preview. Include the answer again in the final reply. This does not send email.",
+              schema: schema([("text", .obj([("type", .str("string"))]))], required: ["text"])),
         .init(name: "search_binder", description: "Searches this binder's documents and intake, inside PDFs and scans too. Returns passages with their path and page.",
               schema: schema([("query", .obj([("type", .str("string")), ("description", .str("Words to look for; any of them matches."))]))], required: ["query"])),
         .init(name: "update_notes", description: "Replaces the whole Notes section of DASHBOARD.md at once. Other sections cannot change.",

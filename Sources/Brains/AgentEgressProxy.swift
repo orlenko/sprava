@@ -11,7 +11,9 @@ import Network
 /// process itself may reach the model hosts, a command in the agent's sandbox only the binder's sites, and anything else
 /// nothing. The proxy offers no tool that makes a request of its own.
 package final class AgentEgressProxy: @unchecked Sendable {
-    package static let modelHosts: Set<String> = ["api.anthropic.com"]
+    // Claude Code refreshes its own sign-in at platform.claude.com/v1/oauth/token.
+    // Both CONNECT destinations are for the agent process alone, even before the site gate is ready.
+    package static let modelHosts: Set<String> = ["api.anthropic.com", "platform.claude.com"]
     /// Who holds a connection: the agent process, or a command it ran, inside its session's sandbox.
     package enum Caller: Sendable, Equatable { case agent, command }
 

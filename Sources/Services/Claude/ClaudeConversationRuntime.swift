@@ -92,6 +92,7 @@ public actor ClaudeConversationRuntime {
     struct Active {
         let request: UUID; let turn: UUID; let signal: StopSignal; let task: Task<Void, Never>
         var driver: Driver?
+        var preview: (@Sendable () -> String?)?
         var indexing = true
         var gate: AgentSiteGate?
         /// The binder's browser as this turn's tools reach it (decisions.md D53).
@@ -474,6 +475,9 @@ public actor ClaudeConversationRuntime {
                   let requestID = request["request_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
                   let record = try receipts.record(conversationID: id, requestID: requestID) else { throw Refused.invalidRequest }
             var reply = recordJSON(record).objectValue!
+            if record.phase == .running, let current = active[id], current.turn == record.turnID, let preview = current.preview?() {
+                reply.set("reply_preview", .str(preview))
+            }
             // Asked of the turn running now, and kept nowhere: it is only for the person's status line.
             if let current = active[id], current.turn == record.turnID, let activity = current.driver?.activity(), let doing = activity.doing {
                 reply.set("activity", .str(doing))
@@ -698,6 +702,7 @@ public actor ClaudeConversationRuntime {
             let line = reach != nil ? ClaudeConversationPolicy.message(record.text, revision: revision, history: session.resumed ? [] : history.map { ($0.text, $0.reply) },
                                                                        corrections: corrections) : record.text
             active[scope.id]?.indexing = false
+            active[scope.id]?.preview = { todos?.replyPreview }
             if reach != nil { active[scope.id]?.browser = browser }
             let made = try await makeDriver(account.program, credential, scope.id, session.native, policy, reach,
                                             reach != nil ? browser.appTools(with: todos?.appTools) : todos?.appTools, { [state] pid in

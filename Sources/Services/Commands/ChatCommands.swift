@@ -49,6 +49,7 @@ public struct ChatRefusedSite: Sendable, Equatable, Identifiable {
 /// End-of-stream without finished/failed is an incomplete turn, never a successful reply.
 public enum ChatReplyEvent: Sendable, Equatable {
     case textDelta(String)
+    case preview(String)
     case activity(String)
     /// The question the turn waits on now, or nil once there is none.
     case siteQuestion(ChatSiteQuestion?)

@@ -26,13 +26,19 @@ public struct AgentJSONLines: Sendable {
     /// Decoder errors are fixed values, never parser diagnostics containing engine-controlled text.
     /// A receiver error also closes the decoder and propagates to its owner; no frame is replayed.
     public mutating func append(_ bytes: Data, receive: (JSONObject) throws -> Void) throws {
+        try appendUntil(bytes) { try receive($0); return false }
+    }
+
+    /// Stop at a complete frame when the receiver owns only the first turn on a stream.
+    /// The rest of this read belongs to a different turn and is discarded.
+    mutating func appendUntil(_ bytes: Data, receive: (JSONObject) throws -> Bool) throws {
         guard !closed else { throw Failure.closed }
         do {
             for byte in bytes {
                 if byte == 0x0A {
                     let object = try decodeLine()
                     buffered.removeAll(keepingCapacity: false)
-                    try receive(object)
+                    if try receive(object) { return }
                 } else {
                     guard buffered.count < maximumLineBytes else { throw Failure.frameTooLarge }
                     buffered.append(byte)

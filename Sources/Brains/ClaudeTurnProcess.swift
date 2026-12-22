@@ -18,6 +18,7 @@ final class ClaudeTurnProcess {
     private var reaped = false
     private var exitStatus: Int32?
     private var cleanupDone = false
+    private(set) var signalledDuringCleanup = false
     init(_ launch: ClaudeReadOnlyTurn.Launch, resume: Bool, sessionArgument: Bool = true) throws {
         routed = launch.routed
         let arguments = [launch.executable.path] + launch.arguments + (sessionArgument ? [resume ? "--resume" : "--session-id", launch.sessionID.uuidString.lowercased()] : [])
@@ -127,7 +128,7 @@ final class ClaudeTurnProcess {
         if cleanupDone { return exited }
         if input >= 0 { close(input); input = -1 }
         for value in [Int32(0), SIGTERM, SIGKILL] {
-            if value != 0 { signal(value) }
+            if value != 0, !exited, killpg(pid, value) == 0 { signalledDuringCleanup = true }
             // Let the CLI persist its native session after the result before escalating.
             for _ in 0..<(value == 0 ? 200 : 50) {
                 if exited { cleanupDone = true; return true }; usleep(10_000)

@@ -18,6 +18,8 @@ struct ClaudeReadOnlyFrames {
     var tools: Set<String> = []
     /// Whether the launch offered Sprava's own tools, so the agent may send their requests on this pipe.
     var appTools = false
+    /// A routed CLI can refresh its own login. Give it one native retry within this process.
+    var canRetrySignIn = false
     /// Requests from the agent for Sprava's tools, oldest first, to be answered on the same pipe.
     private(set) var toolRequests: [(id: String, message: JSONObject)] = []
     private var answeredRequests = Set<String>()
@@ -25,6 +27,7 @@ struct ClaudeReadOnlyFrames {
     private(set) var acknowledged = false
     private(set) var reply: String?
     private var receivedResult = false
+    private(set) var backgroundTaskStarted = false
     private var interruptAcknowledged = false
     private var limitReached = false
     private var toolUsed = false
@@ -194,8 +197,14 @@ struct ClaudeReadOnlyFrames {
                                && ["tools", "mcp_servers", "permissionMode"].allSatisfy({ value[$0] == nil })) else {
                 throw ClaudeReadOnlyTurn.Failure.protocolMismatch
             }
+            if acknowledged, subtype == "task_started", hasShell, tools.contains("TaskStop") {
+                backgroundTaskStarted = true
+            }
             if initialized, subtype == "api_retry", value["error"] == .str("authentication_failed"),
-               value["error_status"] == .int(401) { throw authenticationFailure }
+               value["error_status"] == .int(401) {
+                guard canRetrySignIn else { throw authenticationFailure }
+                canRetrySignIn = false
+            }
         }
     }
 

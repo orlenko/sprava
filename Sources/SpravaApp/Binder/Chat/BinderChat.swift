@@ -34,6 +34,7 @@ final class BinderChat: ObservableObject {
         var state: State
         /// What the binder is doing now, shown while it replies.
         var activity: String?
+        var preview: String?
         /// A site new to the binder that the reply waits on the person to allow or refuse.
         var siteQuestion: ChatSiteQuestion?
         var changes: [ChatBinderChange] = []
@@ -426,6 +427,8 @@ final class BinderChat: ObservableObject {
                         entry.cutShort = true
                     }
                 }
+            case .preview(let text):
+                update(reply, in: key) { $0.preview = text }
             case .activity(let doing):
                 update(reply, in: key) { $0.activity = Self.prefix(of: doing, bytes: Self.maximumChangeBytes) }
             case .siteQuestion(let question):
@@ -448,7 +451,7 @@ final class BinderChat: ObservableObject {
             if ended { break }
         }
         if !ended { update(reply, in: key) { $0.state = .incomplete; $0.problem = .lostTouch } }
-        update(reply, in: key) { $0.activity = nil; $0.siteQuestion = nil }
+        update(reply, in: key) { $0.activity = nil; $0.siteQuestion = nil; $0.preview = nil }
         if threads[key]?.turn == turn.turnID {
             threads[key]?.turn = nil
             threads[key]?.stopping = false

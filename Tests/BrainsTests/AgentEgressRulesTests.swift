@@ -23,7 +23,7 @@ import Testing
         }
     }
 
-    @Test func theModelHostIsTheAgentsAloneAndTheVendorsOtherHostsNobodys() throws {
+    @Test func modelAndRefreshHostsAreOnlyForTheAgent() throws {
         let proxy = try AgentEgressProxy(); defer { proxy.stop() }
         func admits(_ host: String, _ caller: AgentEgressProxy.Caller, _ gate: AgentSiteGate?) -> Bool {
             final class Box: @unchecked Sendable { var allowed: Bool? }
@@ -33,9 +33,12 @@ import Testing
             return box.allowed == true
         }
         let everything = Self.gate { _, _ in true }
-        #expect(admits("api.anthropic.com", .agent, everything))
-        #expect(!admits("api.anthropic.com", .command, everything))
-        for vendor in ["anthropic.com", "statsig.anthropic.com", "claude.ai", "x.claude.com"] {
+        for host in ["api.anthropic.com", "platform.claude.com"] {
+            #expect(admits(host, .agent, nil))
+            #expect(admits(host, .agent, everything))
+            #expect(!admits(host, .command, everything))
+        }
+        for vendor in ["anthropic.com", "statsig.anthropic.com", "claude.ai", "x.claude.com", "x.platform.claude.com"] {
             #expect(!admits(vendor, .agent, everything), "\(vendor)")
             #expect(!admits(vendor, .command, everything), "\(vendor)")
         }
