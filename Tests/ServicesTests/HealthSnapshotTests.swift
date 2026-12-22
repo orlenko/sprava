@@ -1,6 +1,7 @@
 import Backup
 import BinderFormat
 import BinderStore
+import Capture
 import Foundation
 @testable import Services
 import Shelf
@@ -56,6 +57,29 @@ import Testing
         checks = HealthSnapshot.checks(support: c.support)
         #expect(!checks.backupConfigured && checks.backupSettingsError != nil)
         #expect(try String(contentsOf: settings, encoding: .utf8) == "{broken")
+    }
+
+    /// An approved draft that could not be placed waits for the person, so Health says so until they retry or discard it.
+    @Test func approvedDraftsThatCouldNotBePlacedAreAFindingForTheirBinder() throws {
+        let c = commands()
+        let (folder, _) = try readyBinder(c)
+        try ShelfStore(supportDirectory: c.support).add(folder)
+        let requests = DraftRequests(support: c.support)
+        let ids = [UUID().uuidString, UUID().uuidString]
+        for id in ids {
+            try requests.begin(id: id, binder: folder, account: "me@mail.example:993", message: Data("invented".utf8))
+            try requests.ready(id: id)
+        }
+        func found() -> [Doctor.Finding] { HealthSnapshot.checks(support: c.support).findings.filter { $0.text.contains("email draft") } }
+        #expect(found().isEmpty)
+        for id in ids { try requests.failed(id: id, reason: "sign-in refused") }
+        #expect(found().map(\.text) == ["2 approved email drafts could not be placed in the Drafts folder"])
+        #expect(found().first?.level == .fix)
+        #expect(found().first?.binder == ShelfStore(supportDirectory: c.support).rows().first?.displayName)
+        try requests.ready(id: ids[0])
+        #expect(found().map(\.text) == ["an approved email draft could not be placed in the Drafts folder"])
+        try requests.remove(id: ids[1])
+        #expect(found().isEmpty)
     }
 
     /// Backup records that cannot be read are said, not shown as "not backed up yet" (#574).

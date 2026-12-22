@@ -5,6 +5,8 @@ import Foundation
 /// Run on a utility queue, never the runtime state queue or the binder command queue.
 final class ScriptRunner: @unchecked Sendable {
     static let shared = ScriptRunner()
+    /// What a run that did its work is recorded as; every other answer of `run` is a failure.
+    static let succeeded = "Succeeded"
     private let lock = NSLock()
     private var stopping = false
     private var children = Set<pid_t>()
@@ -59,7 +61,7 @@ final class ScriptRunner: @unchecked Sendable {
                 guard waited == pid else { return "Could not check how the script finished." }
                 if status & 0x7f != 0 { return "Stopped by a signal." }
                 let code = (status >> 8) & 0xff
-                return code == 0 ? "Succeeded" : "Failed (exit \(code))"
+                return code == 0 ? Self.succeeded : "Failed (exit \(code))"
             }
             if let result { return result }
             if ContinuousClock.now >= deadline {

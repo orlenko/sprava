@@ -1,5 +1,6 @@
 import Backup
 import BinderStore
+import Capture
 import Foundation
 import Shelf
 import SpravaKit
@@ -123,9 +124,32 @@ public enum HealthSnapshot {
         // Backup maintenance backs up only the binders whose owner record names this Mac. With this Mac's id unknown,
         // which is reported on its own, every adopted binder is listed as before.
         let mine = { (folder: URL) in id.map { Owner.device(of: folder) == $0 } ?? true }
-        out.backups = ShelfStore(supportDirectory: support).rows().filter { $0.teka.isAdopted && mine($0.folder) }.map { row in
+        let rows = ShelfStore(supportDirectory: support).rows().filter { $0.teka.isAdopted && mine($0.folder) }
+        out.findings += rows.filter { !$0.teka.writesBlocked }.flatMap { unattendedFailures($0, support: support) }
+        out.backups = rows.map { row in
             let record = Backup.existingBackupID(row.folder).flatMap { records[$0] }
             return BackupLine(name: row.displayName, at: record?.0.flatMap { ISOTime.date($0) }, error: record?.1)
+        }
+        return out
+    }
+
+    /// What Sprava was to do in a binder with nobody watching, and did not: a daily script or import, or placing an
+    /// approved email draft. Each is said until it works or the person removes it, where `next` says.
+    private static func unattendedFailures(_ row: ShelfRow, support: URL) -> [Doctor.Finding] {
+        func fix(_ text: String, _ next: String) -> Doctor.Finding { .init(level: .fix, binder: row.displayName, text: text, next: next) }
+        var out: [Doctor.Finding] = []
+        do {
+            out += try ScriptActions.failing(in: row.folder, support: support).map {
+                fix("the daily action “\($0.name)” did not work the last time it ran. \($0.result)",
+                    "Open the binder’s settings and choose Manage Actions to run, edit or remove it.")
+            }
+        } catch {
+            out.append(fix("its daily actions cannot be read, so Health cannot say whether they work", Doctor.noFix))
+        }
+        let drafts = DraftRequests(support: support).all().filter { $0.state == .failed && $0.belongs(to: row.folder) }.count
+        if drafts > 0 {
+            out.append(fix("\(drafts == 1 ? "an approved email draft" : "\(drafts) approved email drafts") could not be placed in the Drafts folder",
+                           "Open the binder to try again or discard \(drafts == 1 ? "it" : "them")."))
         }
         return out
     }
