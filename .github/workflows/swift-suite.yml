@@ -25,9 +25,13 @@ concurrency:
 jobs:
   suite:
     runs-on: xcode-27
-    timeout-minutes: 90
+    # A run takes about half an hour. One that takes twice that is stuck.
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # This Mac has 3 cores, so Swift runs async work on 3 threads. Many tests hold one while they wait for other async
+      # work; three at once left no thread to do it, and the run hung. Two at a time always leave one.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "2"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
