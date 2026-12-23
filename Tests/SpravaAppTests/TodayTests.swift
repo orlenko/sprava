@@ -233,7 +233,9 @@ import Testing
         try Data("{\"id\":\"\(Self.cardID(0))\",\"state\":\"approved\",\"title\":\"Invented\"}".utf8).write(to: card)
         model.selection = row.folder
         model.selection = todosSelection
-        for _ in 0..<500 where model.waiting.count(in: row.folder) == 1 { try await Task.sleep(for: .milliseconds(10)) }
+        // The line itself, not the count: a read that met the card half written counts none and says it could not be read,
+        // until the next read.
+        try await untilDone({ model.waiting.title == nil }) {}
         #expect(model.waiting.title == nil)
     }
 
