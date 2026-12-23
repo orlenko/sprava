@@ -1,4 +1,5 @@
-# Runs the whole Swift suite, the one scripts/merge-pr.sh runs before a merge, on a clean GitHub Mac.
+# Runs the Swift suite, the one scripts/merge-pr.sh runs before a merge, on a clean GitHub Mac, less the few tests that
+# cannot pass there. Those are named below and run only on the machine that merges.
 #
 # It is advice. The gate stays the git hooks and merge-pr.sh on the machine that merges: nothing there waits for this
 # run or reads its result, and it must not become a required check. It exists to catch what passes only on that
@@ -45,5 +46,39 @@ jobs:
       - name: Say what this runs on
         run: sw_vers && swift --version && sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
 
-      - name: Run the suite
-        run: ./scripts/test.sh
+      # A name must match exactly one test, so a renamed or removed test fails the run instead of leaving a stale skip.
+      - name: Run the suite, less the tests that cannot pass here
+        shell: bash
+        env:
+          # Apple's text recognition fails on GitHub's virtual Mac.
+          TEXT_RECOGNITION: >-
+            ExtractorTests/aScannedPDFAndAnImageAreReadByOCR
+            BugbotReviewTests/aPDFWithAScannedPageIsReadFromOCR
+            LayerReviewTests/everyPageOfATIFFIsRead
+            LayerReview2Tests/aPageTooLargeToDrawHoldsThePDF
+            BugbotLimitsTests/aPictureDeclaringTooManyPixelsIsHeldBeforeDecoding
+            BugbotLimitsTests/aPDFPageDrawingAHugePictureIsHeldBeforeDrawing
+          # The startup disk is a disk image there.
+          STARTUP_DISK: BackupStateTests/aDiskImageIsNeverAnIndependentSecondBackup
+        run: |
+          log="$RUNNER_TEMP/suite.log" status=0 skipped=0 args=()
+          for test in $TEXT_RECOGNITION $STARTUP_DISK; do
+            found=$({ grep -rhF "func ${test#*/}(" Tests || true; } | awk 'END { print NR }')
+            [ "$found" = 1 ] || { echo "::error::$test is named to be skipped, but Tests has $found tests of that name"; exit 1; }
+            args+=(--skip "$test\\(")
+          done
+          ./scripts/test.sh "${args[@]}" 2>&1 | tee "$log" || status=1
+          for test in $TEXT_RECOGNITION $STARTUP_DISK; do
+            if grep -qF "Test ${test#*/}(" "$log"; then echo "::error::$test ran, although it is named to be skipped"; status=1
+            else skipped=$((skipped + 1)); fi
+          done
+          {
+            echo "**Not the whole suite: $skipped tests were skipped here because they cannot pass on this Mac.**"
+            echo
+            tail -n 1 "$log"
+            echo
+            echo "- Text recognition fails here: $TEXT_RECOGNITION"
+            echo "- The startup disk is a disk image here: $STARTUP_DISK"
+            echo "- Skipped by themselves, as on any Mac without the real accounts or models they need: $(grep -c '➜ Test .* skipped' "$log" || true)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
