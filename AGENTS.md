@@ -59,7 +59,8 @@ For design, code and review this means:
    domain targets, stop and add an interface instead.
 3. Tests: `./scripts/test.sh` (Swift Testing; invented fixtures only), or `./scripts/test.sh --filter
    <Target>Tests` for one target. Every fix gets a regression test.
-   There is no hosted CI; git hooks are the gate (install once per clone with `./scripts/install-hooks.sh`):
+   The gate for tests is the git hooks, not the hosted runs, which check the review record and run the suite as
+   advice (install once per clone with `./scripts/install-hooks.sh`):
    pre-commit scans the staged files for private tokens and builds the staged snapshot (a copy of the index
    under the git directory, never the working tree), and rejects the commit if anything is staged while it
    runs; commit-msg scans the message; pre-push tests every pushed commit that is new to the remote, oldest

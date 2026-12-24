@@ -31,9 +31,9 @@ open=$(echo "$open" | awk '{ s += $1 } END { print s + 0 }')
 [ "$open" -eq 0 ] || fail "merge-pr: #$n has $open review thread(s) unresolved"
 # The newest run counts: an edit of the description starts the check again on the same commit.
 record=$(gh api "repos/orlenko/sprava/commits/$head/check-runs?check_name=pr-record&filter=latest" \
-    --jq '[.check_runs[]] | sort_by(.started_at) | last | .conclusion // .status // "missing"') \
+    --jq '[.check_runs[]] | sort_by(.id) | last | .conclusion // .status // "missing"') \
     || fail "merge-pr: cannot read the pr-record check of #$n"
-[ "$record" = success ] || fail "merge-pr: the pr-record check of #$n is $record; complete the record in the PR's description (its log says what is missing)"
+[ "$record" = success ] || fail "merge-pr: the pr-record check of #$n is $record; wait for it if it is still running, or complete the record in the PR's description (its log says what is missing)"
 
 # Swift code changed anywhere in the PR: the whole suite on its tip.
 git diff --name-only "origin/main...$head" > "$work/changed"

@@ -17,7 +17,8 @@ B Sources/Services/Claude/ClaudeSubscriptionSecrets.swift
 B Sources/SpravaApp/Health/{RuntimeKeeper,WatcherRepair,BundleSignature}.swift
 B Sources/sprava-runtime/**
 B Resources/LaunchAgents/**
-release Resources/App-Info.plist ^\s*(<key>CFBundle(ShortVersionString|Version)</key>)?\s*<string>[0-9.]+</string>\s*$
+# Three numbers, as in the app's version. The other versions in this file have two and stay tier B.
+release Resources/App-Info.plist ^\s*<string>[0-9]+\.[0-9]+\.[0-9]+</string>\s*$
 B Resources/{*.entitlements,App-Info.plist}
 B scripts/{build-app,build-llm,restart-app,release,notarize-release}.sh
 B Sources/SpravaApp/AppUpdates.swift
@@ -34,7 +35,6 @@ B Sources/Capture/IMAP/**
 B Sources/Services/Jobs/DraftPlacing.swift
 B Sources/Services/Jobs/{ScriptActions,ScriptRunner,MondayIntake}.swift
 B Sources/Services/XPCPeer.swift
-skip Sources/Services/Remote/Pages/*.css
 B Sources/Services/Remote/**
 B Sources/sprava-mcp/**
 B Sources/Brains/{MCPSocket,MCPServer*,MCPTools}.swift
