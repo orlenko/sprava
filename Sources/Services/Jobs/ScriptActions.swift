@@ -22,6 +22,8 @@ public struct ScriptAction: Codable, Identifiable, Sendable, Equatable {
         public let scheduled: Bool
         public var finished: Date?
         public var result: String?
+        /// Whether `result` says the run did not do its work. Absent on runs recorded before Health counted them.
+        public var failed: Bool?
     }
 
     public let id: UUID
@@ -67,6 +69,22 @@ public actor ScriptActions {
         }
     }
 
+    private static let schema = StateStore.Schema(version: 1, statements: [])
+    private static func database(_ support: URL) -> URL { support.appendingPathComponent("runtime/script-actions.sqlite") }
+
+    /// The binder's daily actions whose last finished run failed, for Health, which reads them in the app's process.
+    /// A run by hand counts too, so running the action again and seeing it work clears it.
+    static func failing(in folder: URL, support: URL) throws -> [(name: String, result: String)] {
+        let url = database(support)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let identity = try BinderFolderIdentity(folder.resolvingSymlinksInPath())
+        let entries = try StateStore.open(url, schema: schema).read { try $0.document([Entry].self, key: "actions") ?? [] }
+        return entries.filter { $0.belongs(to: identity, device: $0.deviceID) && $0.action.settings.dailyMinute != nil }.compactMap {
+            guard let last = $0.action.history.first(where: { $0.result != nil }), last.failed == true else { return nil }
+            return ($0.action.settings.name, last.result ?? "")
+        }
+    }
+
     private let commands: Commands
     private let log: @Sendable (String) -> Void
     private let runner: ScriptRunner
@@ -91,12 +109,12 @@ public actor ScriptActions {
 
     private func load() throws {
         if database == nil {
-            let url = commands.support.appendingPathComponent("runtime/script-actions.sqlite")
-            let db = try StateStore.open(url, schema: .init(version: 1, statements: []))
+            let db = try StateStore.open(Self.database(commands.support), schema: Self.schema)
             entries = try db.read { try $0.document([Entry].self, key: "actions") ?? [] }
             database = db
             for i in entries.indices where entries[i].action.running {
                 entries[i].action.history[0].result = "Sprava restarted. Check the result before running again."
+                entries[i].action.history[0].failed = true
                 dirty = true
             }
         }
@@ -269,10 +287,10 @@ public actor ScriptActions {
                         try await monday.publish(batch, folder: folder, ready: ready)
                         let count = batch.files.count
                         let text = count == 0 ? "No new updates" : "Imported \(count) update\(count == 1 ? "" : "s") into intake"
-                        await self.finish(run.id, result: text, cursor: batch.cursor)
+                        await self.finish(run.id, result: text, failed: false, cursor: batch.cursor)
                     } catch {
                         let problem = (error as? MondayIntake.Problem) ?? .network
-                        await self.finish(run.id, result: problem.rawValue)
+                        await self.finish(run.id, result: problem.rawValue, failed: true)
                     }
                 }
                 return
@@ -286,15 +304,16 @@ public actor ScriptActions {
                 }
                 return nil
             }
-            Task { await self.finish(run.id, result: result) }
+            Task { await self.finish(run.id, result: result, failed: result != ScriptRunner.succeeded) }
         }
     }
 
-    private func finish(_ id: UUID, result: String, cursor: String? = nil) {
+    private func finish(_ id: UUID, result: String, failed: Bool, cursor: String? = nil) {
         guard let i = entries.firstIndex(where: { $0.action.history.first?.id == id }) else { return }
         if let cursor { entries[i].mondayCursor = cursor }
         entries[i].action.history[0].finished = Date()
         entries[i].action.history[0].result = result
+        entries[i].action.history[0].failed = failed
         dirty = true
         do { try save(entries) } catch { log("script_actions history_write_failed") }
     }
