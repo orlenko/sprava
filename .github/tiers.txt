@@ -43,5 +43,6 @@ B companion/relay/src/**
 B companion/web/src/{relay-client,pairing-*}.ts
 # Agent sandbox
 B Sources/Brains/{AgentContainment,AgentEgressProxy,AgentSessionAdmission,AgentToolSocket,ClaudeReadLaunch,CodexLaunch,CodexTurn,LLMHelper}.swift
+B Sources/Services/Claude/{ClaudeNativeConversation,CodexConversation}.swift
 B Sources/AgentSandboxProbe/**
 B Sources/Extract/ExtractHelper.swift
