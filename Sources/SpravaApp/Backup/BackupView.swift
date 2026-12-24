@@ -485,7 +485,8 @@ struct BackupView: View {
                 }
                 BackupCheck("Restore drill", "Restores one binder into a temporary folder and compares it, to prove the backup opens. "
                     + "Last passed: \(BackupModel.shown(time: model.lastDrill) ?? "never").") { drill }
-                BackupCheck("Backup check", "Every week Sprava checks that the backup is whole, and each month it reads part of it back. "
+                BackupCheck("Backup check", "Every week Sprava checks that the backup is whole, and each month it reads part of it back, "
+                    + "unless some of its files are only in iCloud. "
                     + "Last passed: \(BackupModel.shown(time: model.lastCheck) ?? "not yet").") { EmptyView() }
             }
             .padding(.top, 8)

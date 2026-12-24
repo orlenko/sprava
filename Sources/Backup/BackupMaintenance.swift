@@ -17,6 +17,8 @@ extension Backup {
         public var checked = false
         /// Downloads were requested successfully. Retention and the primary check remain due.
         public var waitingForCloudMaintenance = false
+        /// The monthly read-back is due but some packs are only in iCloud. It stays due; the weekly check ran without it.
+        public var readBackWaiting = false
         /// What failed apart from the binders, by name (`backup_settings`, `backup_state`, `backup_key`, `other_mac`,
         /// `ownership_check`, `cloud_metadata`, `cloud_maintenance`, `repository_lock`, `offload`, `state_snapshot`, `retention`, `check`): each also counts in `failed` and stays due, so the next
         /// run tries it again.
@@ -179,7 +181,10 @@ extension Backup {
         // still counts.
         let secondDue = configured.second != nil && due(\.lastSecondCheck, Self.weekly)
         if primaryDue || secondDue {
-            let primaryReadData = primaryDue && due(\.lastReadData, Self.monthly)
+            // Reading back opens packs of documents, which nothing asks iCloud for. With some of them only in iCloud it
+            // would fail, and the structure check with it, on every pass; the structure check alone never opens them.
+            m.readBackWaiting = primaryDue && due(\.lastReadData, Self.monthly) && mirrorHasCloudOnlyPacks(mirror)
+            let primaryReadData = primaryDue && !m.readBackWaiting && due(\.lastReadData, Self.monthly)
             let secondReadData = secondDue && due(\.lastSecondReadData, Self.monthly)
             do {
                 try check(readPrimaryData: primaryReadData, readSecondData: secondReadData,
