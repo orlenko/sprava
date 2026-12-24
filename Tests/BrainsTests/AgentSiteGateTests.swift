@@ -176,17 +176,28 @@ import Testing
         #expect(held.wait() == false && quiet.personDenied.isEmpty)
     }
 
+    /// The gate's time, moved by the test, so a slow machine cannot run a question out of time.
+    final class Clock: @unchecked Sendable {
+        private let lock = NSLock(); private var at = Date(timeIntervalSinceReferenceDate: 0)
+        var now: Date { lock.withLock { at } }
+        func pass(_ seconds: TimeInterval) { lock.withLock { at += seconds } }
+    }
+
+    // The pauses only let the gate's real timers come round; a longer one changes nothing.
     @Test func aWaitingQuestionIsNotTimedWhileTheFirstIsShown() throws {
-        let gate = Self.gate(timeout: 0.3)
+        let clock = Clock()
+        let gate = AgentSiteGate(asks: true, timeout: 0.3, now: { clock.now }, listed: { _, _ in false }, remember: { _, _ in true })
         _ = gate.question()
         let first = ask(gate, "a.example.test"), behind = ask(gate, "b.example.test")
+        clock.pass(0.2)
         let shown = try #require(gate.question())
-        usleep(200_000); _ = gate.question()
+        clock.pass(0.2); usleep(400_000); _ = gate.question()
+        #expect(first.result == nil && behind.result == nil)
         #expect(gate.answer(shown.id, .once))
         #expect(first.wait() == true)
-        usleep(200_000)
         let next = try #require(gate.question())
         #expect(next.host == "b.example.test")
+        clock.pass(0.2); usleep(400_000)
         #expect(behind.result == nil)
         #expect(gate.answer(next.id, .once))
         #expect(behind.wait() == true)
