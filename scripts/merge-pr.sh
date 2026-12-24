@@ -1,7 +1,8 @@
 #!/bin/sh
 # The last step of the gate (AGENTS.md, step 4):  ./scripts/merge-pr.sh <PR number>
 # Refuses a PR that is not open against main, whose tip does not contain the current origin/main (so the tree
-# tested is the tree merged; rebase first), or that has review threads left unresolved. Then runs the whole Swift
+# tested is the tree merged; rebase first), that has review threads left unresolved, or whose review record has not
+# passed the pr-record check. Then runs the whole Swift
 # suite once on the tip, in the hooks' kept worktree (skipped when that tree already passed), checks main again
 # (a merge that landed during the run means a rebase), and merges with a merge commit, only if the tip has not
 # moved meanwhile.
@@ -28,6 +29,11 @@ open=$(gh api graphql --paginate -f query='query($n:Int!,$endCursor:String){repo
     || fail "merge-pr: cannot read the review threads of #$n"
 open=$(echo "$open" | awk '{ s += $1 } END { print s + 0 }')
 [ "$open" -eq 0 ] || fail "merge-pr: #$n has $open review thread(s) unresolved"
+# The newest run counts: an edit of the description starts the check again on the same commit.
+record=$(gh api "repos/orlenko/sprava/commits/$head/check-runs?check_name=pr-record&filter=latest" \
+    --jq '[.check_runs[]] | sort_by(.id) | last | .conclusion // .status // "missing"') \
+    || fail "merge-pr: cannot read the pr-record check of #$n"
+[ "$record" = success ] || fail "merge-pr: the pr-record check of #$n is $record; wait for it if it is still running, or complete the record in the PR's description (its log says what is missing)"
 
 # Swift code changed anywhere in the PR: the whole suite on its tip.
 git diff --name-only "origin/main...$head" > "$work/changed"

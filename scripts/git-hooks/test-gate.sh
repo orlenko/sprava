@@ -35,6 +35,7 @@ cat > "$root/bin/gh" <<'EOF'
 case "$1 $2" in
 "pr view") cat "$GH_STATE/view" ;;
 "api graphql") cat "$GH_STATE/open" ;;
+"api repos/"*"/check-runs?check_name=pr-record"*) cat "$GH_STATE/record" ;;
 "pr merge") echo "$*" >> "$GH_STATE/merged" ;;
 esac
 EOF
@@ -109,7 +110,11 @@ echo "OPEN main $head" > "$GH_STATE/view"; echo 2 > "$GH_STATE/open"
 if ! merge && grep -q '2 review thread(s) unresolved' "$root/out" && [ ! -f "$GH_STATE/merged" ]; then
     ok "merge: unresolved threads refuse the merge"
 else bad "merge: merged with unresolved threads"; fi
-echo 0 > "$GH_STATE/open"
+echo 0 > "$GH_STATE/open"; echo failure > "$GH_STATE/record"; : > "$TEST_LOG"
+if ! merge && grep -q 'pr-record check of #7 is failure' "$root/out" && [ ! -s "$TEST_LOG" ] && [ ! -f "$GH_STATE/merged" ]; then
+    ok "merge: an incomplete review record refuses the merge before the suite runs"
+else bad "merge: merged, or ran the suite, with an incomplete review record"; fi
+echo success > "$GH_STATE/record"
 git -C "$repo" checkout -q main && change Sources/A/A.swift seven && git -C "$repo" push -q origin main 2>/dev/null
 git -C "$repo" checkout -q work
 if ! merge && grep -q 'does not contain the current main' "$root/out" && [ ! -f "$GH_STATE/merged" ]; then

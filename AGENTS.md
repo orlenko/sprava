@@ -59,7 +59,8 @@ For design, code and review this means:
    domain targets, stop and add an interface instead.
 3. Tests: `./scripts/test.sh` (Swift Testing; invented fixtures only), or `./scripts/test.sh --filter
    <Target>Tests` for one target. Every fix gets a regression test.
-   There is no hosted CI; git hooks are the gate (install once per clone with `./scripts/install-hooks.sh`):
+   The gate for tests is the git hooks, not the hosted runs, which check the review record and run the suite as
+   advice (install once per clone with `./scripts/install-hooks.sh`):
    pre-commit scans the staged files for private tokens and builds the staged snapshot (a copy of the index
    under the git directory, never the working tree), and rejects the commit if anything is staged while it
    runs; commit-msg scans the message; pre-push tests every pushed commit that is new to the remote, oldest
@@ -81,7 +82,7 @@ For design, code and review this means:
      when the cases are all in its bookkeeping, "Useful first" above) instead of patching each caller;
    - a conflict-free rebase onto main needs no new review. `./scripts/merge-pr.sh <number>` still refuses a tip
      that does not contain the current main (so the tree tested is the tree merged) or has unresolved review
-     threads; it runs the whole suite once on the tip when the PR changes Swift inputs, unless the passed-trees
+     threads or has not passed the `pr-record` check; it runs the whole suite once on the tip when the PR changes Swift inputs, unless the passed-trees
      cache shows those inputs already passed, then merges.
 5. Commit messages say what changed and why, in plain words.
 
@@ -91,22 +92,9 @@ The owner adopted the shared [review and test process v0.3](https://github.com/o
 for Sprava on 2026-11-13. It sets the tiers, review rounds, caps, stop rules and the record. This section is
 Sprava's part. Sprava has no tier A.
 
-- **Sensitive-path list.** A change to one of these files is tier B:
-  - secrets, Keychain, signing, launchd: `Sources/SpravaKit/{LocalKeychainSecret,LegacyKeychainInteraction}.swift`,
-    `Sources/Services/DeviceID.swift`, `Sources/Services/Claude/ClaudeSubscriptionSecrets.swift`,
-    `Sources/SpravaApp/Health/{RuntimeKeeper,WatcherRepair,BundleSignature}.swift`, `Sources/sprava-runtime/**`,
-    `Resources/LaunchAgents/**`, `Resources/{*.entitlements,App-Info.plist}`, `scripts/{build-app,build-llm,restart-app}.sh`;
-  - writing, moving or deleting documents; backup and restore: `Sources/Backup/**`,
-    `Sources/Services/Commands/BackupCommands.swift`, `Sources/BinderFormat/DocumentPaths.swift`,
-    `Sources/SpravaKit/{SafeFile,AtomicFile,StateDirectory}.swift`, `Sources/SpravaApp/Binder/Drop/IntakeDropModel.swift`,
-    `Sources/BinderStore/{OpApplier,TransactionGuard,Undo,TekaStore+*,TurnHistory*,Adoption,AdoptionStamp,DashboardKeeper,DocumentPaths+Writing,CompanionOperationTransaction,ProposalStore+BoundedReading}.swift`,
-    `Sources/Capture/{BinderWrite,CaptureInbox+Carry,CaptureInbox+Handoff,CaptureInbox+Retraction,CaptureInbox+Unfiled}.swift`;
-  - network and data leaving the Mac: `Sources/Capture/IMAP/**`, `Sources/Services/Jobs/DraftPlacing.swift`,
-    `Sources/Services/XPCPeer.swift`, `Sources/Services/Remote/**`, `Sources/sprava-mcp/**`, `Sources/Brains/{MCPSocket,MCPServer*,MCPTools}.swift`,
-    `Sources/Companion/{CompanionKeychain,OwnerVault,PairingKeys,OwnerRelay,RelayStream,SealedObject,Wire,OwnerPublication,IndexPublication,OutcomesPublication,ViewProjection,OwnerPairingDelivery,BinderSharing,SelfRevocation}.swift`,
-    `companion/relay/src/**`, `companion/web/src/{relay-client,pairing-*}.ts`;
-  - agent sandbox: `Sources/Brains/{AgentContainment,AgentEgressProxy,AgentSessionAdmission,AgentToolSocket,ClaudeReadLaunch,CodexLaunch,CodexTurn,LLMHelper}.swift`,
-    `Sources/Services/Claude/{ClaudeNativeConversation,CodexConversation}.swift`, `Sources/AgentSandboxProbe/**`, `Sources/Extract/ExtractHelper.swift`.
+- **Sensitive paths** (tier B) are in [`.github/tiers.txt`](.github/tiers.txt). The `pr-record` check on GitHub matches
+  the changed files against it and reads the record from the PR's description, in the form the shared process gives.
+  A new file that belongs to one of its groups is added there in the same PR.
 - **Triggers**, also tier B: the change parses model output into actions or to-dos the person relies on; or it
   changes behavior across a restart, an update or a change of signing identity.
 - **Round-1 question:** what in Sprava's own code deletes or loses a user file or a stored secret? What a binder's
@@ -129,7 +117,8 @@ Sprava's part. Sprava has no tier A.
 ## Tools (`scripts/dev/`, for Claude, Codex and the author alike)
 
 - `status.sh`: every open PR, its base, the cloud review's state, unresolved threads, whether it holds main.
-- `open-pr.sh [<branch> [<base>]]`: opens a PR from its commits, with the shape line of `scripts/pr-check.sh`.
+- `open-pr.sh [<branch> [<base>]]`: opens a PR from its commits, with the shape line of `scripts/pr-check.sh` and an
+  empty review record to fill in.
 - `review.sh [<base>] [--claude]`: the local review of step 4, against "Review guidelines" below as they stand on
   the base, so a PR cannot rewrite its own rubric.
 - `threads.sh list|reply|file`: reads a PR's review threads; answers and resolves one; or records a finding that
