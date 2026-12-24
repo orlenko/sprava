@@ -278,7 +278,10 @@ too, or lifeproj will look for a folder that is gone.
 ## 10. Bundling restic
 
 - A pinned restic release (BSD-2-Clause licence), signed with the app, its SHA-256 checked before each run
-  (the rule of architecture 3.5 for any binary Sprava runs).
+  (the rule of architecture 3.5 for any binary Sprava runs). `scripts/fetch-restic.sh` holds the version and the
+  SHA-256 of restic's own download. The tests run the restic installed on the Mac, so an upgrade changes the pin
+  there, then runs them on the pinned one: `./scripts/fetch-restic.sh` and
+  `SPRAVA_RESTIC="$PWD/build/restic/restic" ./scripts/test.sh --filter BackupTests`.
 - Run as a subprocess by the runtime with an explicit environment, `--json`, the key in a short-lived private file, the cache in
   Sprava's own folder, and no shell.
 - Upgrading restic is a release of Sprava. The repository format is restic's stable version 2.

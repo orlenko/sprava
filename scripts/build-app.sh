@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build build/Sprava.app (signed with the hardened runtime, not launched). Pass SwiftPM options through, e.g. -c release.
-# SPRAVA_APP_BUNDLE selects a separate staging bundle for restart-app.sh. Needs restic and, for scripts/build-llm.sh, cmake.
+# SPRAVA_APP_BUNDLE selects a separate staging bundle for restart-app.sh. Needs cmake, for scripts/build-llm.sh.
 # The app and every helper are signed with one Apple-issued identity (docs/manual-checks.md, "Signing"): macOS keys
 # its record of the background jobs to the signer, and an ad-hoc signature changes with every build, so an updated
 # ad-hoc build is refused at launch ("Launch Constraint Violation"). SPRAVA_SIGN_IDENTITY names the identity (its
@@ -19,13 +19,6 @@ if pgrep -f "$bundle/Contents/MacOS/SpravaApp" >/dev/null 2>&1; then
 fi
 if pgrep -f "$bundle/Contents/MacOS/sprava-runtime" >/dev/null 2>&1; then
     echo "Sprava's runtime is running from $bundle. Turn background work off in the app first." >&2
-    exit 1
-fi
-# restic, the backup engine (docs/backup.md section 10): a pinned release, signed with the app. Checked before anything
-# is built or copied.
-restic_bin="${SPRAVA_RESTIC:-$(command -v restic || true)}"
-if [ -z "$restic_bin" ] || [ ! -x "$restic_bin" ]; then
-    echo "restic not found: install it (brew install restic) or set SPRAVA_RESTIC to its path" >&2
     exit 1
 fi
 # The identity, chosen before anything is built.
@@ -58,6 +51,8 @@ plutil -lint Resources/LaunchAgents/*.plist
 plutil -lint Resources/sprava-extract.entitlements
 plutil -lint Resources/sprava-llm-Info.plist
 plutil -lint Resources/sprava-llm.entitlements
+# restic, the backup engine (docs/backup.md section 10): a pinned release in build/restic, signed below with the app.
+./scripts/fetch-restic.sh
 # The local model helper (docs/conversation.md 11.2): a pinned llama.cpp built into build/llm, kept while its pin holds.
 ./scripts/build-llm.sh
 swift build --product SpravaApp "$@"
@@ -103,9 +98,8 @@ cp "$bin_dir/sprava-mcp" "$work/Contents/MacOS/sprava-mcp"
 cp "$bin_dir/sprava-extract" "$work/Contents/MacOS/sprava-extract"
 cp build/llm/sprava-llm "$work/Contents/MacOS/sprava-llm"
 cp build/llm/LICENSES.txt "$work/Contents/Resources/llama.cpp-LICENSES.txt"
-cp "$(realpath "$restic_bin")" "$work/Contents/MacOS/restic"
-restic_license="$(dirname "$(realpath "$restic_bin")")/../LICENSE"
-if [ -f "$restic_license" ]; then cp "$restic_license" "$work/Contents/Resources/restic-LICENSE.txt"; fi
+cp build/restic/restic "$work/Contents/MacOS/restic"
+cp build/restic/LICENSE "$work/Contents/Resources/restic-LICENSE.txt"
 # Nested code first, the bundle last: signing the bundle seals the helpers and the LaunchAgents plists as they are.
 sign --identifier ca.orlenko.sprava.restic "$work/Contents/MacOS/restic"
 sign --identifier ca.orlenko.sprava.mcp "$work/Contents/MacOS/sprava-mcp"

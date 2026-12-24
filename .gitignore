@@ -4,5 +4,6 @@ build/
 *.xcodeproj/
 .DS_Store
 
-# Agent worktrees
+# Agent worktrees and browser captures
 .claude/
+.playwright-mcp/
