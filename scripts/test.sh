@@ -3,6 +3,15 @@
 # ~/Library/Application Support/Sprava, and no test reads a real binder.
 set -eu
 
+# The backup tests drive a real restic, and skip themselves without one: a run that skipped them would pass, and be
+# recorded, with backups untested.
+SPRAVA_RESTIC=${SPRAVA_RESTIC:-$(command -v restic || true)}
+if [ ! -x "$SPRAVA_RESTIC" ]; then
+    echo "Tests failed: restic not found, so the backup tests cannot run. Install it (brew install restic) or set SPRAVA_RESTIC to its path." >&2
+    exit 1
+fi
+export SPRAVA_RESTIC
+
 test_root=$(mktemp -d "${TMPDIR:-/tmp}/sprava-test.XXXXXX")
 trap 'rm -rf "$test_root"' EXIT
 trap 'exit 130' INT

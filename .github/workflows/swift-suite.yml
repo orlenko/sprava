@@ -1,0 +1,84 @@
+# Runs the Swift suite, the one scripts/merge-pr.sh runs before a merge, on a clean GitHub Mac, less the few tests that
+# cannot pass there. Those are named below and run only on the machine that merges.
+#
+# It is advice. The gate stays the git hooks and merge-pr.sh on the machine that merges: nothing there waits for this
+# run or reads its result, and it must not become a required check. It exists to catch what passes only on that
+# machine, and a merge made without the gate.
+name: Swift suite (advisory)
+
+on:
+  # What the package builds from and how it is tested, as in scripts/git-hooks/suites.sh, and this file.
+  pull_request:
+    paths: &inputs ['Sources/**', 'Tests/**', 'Resources/**', 'Package.swift', 'Package.resolved', 'scripts/test.sh', '**.swift', '.github/workflows/swift-suite.yml']
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run of an older one. Runs on main are kept: each is a different merge.
+concurrency:
+  group: swift-suite-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    runs-on: xcode-27
+    # A run takes about half an hour. One that takes twice that is stuck.
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # This Mac has 3 cores, so Swift runs async work on 3 threads. Many tests hold one while they wait for other async
+      # work; three at once left no thread to do it, and the run hung. Two at a time always leave one.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "2"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Without restic the backup tests skip themselves, and the run would pass with backups untested.
+      - name: Install restic
+        run: brew install restic && restic version
+
+      - name: Say what this runs on
+        run: sw_vers && swift --version && sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+
+      # A name must match exactly one test, so a renamed or removed test fails the run instead of leaving a stale skip.
+      - name: Run the suite, less the tests that cannot pass here
+        shell: bash
+        env:
+          # Apple's text recognition fails on GitHub's virtual Mac.
+          TEXT_RECOGNITION: >-
+            ExtractorTests/aScannedPDFAndAnImageAreReadByOCR
+            BugbotReviewTests/aPDFWithAScannedPageIsReadFromOCR
+            LayerReviewTests/everyPageOfATIFFIsRead
+            LayerReview2Tests/aPageTooLargeToDrawHoldsThePDF
+            BugbotLimitsTests/aPictureDeclaringTooManyPixelsIsHeldBeforeDecoding
+            BugbotLimitsTests/aPDFPageDrawingAHugePictureIsHeldBeforeDrawing
+          # The startup disk is a disk image there.
+          STARTUP_DISK: BackupStateTests/aDiskImageIsNeverAnIndependentSecondBackup
+        run: |
+          log="$RUNNER_TEMP/suite.log" status=0 skipped=0 args=()
+          for test in $TEXT_RECOGNITION $STARTUP_DISK; do
+            found=$({ grep -rhF "func ${test#*/}(" Tests || true; } | awk 'END { print NR }')
+            [ "$found" = 1 ] || { echo "::error::$test is named to be skipped, but Tests has $found tests of that name"; exit 1; }
+            args+=(--skip "$test\\(")
+          done
+          ./scripts/test.sh "${args[@]}" 2>&1 | tee "$log" || status=1
+          for test in $TEXT_RECOGNITION $STARTUP_DISK; do
+            if grep -qF "Test ${test#*/}(" "$log"; then echo "::error::$test ran, although it is named to be skipped"; status=1
+            else skipped=$((skipped + 1)); fi
+          done
+          {
+            echo "**Not the whole suite: $skipped tests were skipped here because they cannot pass on this Mac.**"
+            echo
+            tail -n 1 "$log"
+            echo
+            echo "- Text recognition fails here: $TEXT_RECOGNITION"
+            echo "- The startup disk is a disk image here: $STARTUP_DISK"
+            echo "- Skipped by themselves, as on any Mac without the real accounts or models they need: $(grep -c '➜ Test .* skipped' "$log" || true)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"

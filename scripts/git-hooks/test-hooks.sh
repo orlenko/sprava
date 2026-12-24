@@ -424,5 +424,22 @@ else
     bad "advance: the failing commit passed or was recorded (push exit $status_push)"
 fi
 
+# 10. A change to a script that builds, installs or releases the app runs those scripts' own tests before the push.
+new_repo release-scripts
+swift_package
+mkdir -p "$repo/scripts/git-hooks"
+printf '#!/bin/sh\nexit 0\n' > "$repo/scripts/git-hooks/test-hooks.sh"
+printf '#!/bin/sh\n! grep -q BROKEN scripts/release.sh || { echo "FAIL: a draft went public"; exit 1; }\n' > "$repo/scripts/test-release.sh"
+printf '#!/bin/sh\n' > "$repo/scripts/release.sh"
+chmod +x "$repo/scripts/git-hooks/test-hooks.sh" "$repo/scripts/test-release.sh"
+git -C "$repo" add scripts && commit "Release scripts"
+if push && grep -q "hook tests passed" "$root/err"; then ok "release scripts: their tests run and pass"
+else bad "release scripts: their tests did not run"; fi
+echo "# BROKEN" >> "$repo/scripts/release.sh"
+git -C "$repo" add scripts && commit "Break the release script"
+if push; then bad "release scripts: a broken release script was pushed"
+elif grep -q "a draft went public" "$root/err"; then ok "release scripts: a broken one is refused, with its test's output"
+else bad "release scripts: refused, but not by their tests"; fi
+
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

@@ -65,6 +65,41 @@ struct ScriptActionTests {
         }
     }
 
+    /// A daily run nobody watched is counted by Health (HealthSnapshot.checks) until a later run works.
+    @Test func aDailyActionThatFailsIsAHealthFindingUntilARunWorks() async throws {
+        var f = try Fixture(body: "test -e ready\n")
+        defer { f.clean() }
+        func found() -> [Doctor.Finding] {
+            HealthSnapshot.checks(support: f.commands.support).findings.filter { $0.text.contains("Daily report") }
+        }
+        f.settings.dailyMinute = 60
+        let action = try await f.save()
+        #expect(found().isEmpty)
+        await f.scripts.tick(now: f.start.addingTimeInterval(86_400))
+        #expect(try await f.completed().first?.scheduled == true)
+        let finding = try #require(found().first)
+        #expect(found().count == 1 && finding.level == .fix)
+        #expect(finding.binder == ShelfStore(supportDirectory: f.commands.support).rows().first?.displayName)
+        #expect(finding.text.contains("Failed (exit 1)"))
+
+        // Another Mac's binder is that Mac's to report, and an action run only by hand was watched.
+        let deviceID = f.commands.support.appendingPathComponent("device-id")
+        try Data("7f000000-0000-4000-8000-000000000001\n".utf8).write(to: deviceID)
+        #expect(try DeviceID.existing(support: f.commands.support) != nil && found().isEmpty)
+        try FileManager.default.removeItem(at: deviceID)
+        f.settings.dailyMinute = nil
+        _ = try await f.save(id: action.id)
+        #expect(found().isEmpty)
+        f.settings.dailyMinute = 60
+        _ = try await f.save(id: action.id)
+        #expect(found().count == 1)
+
+        try Data().write(to: f.folder.appendingPathComponent("ready"))
+        try await f.run(action)
+        #expect(try await f.completed().first?.result == "Succeeded")
+        #expect(found().isEmpty)
+    }
+
     @Test func literalArgumentsRunAtTheBinderRootAndHistoryStaysLocal() async throws {
         var f = try Fixture(body: """
             printf '%s' "$1" > "$2/result"

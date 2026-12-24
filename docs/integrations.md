@@ -127,7 +127,8 @@ drops the original message and keeps its own `.env` and `state.json`, all of whi
 In a writable binder, open Settings → Scripts and Monday.com → Manage Actions → Add Monday.com.
 Enter the numeric board ID (after `/boards/` in the board URL) and a personal API token that can read
 that board and its updates. Save, then choose Run Now. Enable Run daily for a scheduled import on
-this Mac. The action’s history shows the outcome. Removing the action removes its saved token and
+this Mac. The action’s history shows the outcome, and Health lists a daily action whose last run failed
+until a run works. Removing the action removes its saved token and
 history and leaves imported files in place.
 
 The runtime reads [board updates](https://developer.monday.com/api-reference/reference/updates) through
@@ -232,7 +233,8 @@ How a draft goes from a card to the server:
    failure or a restart, finds the earlier draft by its Message-ID and appends nothing. On success the request is
    removed and the binder's page says where the draft is ("In Drafts on mail.example.invalid"). On a failure that
    may pass (the server, the network, a usage limit) the request waits for the next run. On one that will not (the
-   sign-in refused, no Drafts folder found, the connection removed) the page says so, with Try again and Discard;
+   sign-in refused, no Drafts folder found, the connection removed) the page says so, with Try again and Discard, and Health
+   counts it;
    discarding removes the request and leaves the log entry, which says the draft was approved, not placed.
 4. **Never.** No SMTP, no send, no change to a message already on the server, and no draft for a binder with no
    email connection.

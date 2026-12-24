@@ -140,4 +140,42 @@ struct MondayIntakeTests {
         let state = try db.read { t in try t.rows("SELECT value FROM sprava_documents").first?.first?.blob }
         #expect(try #require(state).range(of: Data("synthetic-token".utf8)) == nil)
     }
+
+    /// A daily import that stops, here because Monday.com did not answer, is said by Health until one gets through.
+    @Test func aDailyImportThatFailsIsAHealthFindingUntilOneWorks() async throws {
+        actor Board {
+            var answers = false
+            func open() { answers = true }
+            func fetch() throws -> Data {
+                guard answers else { throw URLError(.notConnectedToInternet) }
+                return MondayIntakeTests.page([11])
+            }
+        }
+        let folder = try makeTeka(fixture: "sprava-v0").resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let support = folder.deletingLastPathComponent().appendingPathComponent("support")
+        try TekaStore(folder: folder).adopt(survey: JSONObject(), owner: JSONObject([("device", .str("invented"))]), now: pNow)
+        try ShelfStore(supportDirectory: support).add(folder)
+        let board = Board(), morning = Calendar.current.startOfDay(for: pNow).addingTimeInterval(6 * 3600)
+        let actions = ScriptActions(commands: Commands(support: support, deviceID: "invented"), runner: ScriptRunner(environment: { [:] }),
+                                    monday: importer { _ in try await board.fetch() })
+        var settings = ScriptAction.Settings()
+        settings.name = "Board updates"
+        settings.mondayBoard = "111"
+        settings.dailyMinute = 60
+        let payload = String(decoding: try JSONEncoder().encode(settings), as: UTF8.self)
+        let saved = await actions.handle(JSONObject([("command", .str("script_action_save")), ("binder", .str(folder.path)),
+                                                     ("settings", .str(payload)), ("token", .str("synthetic-token"))]), now: morning)
+        try #require(saved["ok"] == .bool(true))
+        func afterRun(day: Double) async throws -> [Doctor.Finding] {
+            await actions.tick(now: morning.addingTimeInterval(day * 86_400))
+            for _ in 0..<200 where await actions.busy(folder.path) { try await Task.sleep(for: .milliseconds(25)) }
+            return HealthSnapshot.checks(support: support).findings.filter { $0.text.contains("Board updates") }
+        }
+        let stopped = try await afterRun(day: 1)
+        #expect(stopped.count == 1 && stopped.first?.level == .fix && stopped.first?.binder != nil)
+        #expect(stopped.first?.text.contains("Could not reach Monday.com") == true)
+        await board.open()
+        #expect(try await afterRun(day: 2).isEmpty)
+    }
 }
