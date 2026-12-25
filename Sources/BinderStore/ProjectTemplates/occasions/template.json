@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "key": "occasions",
+  "title": "Birthdays, holidays and gifts",
+  "summary": "Birthdays, holidays, cards, gifts, small gatherings and trip ideas, each started early enough",
+  "name": "occasions",
+  "folders": [
+    "calendar",
+    "gifts",
+    "gatherings",
+    "trips"
+  ],
+  "checklist": [
+    "Export the shared birthday calendar and drop the file on this binder",
+    "Start people.md: give each person a tier (gift, card or message)",
+    "Write down what was given and received last season, and what was left too late",
+    "List this year's holidays, gatherings and trips, each with a day to decide by",
+    "Ask Claude to add the year's to-dos, each due on the day to start",
+    "Buy a stack of cards and stamps to keep at home",
+    "Plan next year's occasions (date this one early January and set it to repeat yearly)"
+  ]
+}

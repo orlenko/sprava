@@ -66,7 +66,7 @@ import Testing
     }
 
     @Test func theShippedExamplesCarryShortInstructions() throws {
-        for key in ["condo-board", "tax-year", "instrument-trading"] {
+        for key in ["condo-board", "tax-year", "instrument-trading", "occasions"] {
             let text = try #require(try TemplateLibrary.bundled(key).instructions)
             #expect(!text.isEmpty && text.count < 1_000)
             #expect(!text.lowercased().contains("lifeproj"))
