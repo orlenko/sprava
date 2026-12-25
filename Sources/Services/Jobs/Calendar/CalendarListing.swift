@@ -12,6 +12,8 @@ struct CalendarListing: Sendable {
         var title: String
         /// The day it was coming up; nil when Sprava could not work it out.
         var next: String?
+        /// Set on a repeating event: its next date going by does not mean that it is over.
+        var repeats: Bool?
     }
 
     struct Line: Sendable {
@@ -29,6 +31,8 @@ struct CalendarListing: Sendable {
     private(set) var unclear: [Line] = []
     /// Whether there was more than `maximumLines`; the listing is then of no use.
     private(set) var tooMany = false
+    /// The mark of every event in the calendar, coming up or not.
+    private var present: [String: String] = [:]
     let today: CalendarDate
 
     init(_ feed: CalendarFeed, today: CalendarDate, zone: TimeZone) {
@@ -37,13 +41,15 @@ struct CalendarListing: Sendable {
         var steps = 2_000_000
         var lines: [String: (line: Line, clear: Bool)] = [:]
         for event in feed.events where !event.cancelled {
-            guard let (text, next) = Self.describe(event, replaced: &replaced, today: today, zone: zone, steps: &steps) else { continue }
             let title = event.title.isEmpty ? "Untitled event" : event.title
             let mark = Self.hash(event.definition.sorted().joined(separator: "\n"))
             let key = Self.hash(event.uid.isEmpty ? mark : event.uid + (event.replacement.map { "\n" + $0 } ?? ""))
+            present[key] = mark
+            guard let (text, next) = Self.describe(event, replaced: &replaced, today: today, zone: zone, steps: &steps) else { continue }
             // The same event twice in one file: the later one stands.
-            lines[key] = (Line(key: key, seen: Seen(mark: mark, title: title, next: next?.description), text: text,
-                               sort: text), next != nil)
+            let repeats = event.rule != nil || !event.added.isEmpty ? true : nil
+            lines[key] = (Line(key: key, seen: Seen(mark: mark, title: title, next: next?.description, repeats: repeats),
+                               text: text, sort: text), next != nil)
             guard lines.count <= Self.maximumLines else { tooMany = true; return }
         }
         coming = lines.values.filter(\.clear).map(\.line).sorted { ($0.sort, $0.key) < ($1.sort, $1.key) }
@@ -90,7 +96,7 @@ struct CalendarListing: Sendable {
 
         guard event.rule != nil || !event.added.isEmpty else {
             let first = start.on(zone)
-            let last = lastDay(event.end?.on(zone), after: first)
+            let last = lastDay(event.finish?.on(zone), after: first)
             guard last >= today, first.day <= today.adding(days: days) else { return nil }
             return ("\(clock(first))\(last > first.day ? " to \(last)" : "") · \(title)\(place)", first.day)
         }
@@ -119,7 +125,7 @@ struct CalendarListing: Sendable {
         return ("\(clock(shown)) · \(title) · \(words)\(since)\(place)", shown.day)
     }
 
-    /// An all-day event ends on the day before its DTEND, and one that ends at midnight on the day before too.
+    /// An all-day event ends on the day before its end date, and one that ends at midnight on the day before too.
     private static func lastDay(_ end: CalendarFeed.Moment?, after start: CalendarFeed.Moment) -> CalendarDate {
         guard let end, end.day > start.day else { return start.day }
         return (end.minute ?? 0) == 0 ? end.day.adding(days: -1) : end.day
@@ -130,7 +136,8 @@ struct CalendarListing: Sendable {
     struct Changes: Sendable {
         /// Lines that are new, say something else, or have a next date moved before it came.
         var new: [Line] = []
-        /// What was still to come and is not there any more.
+        /// What was still to come, or still repeating, and is not any more. One that ran to the end it always had is over,
+        /// not gone.
         var gone: [Seen] = []
         var isEmpty: Bool { new.isEmpty && gone.isEmpty }
     }
@@ -145,7 +152,9 @@ struct CalendarListing: Sendable {
             if old.next != line.seen.next, old.next.map({ $0 >= today.description }) ?? true { out.new.append(line) }
         }
         let now = Set(lines.map(\.key))
-        out.gone = seen.filter { !now.contains($0.key) && ($0.value.next ?? "9999") >= today.description }.map(\.value)
+        out.gone = seen.filter { key, old in
+            !now.contains(key) && ((old.next ?? "9999") >= today.description || (old.repeats == true && present[key] != old.mark))
+        }.map(\.value)
             .sorted { ($0.next ?? "9999", $0.title) < ($1.next ?? "9999", $1.title) }
         return out
     }

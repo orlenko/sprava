@@ -41,6 +41,18 @@ struct CalendarFeed: Sendable {
         var place = ""
         var start: Moment?
         var end: Moment?
+        /// The length an event gives instead of an end, in minutes.
+        var minutes: Int?
+        /// The end it gives, or the one its length makes.
+        var finish: Moment? {
+            if end != nil { return end }
+            guard var moment = start, let minutes else { return nil }
+            let total = (moment.minute ?? 0) + minutes
+            guard let day = moment.day.checkedAdding(days: total / 1_440) else { return nil }
+            moment.day = day
+            if moment.minute != nil { moment.minute = total % 1_440 }
+            return moment
+        }
         var rule: String?
         /// Dates added to the repeat, and dates taken out of it.
         var added: [Moment] = []
@@ -145,6 +157,14 @@ struct CalendarFeed: Sendable {
             return line.count <= limit ? line : line.prefix(limit) + "…"
         }
 
+        /// The minutes of a DURATION: `P2W`, `P3D`, `PT1H30M`. Nil for one that is negative or cannot be read.
+        var minutes: Int? {
+            guard value.utf8.count <= 40, let m = value.uppercased().wholeMatch(
+                of: /\+?P(?:(\d{1,5})W)?(?:(\d{1,5})D)?(?:T(?:(\d{1,6})H)?(?:(\d{1,7})M)?(?:\d{1,9}S)?)?/) else { return nil }
+            func number(_ part: Substring?) -> Int { part.flatMap { Int($0) } ?? 0 }
+            return (number(m.1) * 7 + number(m.2)) * 1_440 + number(m.3) * 60 + number(m.4)
+        }
+
         /// Every date of a DATE or DATE-TIME value; a period counts by its start. One that is no date is left out.
         var moments: [Moment] {
             // No real zone name is near 255 bytes. One this Mac does not know is kept, to show beside the time.
@@ -191,6 +211,7 @@ private extension CalendarFeed.Event {
         case "LOCATION": place = p.text(120)
         case "DTSTART": start = p.moments.first
         case "DTEND": end = p.moments.first
+        case "DURATION": minutes = p.minutes
         case "RRULE": rule = p.value
         case "RDATE": added += p.moments
         default: return

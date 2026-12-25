@@ -39,6 +39,34 @@ struct CalendarListingTests {
         ])
     }
 
+    /// An event may give its length instead of its end (RFC 5545 §3.8.2.5), before or after its start.
+    @Test(arguments: [("DURATION:P3D", "DTSTART;VALUE=DATE:20310109", "2031-01-09 to 2031-01-11"),
+                      ("DURATION:P1W", "DTSTART;VALUE=DATE:20310105", "2031-01-05 to 2031-01-11"),
+                      ("DURATION:PT26H30M", "DTSTART;TZID=America/Toronto:20310109T230000", "2031-01-09 23:00 to 2031-01-11"),
+                      ("DURATION:PT1H", "DTSTART;TZID=America/Toronto:20310110T230000", "2031-01-10 23:00"),
+                      ("DURATION:-P3D", "DTSTART;VALUE=DATE:20310110", "2031-01-10")])
+    func readsALengthInsteadOfAnEnd(length: String, start: String, shown: String) throws {
+        for lines in [[length, start], [start, length]] {
+            #expect(try Self.listing(Self.calendar(Self.event("a", "Trip", lines[0], lines[1]))).coming.map(\.text) == ["\(shown) · Trip"])
+        }
+    }
+
+    /// A repeating event taken away after its last known date is still news: the last file says that it goes on.
+    @Test func saysThatARepeatStoppedAlsoAfterItsKnownDate() throws {
+        let daily = "DTSTART;VALUE=DATE:20310101", other = Self.event("b", "Other", "DTSTART;VALUE=DATE:20310601")
+        func gone(_ before: Data, _ after: Data) throws -> [String] {
+            let seen = try Self.listing(before).seen
+            return try #require(try Self.listing(after, today: "2031-01-20").changes(since: seen)).gone.map(\.title)
+        }
+        let on = Self.event("a", "Walk", daily, "RRULE:FREQ=DAILY")
+        #expect(try gone(Self.calendar(on, other), Self.calendar(other)) == ["Walk"])
+        #expect(try gone(Self.calendar(on, other), Self.calendar(Self.event("a", "Walk", daily, "RRULE:FREQ=DAILY;UNTIL=20310115"), other)) == ["Walk"])
+        // One that ran to its own end, and a single event that has been, are over and no news.
+        let ending = Self.event("a", "Course", daily, "RRULE:FREQ=DAILY;UNTIL=20310115")
+        #expect(try gone(Self.calendar(ending, other), Self.calendar(ending, other)).isEmpty)
+        #expect(try gone(Self.calendar(Self.event("c", "Dinner", "DTSTART;VALUE=DATE:20310112"), other), Self.calendar(other)).isEmpty)
+    }
+
     @Test(arguments: [
         ("20200510", "FREQ=YEARLY;BYMONTH=5;BYDAY=2SU", "2031-05-11"),
         ("20201126", "FREQ=YEARLY;BYDAY=4TH;BYMONTH=11", "2031-11-27"),
