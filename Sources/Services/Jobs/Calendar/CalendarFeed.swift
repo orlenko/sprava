@@ -3,7 +3,8 @@ import SpravaKit
 
 /// The events of an iCalendar file (RFC 5545), read from bytes nobody vouches for. What an event lacks or says badly is
 /// kept as missing, so the listing can name the event instead of dropping it; only a file that is not a whole calendar
-/// throws.
+/// throws. Reading takes time in proportion to the file's size, whatever is in it: nothing about a line is worked out
+/// again for each value on it.
 struct CalendarFeed: Sendable {
     enum Unreadable: Error { case notACalendar, incomplete }
 
@@ -146,14 +147,20 @@ struct CalendarFeed: Sendable {
 
         /// Every date of a DATE or DATE-TIME value; a period counts by its start. One that is no date is left out.
         var moments: [Moment] {
-            value.split(separator: ",").compactMap { Moment(ical: $0.split(separator: "/").first ?? $0, zone: parameters["TZID"]) }
+            // No real zone name is near 255 bytes. One this Mac does not know is kept, to show beside the time.
+            let name = parameters["TZID"].flatMap { $0.utf8.count <= 255 ? $0 : nil }
+            let zone = name.flatMap(TimeZone.init(identifier:))
+            let strange = zone == nil ? name.map { Self.line($0, 60) } : nil
+            return value.split(separator: ",").compactMap {
+                Moment(ical: $0.split(separator: "/", maxSplits: 1).first ?? $0, zone: zone, strange: strange)
+            }
         }
     }
 }
 
 extension CalendarFeed.Moment {
-    /// `20270514`, `20270514T190000`, or `20270514T230000Z`. A zone name this Mac does not know is kept beside the time.
-    init?(ical text: Substring, zone name: String?) {
+    /// `20270514`, `20270514T190000`, or `20270514T230000Z`, which is in no zone but its own.
+    init?(ical text: Substring, zone: TimeZone? = nil, strange: String? = nil) {
         let s = Array(text.utf8)
         func number(_ range: Range<Int>) -> Int? {
             guard range.upperBound <= s.count else { return nil }
@@ -167,9 +174,8 @@ extension CalendarFeed.Moment {
         if s.count == 8 { self.init(day: day, minute: nil, zone: nil); return }
         guard s[8] == UInt8(ascii: "T"), let hour = number(9..<11), let minute = number(11..<13),
               (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
-        let zone = s.last == UInt8(ascii: "Z") ? TimeZone(secondsFromGMT: 0) : name.flatMap(TimeZone.init(identifier:))
-        self.init(day: day, minute: hour * 60 + minute, zone: zone,
-                  strange: zone == nil ? name.map { CalendarFeed.Property.line($0, 60) } : nil)
+        let greenwich = s.last == UInt8(ascii: "Z")
+        self.init(day: day, minute: hour * 60 + minute, zone: greenwich ? .gmt : zone, strange: greenwich ? nil : strange)
     }
 }
 

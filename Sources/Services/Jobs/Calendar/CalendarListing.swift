@@ -33,17 +33,14 @@ struct CalendarListing: Sendable {
 
     init(_ feed: CalendarFeed, today: CalendarDate, zone: TimeZone) {
         self.today = today
-        // The dates of a repeating event that another event stands in for, by its UID.
-        var replaced: [String: [CalendarFeed.Moment]] = [:]
-        for event in feed.events { if let date = event.replaces { replaced[event.uid, default: []].append(date) } }
+        var replaced = Replaced(feed.events)
         var steps = 2_000_000
         var lines: [String: (line: Line, clear: Bool)] = [:]
         for event in feed.events where !event.cancelled {
-            let away = event.replacement == nil ? event.skipped + (replaced[event.uid] ?? []) : []
-            guard let (text, next) = Self.describe(event, away: away, today: today, zone: zone, steps: &steps) else { continue }
+            guard let (text, next) = Self.describe(event, replaced: &replaced, today: today, zone: zone, steps: &steps) else { continue }
             let title = event.title.isEmpty ? "Untitled event" : event.title
             let mark = Self.hash(event.definition.sorted().joined(separator: "\n"))
-            let key = Self.hash(event.uid.isEmpty ? mark : event.uid + "\n" + (event.replacement ?? ""))
+            let key = Self.hash(event.uid.isEmpty ? mark : event.uid + (event.replacement.map { "\n" + $0 } ?? ""))
             // The same event twice in one file: the later one stands.
             lines[key] = (Line(key: key, seen: Seen(mark: mark, title: title, next: next?.description), text: text,
                                sort: text), next != nil)
@@ -53,9 +50,32 @@ struct CalendarListing: Sendable {
         unclear = lines.values.filter { !$0.clear }.map(\.line).sorted { ($0.sort, $0.key) < ($1.sort, $1.key) }
     }
 
+    /// The dates of repeating events that other events stand in for. Any number of events may share a UID, so the days
+    /// under one are worked out once for each zone, and charged, and never for an event that does not repeat.
+    private struct Replaced {
+        private struct Place: Hashable { let uid: String; let zone: TimeZone }
+        private var dates: [String: [CalendarFeed.Moment]] = [:]
+        private var known: [Place: Set<CalendarDate>] = [:]
+
+        init(_ events: [CalendarFeed.Event]) {
+            for event in events { if let date = event.replaces { dates[event.uid, default: []].append(date) } }
+        }
+
+        mutating func days(_ uid: String, in zone: TimeZone, steps: inout Int) -> Set<CalendarDate> {
+            guard let all = dates[uid] else { return [] }
+            let place = Place(uid: uid, zone: zone)
+            if let days = known[place] { return days }
+            steps -= all.count
+            guard steps >= 0 else { return [] }
+            let days = Set(all.map { $0.on(zone).day })
+            known[place] = days
+            return days
+        }
+    }
+
     /// The event's line and its next day; a nil day when its rule or its date cannot be read; nil when it has nothing
     /// coming up.
-    private static func describe(_ event: CalendarFeed.Event, away: [CalendarFeed.Moment], today: CalendarDate,
+    private static func describe(_ event: CalendarFeed.Event, replaced: inout Replaced, today: CalendarDate,
                                  zone: TimeZone, steps: inout Int) -> (String, CalendarDate?)? {
         let title = event.title.isEmpty ? "Untitled event" : event.title
         let place = event.place.isEmpty ? "" : " · at \(event.place)"
@@ -75,13 +95,12 @@ struct CalendarListing: Sendable {
             return ("\(clock(first))\(last > first.day ? " to \(last)" : "") · \(title)\(place)", first.day)
         }
 
-        // Many events may share one UID, and with it every date replaced under it: that work is charged as well.
-        steps -= away.count
+        let standins = event.replacement == nil ? replaced.days(event.uid, in: own, steps: &steps) : []
         guard steps >= 0 else { return ("\(title) · from \(start.day) · next date not worked out", nil) }
-        let gone = Set(away.map { $0.on(own).day })
+        let gone = Set(event.skipped.map { $0.on(own).day })
         // The day before today where the event is may be today here. Asking a zone is slow, so it is asked last.
         let near = today.adding(days: -2)
-        func wanted(_ day: CalendarDate) -> Bool { day >= near && !gone.contains(day) && here(day).day >= today }
+        func wanted(_ day: CalendarDate) -> Bool { day >= near && !gone.contains(day) && !standins.contains(day) && here(day).day >= today }
         var words = "on several dates", next = ([start] + event.added).map { $0.on(own).day }.filter(wanted).min()
         if let text = event.rule {
             guard let rule = CalendarRule(text) else {

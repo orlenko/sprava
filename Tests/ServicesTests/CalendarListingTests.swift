@@ -80,9 +80,9 @@ struct CalendarListingTests {
     }
 
     /// A replacement whose own date cannot be read stands beside its series, and neither hides the other.
-    @Test func aReplacementWithNoReadableDateHidesNothing() throws {
+    @Test(arguments: ["some day", ""]) func aReplacementWithNoReadableDateHidesNothing(date: String) throws {
         let series = Self.event("a", "Choir", "DTSTART;VALUE=DATE:20310113", "RRULE:FREQ=WEEKLY")
-        let moved = Self.event("a", "Choir, moved", "RECURRENCE-ID:some day", "DTSTART;VALUE=DATE:20310114")
+        let moved = Self.event("a", "Choir, moved", "RECURRENCE-ID:\(date)", "DTSTART;VALUE=DATE:20310114")
         for file in [Self.calendar(series, moved), Self.calendar(moved, series)] {
             #expect(try Self.listing(file).coming.map(\.seen.title) == ["Choir", "Choir, moved"])
         }
@@ -91,6 +91,7 @@ struct CalendarListingTests {
     /// What Sprava cannot work out is named in the file, never dropped.
     @Test(arguments: ["DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYWEEKNO=20", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=HOURLY",
                       "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
+                      "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;INTERVAL=1000;BYMONTH=2;BYMONTHDAY=30",
                       "DTSTART:soon", "DTSTART;VALUE=DATE:20310231", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=WEEKLY;BYDAY=2MO", "LOCATION:Nowhere"])
     func namesAnEventItCannotDate(lines: String) throws {
         let found = try Self.listing(Self.calendar(Self.event("a", "Odd one", lines)))
@@ -118,8 +119,8 @@ struct CalendarListingTests {
     }
 
     /// The kinds of file that cost far more to work out than to send: long series, long lists in a rule, and many events
-    /// under one UID. The whole file has one budget, charged for the days looked at, so each ends in seconds.
-    @Test(arguments: ["days", "lists", "years", "shared"]) func hostileFilesEnd(kind: String) throws {
+    /// under one UID, and a long zone name beside many dates. Each ends in seconds.
+    @Test(arguments: ["days", "lists", "years", "shared", "bare", "zones", "zone name"]) func hostileFilesEnd(kind: String) throws {
         func repeated(_ value: String) -> String { Array(repeating: value, count: 400).joined(separator: ",") }
         func series(_ i: Int, _ rule: String) -> String { Self.event("\(i)", "Slow", "DTSTART;VALUE=DATE:00010101", "RRULE:\(rule);COUNT=1000000") }
         let events = switch kind {
@@ -127,6 +128,17 @@ struct CalendarListingTests {
         case "lists": (0..<200).map { series($0, "FREQ=YEARLY;BYMONTH=\(repeated("1"));BYDAY=\(repeated("MO"))") }
         case "years":
             (0..<200).map { series($0, "FREQ=YEARLY;BYDAY=\((1...53).flatMap { n in ["MO", "TU", "WE"].map { "\(n)\($0)" } }.joined(separator: ","));BYSETPOS=-366") }
+        case "bare":
+            (0..<20_000).flatMap { _ in
+                [Self.event("one", "No date"), Self.event("one", "No repeat", "DTSTART;VALUE=DATE:20310201"),
+                 Self.event("one", "Moved", "RECURRENCE-ID:20310101", "DTSTART;VALUE=DATE:20200101")]
+            }
+        case "zones":
+            TimeZone.knownTimeZoneIdentifiers.map { Self.event("one", "Series", "DTSTART;TZID=\($0):20310101T090000", "RRULE:FREQ=DAILY") }
+                + (0..<10_000).map { _ in Self.event("one", "Moved", "RECURRENCE-ID:20310101T100000Z", "DTSTART;VALUE=DATE:20200101") }
+        case "zone name":
+            [Self.event("one", "Series", "DTSTART;VALUE=DATE:20310101", "RRULE:FREQ=DAILY",
+                        "EXDATE;TZID=\(String(repeating: "x", count: 1_000_000)):" + Array(repeating: "20200101T0900", count: 70_000).joined(separator: ","))]
         default:
             (0..<4_000).flatMap { i in
                 [Self.event("one", "Series", "DTSTART;VALUE=DATE:20310101", "RRULE:FREQ=DAILY"),

@@ -41,7 +41,7 @@ struct CalendarRule: Sendable {
             switch name {
             case "INTERVAL": guard let n = numbers(value, 1...10_000), n.count == 1 else { return nil }; interval = n[0]
             case "COUNT": guard let n = numbers(value, 1...1_000_000), n.count == 1 else { return nil }; count = n[0]
-            case "UNTIL": guard let end = CalendarFeed.Moment(ical: value[...], zone: nil) else { return nil }; until = end
+            case "UNTIL": guard let end = CalendarFeed.Moment(ical: value[...]) else { return nil }; until = end
             case "BYMONTH": guard let n = numbers(value, 1...12) else { return nil }; months = n
             case "BYMONTHDAY": guard let n = numbers(value, -31...31) else { return nil }; monthDays = n
             case "BYSETPOS": guard let n = numbers(value, -366...366) else { return nil }; positions = n
@@ -92,7 +92,7 @@ struct CalendarRule: Sendable {
         while true {
             steps -= cost
             guard steps >= 0 else { return .unknown }
-            guard let (first, days) = period(k, start: start.day) else { return .ended }
+            guard let (first, days) = period(k, start: start.day) else { return .unknown }
             guard first.dayNumber <= last else { return past(first) ? .ended : .unknown }
             for day in days where day > start.day {
                 if past(day) { return .ended }
