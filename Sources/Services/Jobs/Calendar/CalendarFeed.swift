@@ -12,6 +12,9 @@ struct CalendarFeed: Sendable {
         var day: CalendarDate
         var minute: Int?
         var zone: TimeZone?
+        /// The zone's name in the file when this Mac does not know it, as Outlook's "Eastern Standard Time". The time
+        /// is then the one the file gives, and the listing says whose it is.
+        var strange: String?
 
         /// The same moment on another zone's clock. An all-day date, and a time with no zone, belong to every zone.
         func on(_ other: TimeZone) -> Moment {
@@ -30,7 +33,8 @@ struct CalendarFeed: Sendable {
 
     struct Event: Sendable {
         var uid = ""
-        /// Set on an event that replaces one date of a repeating one: the date it replaces.
+        /// Set on an event that replaces one date of a repeating one: that date, as the file has it and as read.
+        var replacement: String?
         var replaces: Moment?
         var title = ""
         var place = ""
@@ -127,7 +131,9 @@ struct CalendarFeed: Sendable {
         }
 
         /// A TEXT value: `\n`, `\,`, `\;` and `\\` undone, on one line of a bounded length.
-        func text(_ limit: Int) -> String {
+        func text(_ limit: Int) -> String { Self.line(value, limit) }
+
+        static func line(_ value: String, _ limit: Int) -> String {
             var out = String.UnicodeScalarView(), escaped = false
             for c in value.unicodeScalars {
                 if escaped { out.append(c == "n" || c == "N" ? " " : c); escaped = false }
@@ -146,7 +152,7 @@ struct CalendarFeed: Sendable {
 }
 
 extension CalendarFeed.Moment {
-    /// `20270514`, `20270514T190000`, or `20270514T230000Z`. A zone name this Mac does not know is read as its own.
+    /// `20270514`, `20270514T190000`, or `20270514T230000Z`. A zone name this Mac does not know is kept beside the time.
     init?(ical text: Substring, zone name: String?) {
         let s = Array(text.utf8)
         func number(_ range: Range<Int>) -> Int? {
@@ -162,7 +168,8 @@ extension CalendarFeed.Moment {
         guard s[8] == UInt8(ascii: "T"), let hour = number(9..<11), let minute = number(11..<13),
               (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
         let zone = s.last == UInt8(ascii: "Z") ? TimeZone(secondsFromGMT: 0) : name.flatMap(TimeZone.init(identifier:))
-        self.init(day: day, minute: hour * 60 + minute, zone: zone)
+        self.init(day: day, minute: hour * 60 + minute, zone: zone,
+                  strange: zone == nil ? name.map { CalendarFeed.Property.line($0, 60) } : nil)
     }
 }
 
@@ -170,7 +177,7 @@ private extension CalendarFeed.Event {
     mutating func take(_ p: CalendarFeed.Property) {
         switch p.name {
         case "UID": uid = p.value; return
-        case "RECURRENCE-ID": replaces = p.moments.first; return
+        case "RECURRENCE-ID": (replacement, replaces) = (p.value, p.moments.first); return
         // Taken out of the repeat; the listing sees it when the next date moves.
         case "EXDATE": skipped += p.moments; return
         case "STATUS": cancelled = p.value.uppercased() == "CANCELLED"; return

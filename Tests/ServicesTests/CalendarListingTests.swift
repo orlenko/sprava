@@ -54,13 +54,15 @@ struct CalendarListingTests {
         ("20300110", "FREQ=YEARLY;COUNT=2", "2031-01-10"),
         ("20200101", "FREQ=YEARLY;BYDAY=20MO", "2031-05-19"),
         ("20320601", "FREQ=YEARLY", "2032-06-01"),
+        ("20200601", "FREQ=YEARLY;INTERVAL=30", "2050-06-01"),
+        ("20200510", "FREQ=YEARLY;BYMONTH=5,5,5;BYDAY=2SU,2SU;BYSETPOS=1,1", "2031-05-11"),
     ])
     func findsTheNextDateOfARule(start: String, rule: String, next: String) throws {
         let found = try Self.listing(Self.calendar(Self.event("a", "Holiday", "DTSTART;VALUE=DATE:\(start)", "RRULE:\(rule)")))
         #expect(found.coming.map(\.seen.next) == [next])
     }
 
-    @Test(arguments: ["FREQ=YEARLY;COUNT=3", "FREQ=YEARLY;UNTIL=20301231", "FREQ=DAILY;UNTIL=20310109T235959Z", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"])
+    @Test(arguments: ["FREQ=YEARLY;COUNT=3", "FREQ=YEARLY;UNTIL=20301231", "FREQ=DAILY;UNTIL=20310109T235959Z"])
     func aRepeatThatIsOverIsNotListed(rule: String) throws {
         let found = try Self.listing(Self.calendar(Self.event("a", "Course", "DTSTART;VALUE=DATE:20250101", "RRULE:\(rule)")))
         #expect(found.coming.isEmpty && found.unclear.isEmpty)
@@ -77,8 +79,18 @@ struct CalendarListingTests {
                                              "2031-02-01 · Extra dates · on several dates since 2030"])
     }
 
+    /// A replacement whose own date cannot be read stands beside its series, and neither hides the other.
+    @Test func aReplacementWithNoReadableDateHidesNothing() throws {
+        let series = Self.event("a", "Choir", "DTSTART;VALUE=DATE:20310113", "RRULE:FREQ=WEEKLY")
+        let moved = Self.event("a", "Choir, moved", "RECURRENCE-ID:some day", "DTSTART;VALUE=DATE:20310114")
+        for file in [Self.calendar(series, moved), Self.calendar(moved, series)] {
+            #expect(try Self.listing(file).coming.map(\.seen.title) == ["Choir", "Choir, moved"])
+        }
+    }
+
     /// What Sprava cannot work out is named in the file, never dropped.
     @Test(arguments: ["DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYWEEKNO=20", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=HOURLY",
+                      "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
                       "DTSTART:soon", "DTSTART;VALUE=DATE:20310231", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=WEEKLY;BYDAY=2MO", "LOCATION:Nowhere"])
     func namesAnEventItCannotDate(lines: String) throws {
         let found = try Self.listing(Self.calendar(Self.event("a", "Odd one", lines)))
@@ -92,7 +104,7 @@ struct CalendarListingTests {
         var data = Data("BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Caf".utf8)
         data += [0xC3, 0x0D, 0x0A, 0x20, 0xA9]
         data += Data("\r\nDTSTART;TZID=\"Eastern: Invented\":20310201T090000\r\nBEGIN:VALARM\r\nSUMMARY:Alarm\r\nDTSTART:20310101\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR".utf8)
-        #expect(try Self.listing(data).coming.map(\.text) == ["2031-02-01 09:00 · Café"])
+        #expect(try Self.listing(data).coming.map(\.text) == ["2031-02-01 09:00 (Eastern: Invented) · Café"])
     }
 
     @Test func refusesWhatIsNotAWholeCalendar() throws {
@@ -105,14 +117,27 @@ struct CalendarListingTests {
         }
     }
 
-    /// No rule, and no number of them, holds the reader: the file's whole budget of steps ends it.
-    @Test func hostileRulesEnd() throws {
-        let slow = (0..<200).map { Self.event("\($0)", "Slow \($0)", "DTSTART;VALUE=DATE:00010101", "RRULE:FREQ=DAILY;COUNT=1000000") }
-        let data = Data((["BEGIN:VCALENDAR"] + slow + ["END:VCALENDAR"]).joined(separator: "\r\n").utf8)
+    /// The kinds of file that cost far more to work out than to send: long series, long lists in a rule, and many events
+    /// under one UID. The whole file has one budget, charged for the days looked at, so each ends in seconds.
+    @Test(arguments: ["days", "lists", "years", "shared"]) func hostileFilesEnd(kind: String) throws {
+        func repeated(_ value: String) -> String { Array(repeating: value, count: 400).joined(separator: ",") }
+        func series(_ i: Int, _ rule: String) -> String { Self.event("\(i)", "Slow", "DTSTART;VALUE=DATE:00010101", "RRULE:\(rule);COUNT=1000000") }
+        let events = switch kind {
+        case "days": (0..<200).map { series($0, "FREQ=DAILY") }
+        case "lists": (0..<200).map { series($0, "FREQ=YEARLY;BYMONTH=\(repeated("1"));BYDAY=\(repeated("MO"))") }
+        case "years":
+            (0..<200).map { series($0, "FREQ=YEARLY;BYDAY=\((1...53).flatMap { n in ["MO", "TU", "WE"].map { "\(n)\($0)" } }.joined(separator: ","));BYSETPOS=-366") }
+        default:
+            (0..<4_000).flatMap { i in
+                [Self.event("one", "Series", "DTSTART;VALUE=DATE:20310101", "RRULE:FREQ=DAILY"),
+                 Self.event("one", "Moved", "RECURRENCE-ID:20310101T\(1000 + i % 1000)00", "DTSTART;VALUE=DATE:20200101")]
+            }
+        }
+        let data = Data((["BEGIN:VCALENDAR"] + events + ["END:VCALENDAR"]).joined(separator: "\r\n").utf8)
         let clock = ContinuousClock(), start = clock.now
         let found = try Self.listing(data)
-        #expect(found.coming.count + found.unclear.count == 200 && !found.unclear.isEmpty)
-        #expect(clock.now - start < .seconds(60))
+        #expect(!found.unclear.isEmpty || !found.coming.isEmpty)
+        #expect(clock.now - start < .seconds(30))
     }
 
     @Test func saysWhatChangedAndNothingWhenOnlyTimePassed() throws {

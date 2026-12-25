@@ -6,7 +6,7 @@ import SpravaKit
 /// so a rule is never followed halfway to a wrong date.
 struct CalendarRule: Sendable {
     enum Frequency: String, Sendable { case daily = "DAILY", weekly = "WEEKLY", monthly = "MONTHLY", yearly = "YEARLY" }
-    struct Weekday: Sendable { let nth: Int?; let weekday: Int }
+    struct Weekday: Sendable, Hashable { let nth: Int?; let weekday: Int }
     enum Answer: Equatable { case day(CalendarDate), ended, unknown }
 
     let frequency: Frequency
@@ -34,7 +34,8 @@ struct CalendarRule: Sendable {
         func numbers(_ list: String, _ range: ClosedRange<Int>) -> [Int]? {
             let all = list.split(separator: ",").map { Int($0) }
             guard !all.isEmpty, all.count <= 400, all.allSatisfy({ $0.map { $0 != 0 && range.contains($0) } ?? false }) else { return nil }
-            return all.compactMap { $0 }
+            // A value given twice names nothing more, and must cost nothing more.
+            return Array(Set(all.compactMap { $0 }))
         }
         for (name, value) in fields {
             switch name {
@@ -54,6 +55,7 @@ struct CalendarRule: Sendable {
                     weekdays.append(.init(nth: n, weekday: weekday))
                 }
                 guard (1...400).contains(weekdays.count) else { return nil }
+                weekdays = Array(Set(weekdays))
             default: return nil
             }
         }
@@ -70,8 +72,9 @@ struct CalendarRule: Sendable {
 
     /// The first occurrence `wanted` accepts, of a series that starts at `start`, whose own day always counts as the
     /// first. A rule with no COUNT is entered shortly before `floor`, the first day the caller wants, and is over when
-    /// ten years past it bring nothing: 29 February is at most eight years away. `steps` is what is left for the whole
-    /// file, so no rule and no number of them can hold the reader.
+    /// ten years and eight rounds of its interval past it bring nothing: 29 February is at most eight years away. A rule
+    /// that names no real date ends there too, as unknown. `steps` is what is left for the whole file, and a period is
+    /// charged for the days it has to look at, so no rule and no number of them can hold the reader.
     func next(start: CalendarFeed.Moment, floor: CalendarDate, steps: inout Int, where wanted: (CalendarDate) -> Bool) -> Answer {
         let end = start.zone.flatMap { until?.on($0) } ?? until
         func past(_ day: CalendarDate) -> Bool {
@@ -81,13 +84,16 @@ struct CalendarRule: Sendable {
         }
         if wanted(start.day) { return .day(start.day) }
         var made = 1
-        let last = max(floor, start.day).dayNumber + 3_660
+        let cost = self.cost
+        let unit = switch frequency { case .daily: 1; case .weekly: 7; case .monthly: 31; case .yearly: 366 }
+        let last = max(floor, start.day).dayNumber + 3_660 + 8 * interval * unit
         var k = 0
         if count == nil { k = max(0, periods(from: start.day, to: floor) / interval - 1) }
         while true {
-            steps -= 1
+            steps -= cost
             guard steps >= 0 else { return .unknown }
-            guard let (first, days) = period(k, start: start.day), first.dayNumber <= last else { return .ended }
+            guard let (first, days) = period(k, start: start.day) else { return .ended }
+            guard first.dayNumber <= last else { return past(first) ? .ended : .unknown }
             for day in days where day > start.day {
                 if past(day) { return .ended }
                 made += 1
@@ -97,6 +103,18 @@ struct CalendarRule: Sendable {
             if past(first) { return .ended }
             k += 1
         }
+    }
+
+    /// About how many days one period looks at.
+    private var cost: Int {
+        let month = 1 + monthDays.count * max(1, weekdays.count) + (monthDays.isEmpty ? 5 * weekdays.count : 0)
+        let days = switch frequency {
+        case .daily: 1 + monthDays.count + weekdays.count
+        case .weekly: 7 + weekdays.count
+        case .monthly: month
+        case .yearly: months.isEmpty && monthDays.isEmpty ? 1 + 53 * weekdays.count : (months.isEmpty ? 12 : months.count) * month
+        }
+        return days + positions.count
     }
 
     private func periods(from start: CalendarDate, to floor: CalendarDate) -> Int {

@@ -39,12 +39,11 @@ struct CalendarListing: Sendable {
         var steps = 2_000_000
         var lines: [String: (line: Line, clear: Bool)] = [:]
         for event in feed.events where !event.cancelled {
-            let away = event.replaces == nil ? event.skipped + (replaced[event.uid] ?? []) : []
+            let away = event.replacement == nil ? event.skipped + (replaced[event.uid] ?? []) : []
             guard let (text, next) = Self.describe(event, away: away, today: today, zone: zone, steps: &steps) else { continue }
             let title = event.title.isEmpty ? "Untitled event" : event.title
             let mark = Self.hash(event.definition.sorted().joined(separator: "\n"))
-            let original = event.replaces.map { "\($0.day) \($0.minute ?? -1)" } ?? ""
-            let key = Self.hash(event.uid.isEmpty ? mark : event.uid + "\n" + original)
+            let key = Self.hash(event.uid.isEmpty ? mark : event.uid + "\n" + (event.replacement ?? ""))
             // The same event twice in one file: the later one stands.
             lines[key] = (Line(key: key, seen: Seen(mark: mark, title: title, next: next?.description), text: text,
                                sort: text), next != nil)
@@ -62,11 +61,11 @@ struct CalendarListing: Sendable {
         let place = event.place.isEmpty ? "" : " · at \(event.place)"
         guard let start = event.start else { return ("\(title) · its date cannot be read", nil) }
         let own = start.zone ?? zone
-        func here(_ day: CalendarDate) -> CalendarFeed.Moment { .init(day: day, minute: start.minute, zone: start.zone).on(zone) }
+        func here(_ day: CalendarDate) -> CalendarFeed.Moment { .init(day: day, minute: start.minute, zone: start.zone, strange: start.strange).on(zone) }
         func clock(_ moment: CalendarFeed.Moment) -> String {
             guard let minute = moment.minute else { return moment.day.description }
             let (h, m) = (minute / 60, minute % 60)
-            return "\(moment.day) \(h < 10 ? "0" : "")\(h):\(m < 10 ? "0" : "")\(m)"
+            return "\(moment.day) \(h < 10 ? "0" : "")\(h):\(m < 10 ? "0" : "")\(m)\(moment.strange.map { " (\($0))" } ?? "")"
         }
 
         guard event.rule != nil || !event.added.isEmpty else {
@@ -76,16 +75,20 @@ struct CalendarListing: Sendable {
             return ("\(clock(first))\(last > first.day ? " to \(last)" : "") · \(title)\(place)", first.day)
         }
 
+        // Many events may share one UID, and with it every date replaced under it: that work is charged as well.
+        steps -= away.count
+        guard steps >= 0 else { return ("\(title) · from \(start.day) · next date not worked out", nil) }
         let gone = Set(away.map { $0.on(own).day })
-        func wanted(_ day: CalendarDate) -> Bool { !gone.contains(day) && here(day).day >= today }
+        // The day before today where the event is may be today here. Asking a zone is slow, so it is asked last.
+        let near = today.adding(days: -2)
+        func wanted(_ day: CalendarDate) -> Bool { day >= near && !gone.contains(day) && here(day).day >= today }
         var words = "on several dates", next = ([start] + event.added).map { $0.on(own).day }.filter(wanted).min()
         if let text = event.rule {
             guard let rule = CalendarRule(text) else {
                 return ("\(title) · from \(start.day) · repeats by a rule Sprava cannot read: \(text.prefix(200))", nil)
             }
             words = rule.words
-            // The day before today where the event is may be today here.
-            switch rule.next(start: start, floor: today.adding(days: -2), steps: &steps, where: wanted) {
+            switch rule.next(start: start, floor: near, steps: &steps, where: wanted) {
             case .day(let day): next = min(day, next ?? day)
             case .ended: break
             case .unknown: return ("\(title) · from \(start.day) · \(words), next date not worked out", nil)
