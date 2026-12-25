@@ -37,6 +37,8 @@ struct CalendarFeed: Sendable {
         /// Set on an event that replaces one date of a repeating one: that date, as the file has it and as read.
         var replacement: String?
         var replaces: Moment?
+        /// Whether it moves every later date too (RANGE=THISANDFUTURE), which few calendars still write.
+        var replacesLater = false
         var title = ""
         var place = ""
         var start: Moment?
@@ -203,7 +205,10 @@ private extension CalendarFeed.Event {
     mutating func take(_ p: CalendarFeed.Property) {
         switch p.name {
         case "UID": uid = p.value; return
-        case "RECURRENCE-ID": (replacement, replaces) = (p.value, p.moments.first); return
+        case "RECURRENCE-ID":
+            (replacement, replaces) = (p.value, p.moments.first)
+            replacesLater = p.parameters["RANGE"]?.uppercased() == "THISANDFUTURE"
+            return
         // Taken out of the repeat; the listing sees it when the next date moves.
         case "EXDATE": skipped += p.moments; return
         case "STATUS": cancelled = p.value.uppercased() == "CANCELLED"; return

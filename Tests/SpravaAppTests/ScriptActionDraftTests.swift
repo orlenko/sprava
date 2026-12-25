@@ -32,7 +32,8 @@ struct ScriptActionDraftTests {
         #expect(settings.calendar == true && settings.imports && settings.mondayBoard == nil && settings.script.isEmpty)
         #expect(settings.dailyMinute == 540)
         // Editing keeps the kind, the name and the choice of time.
-        var action = ScriptAction(id: UUID(), settings: settings)
+        struct Reply: Encodable { let id = UUID(), settings: ScriptAction.Settings, history: [ScriptAction.Run] = [] }
+        var action = try JSONDecoder().decode(ScriptAction.self, from: JSONEncoder().encode(Reply(settings: settings)))
         action.settings.name = "Family birthdays"
         action.settings.dailyMinute = nil
         let draft = ScriptDraft(action)

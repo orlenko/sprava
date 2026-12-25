@@ -62,6 +62,8 @@ struct CalendarRule: Sendable {
         // "The second Sunday" has a meaning in a month or a year only.
         if frequency == .daily || frequency == .weekly, weekdays.contains(where: { $0.nth != nil }) { return nil }
         if frequency == .weekly, !monthDays.isEmpty { return nil }
+        // "The first Monday" of the year or of each month: with days of the month and no month, the RFC does not say.
+        if frequency == .yearly, months.isEmpty, !monthDays.isEmpty, weekdays.contains(where: { $0.nth != nil }) { return nil }
     }
 
     /// "every year", "every 2 weeks".
@@ -107,7 +109,7 @@ struct CalendarRule: Sendable {
 
     /// About how many days one period looks at.
     private var cost: Int {
-        let month = 1 + monthDays.count * max(1, weekdays.count) + (monthDays.isEmpty ? 5 * weekdays.count : 0)
+        let month = 1 + monthDays.count + 5 * weekdays.count
         let days = switch frequency {
         case .daily: 1 + monthDays.count + weekdays.count
         case .weekly: 7 + weekdays.count
@@ -171,11 +173,12 @@ struct CalendarRule: Sendable {
     }
 
     private func inMonth(_ first: CalendarDate, start: CalendarDate) -> [CalendarDate] {
+        let named = weekdays.isEmpty ? [] : byWeekday(from: first, to: Self.day(-1, of: first) ?? first)
         if !monthDays.isEmpty {
             let days = monthDays.compactMap { Self.day($0, of: first) }
-            return weekdays.isEmpty ? days : days.filter { day in weekdays.contains { $0.weekday == Self.weekday(day) } }
+            return weekdays.isEmpty ? days : days.filter(Set(named).contains)
         }
-        if !weekdays.isEmpty { return byWeekday(from: first, to: Self.day(-1, of: first) ?? first) }
+        if !weekdays.isEmpty { return named }
         // A month with no such day has no occurrence, as the calendar apps show it.
         return Self.day(start.day, of: first).map { [$0] } ?? []
     }

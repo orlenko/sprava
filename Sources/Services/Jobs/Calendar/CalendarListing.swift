@@ -61,10 +61,15 @@ struct CalendarListing: Sendable {
     private struct Replaced {
         private struct Place: Hashable { let uid: String; let zone: TimeZone }
         private var dates: [String: [CalendarFeed.Moment]] = [:]
+        /// The series that another event moves or ends from some date on.
+        private(set) var moved: Set<String> = []
         private var known: [Place: Set<CalendarDate>] = [:]
 
         init(_ events: [CalendarFeed.Event]) {
-            for event in events { if let date = event.replaces { dates[event.uid, default: []].append(date) } }
+            for event in events {
+                if let date = event.replaces { dates[event.uid, default: []].append(date) }
+                if event.replacesLater { moved.insert(event.uid) }
+            }
         }
 
         mutating func days(_ uid: String, in zone: TimeZone, steps: inout Int) -> Set<CalendarDate> {
@@ -86,6 +91,9 @@ struct CalendarListing: Sendable {
         let title = event.title.isEmpty ? "Untitled event" : event.title
         let place = event.place.isEmpty ? "" : " · at \(event.place)"
         guard let start = event.start else { return ("\(title) · its date cannot be read", nil) }
+        if event.replacement == nil, event.rule != nil || !event.added.isEmpty, replaced.moved.contains(event.uid) {
+            return ("\(title) · from \(start.day) · its later dates were changed in a way Sprava does not follow", nil)
+        }
         let own = start.zone ?? zone
         func here(_ day: CalendarDate) -> CalendarFeed.Moment { .init(day: day, minute: start.minute, zone: start.zone, strange: start.strange).on(zone) }
         func clock(_ moment: CalendarFeed.Moment) -> String {
@@ -107,21 +115,27 @@ struct CalendarListing: Sendable {
         // The day before today where the event is may be today here. Asking a zone is slow, so it is asked last.
         let near = today.adding(days: -2)
         func wanted(_ day: CalendarDate) -> Bool { day >= near && !gone.contains(day) && !standins.contains(day) && here(day).day >= today }
-        var words = "on several dates", next = ([start] + event.added).map { $0.on(own).day }.filter(wanted).min()
+        // An added date has a time of its own. The start has the time of every date the rule makes.
+        var words = "on several dates"
+        var next = ([start] + event.added).map { $0.on(own) }
+            .filter { !gone.contains($0.day) && !standins.contains($0.day) && $0.on(zone).day >= today }
+            .min { ($0.day, $0.minute ?? 0) < ($1.day, $1.minute ?? 0) }
         if let text = event.rule {
             guard let rule = CalendarRule(text) else {
                 return ("\(title) · from \(start.day) · repeats by a rule Sprava cannot read: \(text.prefix(200))", nil)
             }
             words = rule.words
             switch rule.next(start: start, floor: near, steps: &steps, where: wanted) {
-            case .day(let day): next = min(day, next ?? day)
+            case .day(let day):
+                let made = CalendarFeed.Moment(day: day, minute: start.minute, zone: start.zone, strange: start.strange)
+                if next.map({ (day, start.minute ?? 0) < ($0.day, $0.minute ?? 0) }) ?? true { next = made }
             case .ended: break
             case .unknown: return ("\(title) · from \(start.day) · \(words), next date not worked out", nil)
             }
         }
         guard let next else { return nil }
-        let since = start.day.year < next.year ? " since \(start.day.year)" : ""
-        let shown = here(next)
+        let since = start.day.year < next.day.year ? " since \(start.day.year)" : ""
+        let shown = next.on(zone)
         return ("\(clock(shown)) · \(title) · \(words)\(since)\(place)", shown.day)
     }
 

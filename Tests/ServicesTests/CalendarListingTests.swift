@@ -39,6 +39,26 @@ struct CalendarListingTests {
         ])
     }
 
+    /// An added date keeps the time it was added with, also on a day the rule names too.
+    @Test func anAddedDateKeepsItsOwnTime() throws {
+        let start = "DTSTART:20310101T140000Z", added = "RDATE:20310201T200000Z,20310115T120000Z"
+        func text(_ today: String, _ lines: String...) throws -> [String] {
+            try Self.listing(Self.calendar(Self.event("a", "Clinic", ([start] + lines).joined(separator: "\r\n"))), today: today).coming.map(\.text)
+        }
+        #expect(try text("2031-01-10", added) == ["2031-01-15 07:00 · Clinic · on several dates"])
+        #expect(try text("2031-01-20", added) == ["2031-02-01 15:00 · Clinic · on several dates"])
+        #expect(try text("2031-01-10", added, "RRULE:FREQ=WEEKLY") == ["2031-01-15 07:00 · Clinic · every week"])
+        #expect(try text("2031-01-20", added, "RRULE:FREQ=WEEKLY") == ["2031-01-22 09:00 · Clinic · every week"])
+    }
+
+    /// A series moved from some date on is named, not listed on the days it no longer has (RFC 5545 §3.8.4.4).
+    @Test(arguments: ["CONFIRMED", "CANCELLED"]) func aSeriesMovedFromADateOnIsUnclear(status: String) throws {
+        let found = try Self.listing(Self.calendar(
+            Self.event("a", "Choir", "DTSTART;VALUE=DATE:20310106", "RRULE:FREQ=WEEKLY"),
+            Self.event("a", "Choir", "RECURRENCE-ID;RANGE=THISANDFUTURE;VALUE=DATE:20310113", "DTSTART;VALUE=DATE:20310114", "STATUS:\(status)")), today: "2031-01-20")
+        #expect(found.coming.isEmpty && found.unclear.count == 1)
+    }
+
     /// An event may give its length instead of its end (RFC 5545 §3.8.2.5), before or after its start.
     @Test(arguments: [("DURATION:P3D", "DTSTART;VALUE=DATE:20310109", "2031-01-09 to 2031-01-11"),
                       ("DURATION:P1W", "DTSTART;VALUE=DATE:20310105", "2031-01-05 to 2031-01-11"),
@@ -82,6 +102,7 @@ struct CalendarListingTests {
         ("20300110", "FREQ=YEARLY;COUNT=2", "2031-01-10"),
         ("20200101", "FREQ=YEARLY;BYDAY=20MO", "2031-05-19"),
         ("20320601", "FREQ=YEARLY", "2032-06-01"),
+        ("20310106", "FREQ=MONTHLY;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14;BYDAY=1MO", "2031-02-03"),
         ("20200601", "FREQ=YEARLY;INTERVAL=30", "2050-06-01"),
         ("20200510", "FREQ=YEARLY;BYMONTH=5,5,5;BYDAY=2SU,2SU;BYSETPOS=1,1", "2031-05-11"),
     ])
@@ -118,6 +139,7 @@ struct CalendarListingTests {
 
     /// What Sprava cannot work out is named in the file, never dropped.
     @Test(arguments: ["DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYWEEKNO=20", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=HOURLY",
+                      "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYMONTHDAY=1;BYDAY=1MO",
                       "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
                       "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;INTERVAL=1000;BYMONTH=2;BYMONTHDAY=30",
                       "DTSTART:soon", "DTSTART;VALUE=DATE:20310231", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=WEEKLY;BYDAY=2MO", "LOCATION:Nowhere"])
