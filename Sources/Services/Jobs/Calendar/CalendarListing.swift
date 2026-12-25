@@ -1,0 +1,153 @@
+import CryptoKit
+import Foundation
+import SpravaKit
+
+/// What a calendar has coming up, and how that differs from the last time it was read: a repeating event with its next
+/// date, however far, and any other event of the next 12 months. One file says it all, so a binder gets one card when
+/// something changed and none when nothing did.
+struct CalendarListing: Sendable {
+    /// What is kept of an event between two reads.
+    struct Seen: Codable, Sendable, Equatable {
+        var mark: String
+        var title: String
+        /// The day it was coming up; nil when Sprava could not work it out.
+        var next: String?
+    }
+
+    struct Line: Sendable {
+        let key: String
+        let seen: Seen
+        let text: String
+        let sort: String
+    }
+
+    static let maximumLines = 5_000
+    private static let days = 366
+
+    private(set) var coming: [Line] = []
+    /// Events whose next date Sprava cannot tell: named, never dropped.
+    private(set) var unclear: [Line] = []
+    /// Whether there was more than `maximumLines`; the listing is then of no use.
+    private(set) var tooMany = false
+    let today: CalendarDate
+
+    init(_ feed: CalendarFeed, today: CalendarDate, zone: TimeZone) {
+        self.today = today
+        // The dates of a repeating event that another event stands in for, by its UID.
+        var replaced: [String: [CalendarFeed.Moment]] = [:]
+        for event in feed.events { if let date = event.replaces { replaced[event.uid, default: []].append(date) } }
+        var steps = 2_000_000
+        var lines: [String: (line: Line, clear: Bool)] = [:]
+        for event in feed.events where !event.cancelled {
+            let away = event.replaces == nil ? event.skipped + (replaced[event.uid] ?? []) : []
+            guard let (text, next) = Self.describe(event, away: away, today: today, zone: zone, steps: &steps) else { continue }
+            let title = event.title.isEmpty ? "Untitled event" : event.title
+            let mark = Self.hash(event.definition.sorted().joined(separator: "\n"))
+            let original = event.replaces.map { "\($0.day) \($0.minute ?? -1)" } ?? ""
+            let key = Self.hash(event.uid.isEmpty ? mark : event.uid + "\n" + original)
+            // The same event twice in one file: the later one stands.
+            lines[key] = (Line(key: key, seen: Seen(mark: mark, title: title, next: next?.description), text: text,
+                               sort: text), next != nil)
+            guard lines.count <= Self.maximumLines else { tooMany = true; return }
+        }
+        coming = lines.values.filter(\.clear).map(\.line).sorted { ($0.sort, $0.key) < ($1.sort, $1.key) }
+        unclear = lines.values.filter { !$0.clear }.map(\.line).sorted { ($0.sort, $0.key) < ($1.sort, $1.key) }
+    }
+
+    /// The event's line and its next day; a nil day when its rule or its date cannot be read; nil when it has nothing
+    /// coming up.
+    private static func describe(_ event: CalendarFeed.Event, away: [CalendarFeed.Moment], today: CalendarDate,
+                                 zone: TimeZone, steps: inout Int) -> (String, CalendarDate?)? {
+        let title = event.title.isEmpty ? "Untitled event" : event.title
+        let place = event.place.isEmpty ? "" : " · at \(event.place)"
+        guard let start = event.start else { return ("\(title) · its date cannot be read", nil) }
+        let own = start.zone ?? zone
+        func here(_ day: CalendarDate) -> CalendarFeed.Moment { .init(day: day, minute: start.minute, zone: start.zone).on(zone) }
+        func clock(_ moment: CalendarFeed.Moment) -> String {
+            guard let minute = moment.minute else { return moment.day.description }
+            let (h, m) = (minute / 60, minute % 60)
+            return "\(moment.day) \(h < 10 ? "0" : "")\(h):\(m < 10 ? "0" : "")\(m)"
+        }
+
+        guard event.rule != nil || !event.added.isEmpty else {
+            let first = start.on(zone)
+            let last = lastDay(event.end?.on(zone), after: first)
+            guard last >= today, first.day <= today.adding(days: days) else { return nil }
+            return ("\(clock(first))\(last > first.day ? " to \(last)" : "") · \(title)\(place)", first.day)
+        }
+
+        let gone = Set(away.map { $0.on(own).day })
+        func wanted(_ day: CalendarDate) -> Bool { !gone.contains(day) && here(day).day >= today }
+        var words = "on several dates", next = ([start] + event.added).map { $0.on(own).day }.filter(wanted).min()
+        if let text = event.rule {
+            guard let rule = CalendarRule(text) else {
+                return ("\(title) · from \(start.day) · repeats by a rule Sprava cannot read: \(text.prefix(200))", nil)
+            }
+            words = rule.words
+            // The day before today where the event is may be today here.
+            switch rule.next(start: start, floor: today.adding(days: -2), steps: &steps, where: wanted) {
+            case .day(let day): next = min(day, next ?? day)
+            case .ended: break
+            case .unknown: return ("\(title) · from \(start.day) · \(words), next date not worked out", nil)
+            }
+        }
+        guard let next else { return nil }
+        let since = start.day.year < next.year ? " since \(start.day.year)" : ""
+        let shown = here(next)
+        return ("\(clock(shown)) · \(title) · \(words)\(since)\(place)", shown.day)
+    }
+
+    /// An all-day event ends on the day before its DTEND, and one that ends at midnight on the day before too.
+    private static func lastDay(_ end: CalendarFeed.Moment?, after start: CalendarFeed.Moment) -> CalendarDate {
+        guard let end, end.day > start.day else { return start.day }
+        return (end.minute ?? 0) == 0 ? end.day.adding(days: -1) : end.day
+    }
+
+    // MARK: - What changed
+
+    struct Changes: Sendable {
+        /// Lines that are new, say something else, or have a next date moved before it came.
+        var new: [Line] = []
+        /// What was still to come and is not there any more.
+        var gone: [Seen] = []
+        var isEmpty: Bool { new.isEmpty && gone.isEmpty }
+    }
+
+    /// Against what the last read left; nil on the first one. A date that simply went by is no change.
+    func changes(since seen: [String: Seen]?) -> Changes? {
+        guard let seen else { return nil }
+        var out = Changes()
+        let lines = coming + unclear
+        for line in lines {
+            guard let old = seen[line.key], old.mark == line.seen.mark else { out.new.append(line); continue }
+            if old.next != line.seen.next, old.next.map({ $0 >= today.description }) ?? true { out.new.append(line) }
+        }
+        let now = Set(lines.map(\.key))
+        out.gone = seen.filter { !now.contains($0.key) && ($0.value.next ?? "9999") >= today.description }.map(\.value)
+            .sorted { ($0.next ?? "9999", $0.title) < ($1.next ?? "9999", $1.title) }
+        return out
+    }
+
+    var seen: [String: Seen] { Dictionary((coming + unclear).map { ($0.key, $0.seen) }, uniquingKeysWith: { $1 }) }
+
+    /// The file, or nil when there is nothing to say.
+    func markdown(name: String, changes: Changes?) -> String? {
+        if let changes { guard !changes.isEmpty else { return nil } } else if coming.isEmpty && unclear.isEmpty { return nil }
+        var parts = ["# Calendar: \(name)",
+                     "Read on \(today). A repeating event is listed with its next date, any other event when it is within 12 months."]
+        func section(_ title: String, _ lines: [String]) {
+            if !lines.isEmpty { parts.append("## \(title)\n\n" + lines.map { "- \($0)" }.joined(separator: "\n")) }
+        }
+        if let changes {
+            section("New or changed since the last import", changes.new.map(\.text))
+            section("No longer coming up", changes.gone.map { "\($0.next ?? "No date") · \($0.title)" })
+        }
+        section("Coming up", coming.map(\.text))
+        section("Look these up in the calendar", unclear.map(\.text))
+        return parts.joined(separator: "\n\n") + "\n"
+    }
+
+    static func hash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(8).map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
+    }
+}

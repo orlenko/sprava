@@ -13,6 +13,10 @@ public struct ScriptAction: Codable, Identifiable, Sendable, Equatable {
         public var arguments: [String] = []
         public var dailyMinute: Int?
         public var mondayBoard: String?
+        /// Set on a calendar import. Its address is a secret, so it is not here: `ScriptActions` keeps it in the Keychain.
+        public var calendar: Bool?
+        /// Whether this action imports from a service instead of running a script.
+        public var imports: Bool { mondayBoard != nil || calendar == true }
         public init() {}
     }
 
@@ -62,7 +66,14 @@ public actor ScriptActions {
         var action: ScriptAction
         var throughDay: String?
         var mondayCursor: String?
-        var mondayKey: UUID?
+        /// The Keychain account of an import's token or address. The stored name is from when only Monday.com had one.
+        var secret: UUID?
+        /// What the last read of a calendar left; nil before the first.
+        var calendarSeen: [String: CalendarListing.Seen]?
+
+        enum CodingKeys: String, CodingKey {
+            case folder, deviceID, digest, action, throughDay, mondayCursor, secret = "mondayKey", calendarSeen
+        }
 
         func belongs(to current: BinderFolderIdentity, device: String) -> Bool {
             deviceID == device && folder.path == current.path && folder.matches(current)
@@ -89,21 +100,24 @@ public actor ScriptActions {
     private let log: @Sendable (String) -> Void
     private let runner: ScriptRunner
     private let monday: MondayIntake?
+    private let calendar: CalendarIntake?
     private let enqueue: @Sendable (@escaping @Sendable () -> Void) -> Void
     private var database: StateStore?
     private var entries: [Entry] = []
     private var dirty = false
 
-    public init(commands: Commands, mondayWriter: DispatchQueue? = nil, log: @escaping @Sendable (String) -> Void) {
-        self.init(commands: commands, runner: .shared, monday: mondayWriter.map { .live(writer: $0) }, log: log)
+    public init(commands: Commands, intakeWriter: DispatchQueue? = nil, log: @escaping @Sendable (String) -> Void) {
+        self.init(commands: commands, runner: .shared, monday: intakeWriter.map { .live(writer: $0) },
+                  calendar: intakeWriter.map { .live(writer: $0) }, log: log)
     }
 
-    init(commands: Commands, runner: ScriptRunner, monday: MondayIntake? = nil, log: @escaping @Sendable (String) -> Void = { _ in },
+    init(commands: Commands, runner: ScriptRunner, monday: MondayIntake? = nil, calendar: CalendarIntake? = nil, log: @escaping @Sendable (String) -> Void = { _ in },
          enqueue: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.global(qos: .utility).async(execute: $0) }) {
         self.commands = commands
         self.log = log
         self.runner = runner
         self.monday = monday
+        self.calendar = calendar
         self.enqueue = enqueue
     }
 
@@ -135,6 +149,11 @@ public actor ScriptActions {
         return Data(SHA256.hash(data: data))
     }
 
+    /// Keeps, or with nil removes, the secret of an import's kind; nil for a script, and where imports are off.
+    private func vault(_ settings: ScriptAction.Settings) -> (@Sendable (UUID, String?) -> Bool)? {
+        settings.calendar == true ? calendar?.write : settings.mondayBoard != nil ? monday?.write : nil
+    }
+
     private static func check(_ folder: URL, commands: Commands) throws {
         guard try ListedBinder.accepts(folder, support: commands.support),
               Owner.device(of: folder) == commands.deviceID, !Teka.expungePending(in: folder)
@@ -161,8 +180,14 @@ public actor ScriptActions {
         }) else { throw Commands.Failure(message: "Choose a different name. This binder already has that action.") }
         try Self.check(folder, commands: commands)
         let previous = index.map { entries[$0] }
-        if let previous, previous.action.settings.mondayBoard != settings.mondayBoard {
-            throw Commands.Failure(message: "Add a new action for a different board.")
+        if let previous, previous.action.settings.mondayBoard != settings.mondayBoard
+            || previous.action.settings.calendar != settings.calendar {
+            throw Commands.Failure(message: "Add a new action for a different board or kind of import.")
+        }
+        if settings.calendar == true {
+            guard calendar != nil, settings.mondayBoard == nil, settings.script.isEmpty, settings.arguments.isEmpty else {
+                throw Commands.Failure(message: "Add a calendar in the installed Sprava app.")
+            }
         }
         if let board = settings.mondayBoard {
             guard monday != nil, MondayIntake.validID(board), settings.script.isEmpty, settings.arguments.isEmpty else {
@@ -173,21 +198,31 @@ public actor ScriptActions {
                     && entries[$0].action.settings.mondayBoard == board
             }) else { throw Commands.Failure(message: "This binder already imports that board.") }
         }
-        let hash = settings.mondayBoard == nil ? try Self.digest(settings.script, in: folder) : Data()
+        let hash = settings.imports ? Data() : try Self.digest(settings.script, in: folder)
         var action = index.map { entries[$0].action } ?? ScriptAction(id: UUID(), settings: settings)
         action.settings = settings
         var entry = Entry(folder: identity, deviceID: commands.deviceID, digest: hash, action: action,
-                          throughDay: previous?.throughDay, mondayCursor: previous?.mondayCursor, mondayKey: previous?.mondayKey)
-        if settings.mondayBoard != nil, let monday {
-            if let token = request["token"]?.stringValue, !token.isEmpty {
+                          throughDay: previous?.throughDay, mondayCursor: previous?.mondayCursor, secret: previous?.secret,
+                          calendarSeen: previous?.calendarSeen)
+        let keep = vault(settings)
+        if settings.imports, let keep {
+            if let secret = request["token"]?.stringValue, !secret.isEmpty {
+                if settings.calendar == true, CalendarIntake.address(secret) == nil {
+                    throw Commands.Failure(message: "Paste the calendar’s iCal address. It starts with https:// or webcal://.")
+                }
                 // Stage a new item. A failed database commit must leave the previous credential usable.
                 let key = UUID()
-                guard MondayIntake.validToken(token), monday.write(key, token) else {
-                    throw Commands.Failure(message: "Could not store this token. Check the token and unlock Keychain.")
+                guard settings.calendar == true || MondayIntake.validToken(secret), keep(key, secret) else {
+                    throw Commands.Failure(message: settings.calendar == true ? "Could not store this address. Unlock Keychain and try again."
+                                           : "Could not store this token. Check the token and unlock Keychain.")
                 }
-                entry.mondayKey = key
+                entry.secret = key
+                // Another address may be another calendar: the next run lists it whole.
+                entry.calendarSeen = nil
             }
-            guard entry.mondayKey != nil else { throw Commands.Failure(message: "Enter a Monday.com API token.") }
+            guard entry.secret != nil else {
+                throw Commands.Failure(message: settings.calendar == true ? "Paste the calendar’s iCal address." : "Enter a Monday.com API token.")
+            }
         }
         // A newly enabled time that already passed starts tomorrow, without an immediate surprise run.
         let clock = Scheduler.ScriptClock(now)
@@ -197,10 +232,10 @@ public actor ScriptActions {
         var next = entries
         if let index { next[index] = entry } else { next.append(entry) }
         do { try save(next) } catch {
-            if let key = entry.mondayKey, key != previous?.mondayKey { _ = monday?.write(key, nil) }
+            if let key = entry.secret, key != previous?.secret { _ = keep?(key, nil) }
             throw error
         }
-        if let key = previous?.mondayKey, key != entry.mondayKey { _ = monday?.write(key, nil) }
+        if let key = previous?.secret, key != entry.secret { _ = keep?(key, nil) }
     }
 
     public static let names: Set<String> = ["script_actions", "script_action_save", "script_action_remove", "script_action_run"]
@@ -229,8 +264,9 @@ public actor ScriptActions {
                     var next = entries
                     let removed = next.remove(at: index)
                     try save(next)
-                    if let key = removed.mondayKey, monday?.write(key, nil) != true {
-                        throw Commands.Failure(message: "Action removed. Remove its remaining Sprava Monday.com token in Keychain Access.")
+                    if let key = removed.secret, vault(removed.action.settings)?(key, nil) != true {
+                        let item = removed.action.settings.calendar == true ? "Sprava Calendar address" : "Sprava Monday.com token"
+                        throw Commands.Failure(message: "Action removed. Remove its remaining \(item) in Keychain Access.")
                     }
                 } else {
                     try start(index, scheduled: false, now: now)
@@ -272,7 +308,7 @@ public actor ScriptActions {
         if scheduled { next[i].throughDay = CalendarDate.today(now: now).description }
         try save(next)
         let entry = entries[i]
-        enqueue { [commands, runner, monday] in
+        enqueue { [commands, runner, monday, calendar] in
             let folder = URL(fileURLWithPath: entry.folder.path, isDirectory: true)
             let ready: @Sendable () -> Bool = {
                 guard let identity = try? BinderFolderIdentity(folder) else { return false }
@@ -282,7 +318,7 @@ public actor ScriptActions {
                 Task {
                     do {
                         guard ready() else { throw MondayIntake.Problem.publish }
-                        guard let key = entry.mondayKey, let monday else { throw MondayIntake.Problem.credential }
+                        guard let key = entry.secret, let monday else { throw MondayIntake.Problem.credential }
                         let batch = try await monday.load(board: board, action: key, after: entry.mondayCursor)
                         try await monday.publish(batch, folder: folder, ready: ready)
                         let count = batch.files.count
@@ -290,6 +326,21 @@ public actor ScriptActions {
                         await self.finish(run.id, result: text, failed: false, cursor: batch.cursor)
                     } catch {
                         let problem = (error as? MondayIntake.Problem) ?? .network
+                        await self.finish(run.id, result: problem.rawValue, failed: true)
+                    }
+                }
+                return
+            }
+            if entry.action.settings.calendar == true {
+                Task {
+                    do {
+                        guard ready() else { throw CalendarIntake.Problem.publish }
+                        guard let key = entry.secret, let calendar else { throw CalendarIntake.Problem.credential }
+                        let batch = try await calendar.load(action: key, name: entry.action.settings.name, after: entry.calendarSeen)
+                        try await calendar.publish(batch, folder: folder, ready: ready)
+                        await self.finish(run.id, result: batch.result, failed: false, calendarSeen: batch.seen)
+                    } catch {
+                        let problem = (error as? CalendarIntake.Problem) ?? .network
                         await self.finish(run.id, result: problem.rawValue, failed: true)
                     }
                 }
@@ -308,9 +359,11 @@ public actor ScriptActions {
         }
     }
 
-    private func finish(_ id: UUID, result: String, failed: Bool, cursor: String? = nil) {
+    private func finish(_ id: UUID, result: String, failed: Bool, cursor: String? = nil,
+                        calendarSeen: [String: CalendarListing.Seen]? = nil) {
         guard let i = entries.firstIndex(where: { $0.action.history.first?.id == id }) else { return }
         if let cursor { entries[i].mondayCursor = cursor }
+        if let calendarSeen { entries[i].calendarSeen = calendarSeen }
         entries[i].action.history[0].finished = Date()
         entries[i].action.history[0].result = result
         entries[i].action.history[0].failed = failed

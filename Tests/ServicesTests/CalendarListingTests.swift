@@ -1,0 +1,144 @@
+import Foundation
+@testable import Services
+import SpravaKit
+import Testing
+
+/// Reading a calendar and saying what is coming up. Invented calendars only.
+struct CalendarListingTests {
+    static let toronto = TimeZone(identifier: "America/Toronto")!
+    static func day(_ text: String) -> CalendarDate { CalendarDate.strict(text)! }
+    static func event(_ uid: String, _ title: String, _ lines: String...) -> String {
+        (["BEGIN:VEVENT", "UID:\(uid)", "DTSTAMP:20300101T000000Z", "SUMMARY:\(title)"] + lines + ["END:VEVENT"]).joined(separator: "\r\n")
+    }
+    static func calendar(_ events: String...) -> Data {
+        Data((["BEGIN:VCALENDAR", "VERSION:2.0"] + events + ["END:VCALENDAR", ""]).joined(separator: "\r\n").utf8)
+    }
+    static func listing(_ data: Data, today: String = "2031-01-10") throws -> CalendarListing {
+        CalendarListing(try CalendarFeed(data), today: day(today), zone: toronto)
+    }
+
+    @Test func listsNextDatesOfRepeatsAndTheYearsOtherEvents() throws {
+        let coming = try Self.listing(Self.calendar(
+            Self.event("a", "Sam's birthday", "DTSTART;VALUE=DATE:19800514", "RRULE:FREQ=YEARLY"),
+            Self.event("b", "Dinner\\, at last", "DTSTART;TZID=America/Toronto:20310302T190000", "LOCATION:The Example\\nMain Street"),
+            Self.event("c", "Lake week", "DTSTART;VALUE=DATE:20310701", "DTEND;VALUE=DATE:20310708"),
+            Self.event("d", "Under way", "DTSTART;VALUE=DATE:20310108", "DTEND;VALUE=DATE:20310112"),
+            Self.event("e", "Call", "DTSTART:20310215T020000Z"),
+            Self.event("f", "Long past", "DTSTART;VALUE=DATE:20250101"),
+            Self.event("g", "Too far", "DTSTART;VALUE=DATE:20330101"),
+            Self.event("h", "Called off", "DTSTART;VALUE=DATE:20310401", "STATUS:CANCELLED"),
+            Self.event("i", "Leap day birthday", "DTSTART;VALUE=DATE:20040229", "RRULE:FREQ=YEARLY"))).coming.map(\.text)
+        #expect(coming == [
+            "2031-01-08 to 2031-01-11 · Under way",
+            // Two in the morning in Greenwich is the evening before in Toronto.
+            "2031-02-14 21:00 · Call",
+            "2031-03-02 19:00 · Dinner, at last · at The Example Main Street",
+            "2031-05-14 · Sam's birthday · every year since 1980",
+            "2031-07-01 to 2031-07-07 · Lake week",
+            "2032-02-29 · Leap day birthday · every year since 2004",
+        ])
+    }
+
+    @Test(arguments: [
+        ("20200510", "FREQ=YEARLY;BYMONTH=5;BYDAY=2SU", "2031-05-11"),
+        ("20201126", "FREQ=YEARLY;BYDAY=4TH;BYMONTH=11", "2031-11-27"),
+        ("20200525", "FREQ=YEARLY;BYMONTH=5;BYDAY=-1MO", "2031-05-26"),
+        ("20200101", "FREQ=MONTHLY;BYMONTHDAY=-1", "2031-01-31"),
+        ("20200131", "FREQ=MONTHLY", "2031-01-31"),
+        ("20201231", "FREQ=MONTHLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", "2031-02-28"),
+        ("20200113", "FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13", "2031-06-13"),
+        // 6 January 2020 was a Monday, and 13 January 2031 is 575 weeks later, an odd number.
+        ("20200106", "FREQ=WEEKLY;INTERVAL=2", "2031-01-20"),
+        ("20310106", "FREQ=WEEKLY;BYDAY=MO,TH", "2031-01-13"),
+        ("20310101", "FREQ=DAILY;INTERVAL=7", "2031-01-15"),
+        ("20300110", "FREQ=YEARLY;COUNT=2", "2031-01-10"),
+        ("20200101", "FREQ=YEARLY;BYDAY=20MO", "2031-05-19"),
+        ("20320601", "FREQ=YEARLY", "2032-06-01"),
+    ])
+    func findsTheNextDateOfARule(start: String, rule: String, next: String) throws {
+        let found = try Self.listing(Self.calendar(Self.event("a", "Holiday", "DTSTART;VALUE=DATE:\(start)", "RRULE:\(rule)")))
+        #expect(found.coming.map(\.seen.next) == [next])
+    }
+
+    @Test(arguments: ["FREQ=YEARLY;COUNT=3", "FREQ=YEARLY;UNTIL=20301231", "FREQ=DAILY;UNTIL=20310109T235959Z", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"])
+    func aRepeatThatIsOverIsNotListed(rule: String) throws {
+        let found = try Self.listing(Self.calendar(Self.event("a", "Course", "DTSTART;VALUE=DATE:20250101", "RRULE:\(rule)")))
+        #expect(found.coming.isEmpty && found.unclear.isEmpty)
+    }
+
+    /// A date taken out, and one moved, by its own event (RFC 5545 §3.8.4.4), also when it is named in another zone.
+    @Test func honoursDatesTakenOutAndMoved() throws {
+        let weekly = ["DTSTART;TZID=America/Toronto:20310106T200000", "RRULE:FREQ=WEEKLY", "EXDATE;TZID=America/Toronto:20310113T200000"]
+        let found = try Self.listing(Self.calendar(
+            Self.event("a", "Choir", weekly[0], weekly[1], weekly[2]),
+            Self.event("a", "Choir, moved", "RECURRENCE-ID:20310121T010000Z", "DTSTART;TZID=America/Toronto:20310122T200000"),
+            Self.event("b", "Extra dates", "DTSTART;VALUE=DATE:20300101", "RDATE;VALUE=DATE:20310301,20310201")))
+        #expect(found.coming.map(\.text) == ["2031-01-22 20:00 · Choir, moved", "2031-01-27 20:00 · Choir · every week",
+                                             "2031-02-01 · Extra dates · on several dates since 2030"])
+    }
+
+    /// What Sprava cannot work out is named in the file, never dropped.
+    @Test(arguments: ["DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=YEARLY;BYWEEKNO=20", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=HOURLY",
+                      "DTSTART:soon", "DTSTART;VALUE=DATE:20310231", "DTSTART;VALUE=DATE:20250101\r\nRRULE:FREQ=WEEKLY;BYDAY=2MO", "LOCATION:Nowhere"])
+    func namesAnEventItCannotDate(lines: String) throws {
+        let found = try Self.listing(Self.calendar(Self.event("a", "Odd one", lines)))
+        #expect(found.coming.isEmpty && found.unclear.count == 1)
+        let text = try #require(found.markdown(name: "Family", changes: nil))
+        #expect(text.contains("## Look these up in the calendar\n\n- Odd one"))
+    }
+
+    @Test func readsFoldedLinesAlarmsAndZones() throws {
+        // The fold falls inside the two bytes of "é".
+        var data = Data("BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Caf".utf8)
+        data += [0xC3, 0x0D, 0x0A, 0x20, 0xA9]
+        data += Data("\r\nDTSTART;TZID=\"Eastern: Invented\":20310201T090000\r\nBEGIN:VALARM\r\nSUMMARY:Alarm\r\nDTSTART:20310101\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR".utf8)
+        #expect(try Self.listing(data).coming.map(\.text) == ["2031-02-01 09:00 · Café"])
+    }
+
+    @Test func refusesWhatIsNotAWholeCalendar() throws {
+        let whole = String(decoding: Self.calendar(Self.event("a", "One", "DTSTART;VALUE=DATE:20310501")), as: UTF8.self)
+        for cut in [40, whole.utf8.count / 2, whole.utf8.count - 6] {
+            #expect(throws: CalendarFeed.Unreadable.incomplete) { try CalendarFeed(Data(whole.utf8.prefix(cut))) }
+        }
+        for text in ["", "<!doctype html>\n<html><a href=\"https://example.invalid\">Sign in</a></html>", "BEGIN:VCARD\nEND:VCARD"] {
+            #expect(throws: CalendarFeed.Unreadable.notACalendar) { try CalendarFeed(Data(text.utf8)) }
+        }
+    }
+
+    /// No rule, and no number of them, holds the reader: the file's whole budget of steps ends it.
+    @Test func hostileRulesEnd() throws {
+        let slow = (0..<200).map { Self.event("\($0)", "Slow \($0)", "DTSTART;VALUE=DATE:00010101", "RRULE:FREQ=DAILY;COUNT=1000000") }
+        let data = Data((["BEGIN:VCALENDAR"] + slow + ["END:VCALENDAR"]).joined(separator: "\r\n").utf8)
+        let clock = ContinuousClock(), start = clock.now
+        let found = try Self.listing(data)
+        #expect(found.coming.count + found.unclear.count == 200 && !found.unclear.isEmpty)
+        #expect(clock.now - start < .seconds(60))
+    }
+
+    @Test func saysWhatChangedAndNothingWhenOnlyTimePassed() throws {
+        let sam = Self.event("a", "Sam's birthday", "DTSTART;VALUE=DATE:19800514", "RRULE:FREQ=YEARLY")
+        let choir = Self.event("b", "Choir", "DTSTART;VALUE=DATE:20310106", "RRULE:FREQ=WEEKLY")
+        let party = Self.event("c", "Party", "DTSTART;VALUE=DATE:20310301")
+        let first = try Self.listing(Self.calendar(sam, choir, party))
+        #expect(first.changes(since: nil) == nil)
+        let start = try #require(first.markdown(name: "Family", changes: nil))
+        #expect(start.hasPrefix("# Calendar: Family\n\nRead on 2031-01-10.") && !start.contains("since the last import"))
+
+        // Weeks later the weekly date has moved on, a party has been, and a server has renewed its stamps.
+        let renewed = String(decoding: Self.calendar(sam, choir, party), as: UTF8.self).replacingOccurrences(of: "20300101T000000Z", with: "20310601T000000Z")
+        let later = try Self.listing(Data(renewed.utf8), today: "2031-06-01")
+        let quiet = try #require(later.changes(since: first.seen))
+        #expect(quiet.isEmpty && later.markdown(name: "Family", changes: quiet) == nil)
+
+        // A birthday added, a party moved, and a series called off before its next date.
+        let changed = try Self.listing(Self.calendar(sam, Self.event("c", "Party", "DTSTART;VALUE=DATE:20310308"),
+            Self.event("d", "Kim's birthday", "DTSTART;VALUE=DATE:19900620", "RRULE:FREQ=YEARLY")))
+        let news = try #require(changed.changes(since: first.seen))
+        #expect(news.new.map(\.seen.title) == ["Party", "Kim's birthday"] && news.gone.map(\.title) == ["Choir"])
+        let text = try #require(changed.markdown(name: "Family", changes: news))
+        #expect(text.contains("## New or changed since the last import\n\n- 2031-03-08 · Party\n"))
+        #expect(text.contains("## No longer coming up\n\n- 2031-01-13 · Choir\n"))
+        // The file still lists the whole year, so the newest one is enough to plan from.
+        #expect(text.contains("## Coming up") && text.components(separatedBy: "Sam's birthday").count == 2)
+    }
+}

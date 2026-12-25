@@ -1,4 +1,3 @@
-import Capture
 import Foundation
 import Security
 import SpravaKit
@@ -148,22 +147,9 @@ struct MondayIntake: Sendable {
         throw Problem.gap
     }
 
-    /// The same serial queue as intake drops and binder removal. Recheck identity here after network I/O.
+    /// Oldest first, so the files arrive in the order the updates were written.
     func publish(_ batch: Batch, folder: URL, ready: @escaping @Sendable () -> Bool) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            writer.async {
-                do {
-                    guard ready(), let root = try StateDirectory.open(folder),
-                          let intake = try root.directory("intake", create: true) else { throw Problem.publish }
-                    if let free = IntakeDrop.freeSpace(folder), free < IntakeDrop.reserve + Int64(batch.files.reduce(0) { $0 + $1.1.count }) {
-                        throw Problem.publish
-                    }
-                    for (name, data) in batch.files.reversed() {
-                        try intake.createImmutable(data, to: name)
-                    }
-                    continuation.resume()
-                } catch { continuation.resume(throwing: Problem.publish) }
-            }
-        }
+        do { try await IntakePublishing.publish(batch.files.reversed(), folder: folder, writer: writer, ready: ready) }
+        catch { throw Problem.publish }
     }
 }

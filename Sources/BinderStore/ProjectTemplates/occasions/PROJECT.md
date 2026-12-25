@@ -20,7 +20,7 @@ Keep the tiers honest. A gift takes real work, so most people belong under card 
 
 ## Planning the year
 
-1. Read the newest export in calendar and compare it with people.md. Ask about anyone new, or a date that differs. Never guess a birthday.
+1. Read the newest calendar import, in calendar or still in intake, and compare it with people.md. Each one lists everything coming up. Ask about anyone new, or a date that differs. Never guess a birthday.
 2. Look up this year's date for each holiday that moves.
 3. Add one to-do for each gift or card occasion and each gathering, due on the day to start. If that day has passed, make it due today. Skip any that already has a to-do.
 4. For each trip, add one to-do to decide by a date, and once decided, one to book by a date. Agree both dates with the person.
