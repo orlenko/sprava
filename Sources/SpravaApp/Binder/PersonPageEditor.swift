@@ -19,18 +19,25 @@ import SwiftUI
     @Published private(set) var original: String?
     @Published var text = ""
     @Published private(set) var message: String?
+    /// Counts the pages opened and closed: a reply to an earlier visit is not for this one.
+    private var visit = 0
     init(client: RuntimeClient = RuntimeClient()) { self.client = client }
     var draftState: DraftState { .init(hasChanges: loaded && text != (original ?? ""), saving: saving) }
 
     func open(_ page: Page) async {
         guard !saving, !draftState.hasChanges, self.page != page || !loaded else { return }
+        if self.page != page { visit += 1 }
+        let visit = self.visit
         self.page = page; loaded = false; original = nil; text = ""; message = nil
+        // Two windows may ask for the same page: the first reply opens it, and a later one must not replace what the
+        // person has typed since.
+        func waiting() -> Bool { self.visit == visit && !loaded }
         do {
             let reply = try await client.command("page_reading", binder: page.folder, page.fields)
-            guard self.page == page else { return }
+            guard waiting() else { return }
             guard let prior = reply["text"], prior == .null || prior.stringValue != nil else { throw CocoaError(.fileReadCorruptFile) }
-            original = prior.stringValue; text = original ?? ""; loaded = true
-        } catch { if self.page == page { message = "Your saved reading could not be opened. \(error)" } }
+            original = prior.stringValue; text = original ?? ""; message = nil; loaded = true
+        } catch { if waiting() { message = "Your saved reading could not be opened. \(error)" } }
     }
 
     func save() async {
@@ -45,6 +52,7 @@ import SwiftUI
 
     func close() {
         guard !saving else { return }
+        visit += 1
         page = nil; loaded = false; original = nil; text = ""; message = nil
     }
 }
