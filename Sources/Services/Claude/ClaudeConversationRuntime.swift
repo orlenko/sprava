@@ -668,7 +668,7 @@ public actor ClaudeConversationRuntime {
             }
             used = name
             let connections = self.connections, read = self.readContext, available = self.available, versions = turnHistory
-            let writer = todoWriter, search = searchBinder
+            let writer = todoWriter, search = searchBinder, summaries = turnSites
             let (context, reach, todos, revision, corrected) = try await Task.detached(priority: .userInitiated) {
                 guard !signal.stopped else { throw Refused.stopped }
                 let folder = try connections.currentFolder(scope)
@@ -680,7 +680,13 @@ public actor ClaudeConversationRuntime {
                 if tools { do { try versions.record(folder, cancelled: { signal.stopped }) } catch { tools = false } }
                 guard !signal.stopped else { throw Refused.stopped }
                 // Read before the source pack, so a to-do changed after the agent could have seen it counts as changed.
-                let wholeBinder: @Sendable (String, Int) throws -> ClaudeBinderContext.Found = { query, limit in try search(folder, query, limit, { signal.stopped }) }
+                let wholeBinder: @Sendable (String, Int) throws -> ClaudeBinderContext.Found = { query, limit in
+                    let found = try search(folder, query, limit, { signal.stopped })
+                    if let line = found.coverageLine {
+                        try summaries.noteCoverage(conversation: record.conversationID, turn: record.turnID, line: line)
+                    }
+                    return found
+                }
                 let todos = ClaudeTodoTools(folder: folder, record: record, history: versions, writer: writer, search: tools ? wholeBinder : nil)
                 // An agent with file tools finds what it needs itself; nothing of the binder is sent ahead of it.
                 let context = tools ? ClaudeBinderContext(data: .obj([]), sources: []) : try read(folder, scope.documents, scope.intake, record.text, { signal.stopped })
@@ -1132,13 +1138,14 @@ public actor ClaudeConversationRuntime {
         let entry = try? history.entry(forTurn: r.turnID), todos = try? history.todoChanges(forTurn: r.turnID), notes = try? history.notesChange(forTurn: r.turnID)
         let documents = try? history.documentChanges(forTurn: r.turnID), rules = try? history.rulesChange(forTurn: r.turnID)
         let sites = try? turnSites.line(turn: r.turnID)
+        let coverage = try? turnSites.coverageLine(turn: r.turnID)
         if entry != nil || todos != nil || notes != nil || documents != nil || rules != nil {
-            let summary = [entry?.summary, documents?.summary, todos?.summary, notes == nil ? nil : "Updated the notes", rules?.summary, sites].compactMap { $0 }.joined(separator: ". ")
+            let summary = [entry?.summary, documents?.summary, todos?.summary, notes == nil ? nil : "Updated the notes", rules?.summary, sites, coverage].compactMap { $0 }.joined(separator: ". ")
             fields.append(("changes", .obj([("summary", .str(summary)),
                                             ("undone", .bool(entry?.undone ?? true && todos?.undone ?? true && notes?.undone ?? true && documents?.undone ?? true && rules?.undone ?? true)),
                                             ("undoable", .bool(todos != nil || notes != nil || rules != nil || documents?.undoable == true || entry?.unrecorded == false))])))
-        } else if let sites {
-            fields.append(("changes", .obj([("summary", .str(sites)), ("undone", .bool(false)), ("undoable", .bool(false))])))
+        } else if sites != nil || coverage != nil {
+            fields.append(("changes", .obj([("summary", .str([sites, coverage].compactMap { $0 }.joined(separator: ". "))), ("undone", .bool(false)), ("undoable", .bool(false))])))
         }
         // Beside the changes, never inside them: allowing a site is no part of what Undo reverses.
         if sites != nil, let refused = refusedSitesJSON(turn: r.turnID) { fields.append(("refused_sites", refused)) }
