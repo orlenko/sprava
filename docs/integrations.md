@@ -124,7 +124,7 @@ drops the original message and keeps its own `.env` and `state.json`, all of whi
 
 ### 4.2 monday.com (built in)
 
-In a writable binder, open Settings → Scripts and Monday.com → Manage Actions → Add Monday.com.
+In a writable binder, open Settings → Scripts and Imports → Manage Actions → Add Monday.com.
 Enter the numeric board ID (after `/boards/` in the board URL) and a personal API token that can read
 that board and its updates. Save, then choose Run Now. Enable Run daily for a scheduled import on
 this Mac. The action’s history shows the outcome, and Health lists a daily action whose last run failed
@@ -154,6 +154,27 @@ Each imported file carries, in a sidecar the adaptation layer reads: the integra
 own id for the thing (a Message-ID, an update id), `obtained.channel`, `obtained.from`, and when it was
 received. The outside id is what lets an exporter answer the right thing later, and what lets the importer
 skip duplicates after a restore.
+
+### 4.5 A calendar (built in)
+
+In a writable binder, open Settings → Scripts and Imports → Manage Actions → Add Calendar. Paste the
+calendar's iCalendar address, `https://` or `webcal://`: in Google Calendar, the "Secret address in iCal
+format" of the calendar's settings; in Apple's Calendar, the link of a calendar shared as public. Save, then
+choose Run Now. A new calendar runs daily unless you turn that off.
+
+An import leaves one Markdown file in `intake/`, never one per event: every repeating event with its next
+date, however far off, and any other event of the next 12 months, with its title, place and time. The first run lists them
+all. A later run writes a file only when an event was added, changed, moved or removed; it says what changed
+and lists everything again, so the newest file is enough to plan from. A date that went by is no change.
+Descriptions, guests and alarms are not imported. An event whose date or repeat rule Sprava cannot read is
+named in the file under "Look these up in the calendar".
+
+Whoever has the address can read the calendar, so it stays in the Mac's Keychain (`org.sprava.calendar`), as
+Monday.com's token does, and out of the binder, the run history and errors. Sprava only reads: it follows a
+redirect to another https address and to no other. A file that is not a whole calendar, is over 16 MB, or has
+more than 5,000 events coming up imports nothing and leaves what the last run knew as it was. Saving another
+address starts over with a full list. Titles and next dates of the listed events are kept in Sprava's own
+state, to compare the next run with.
 
 ## 5. Exporters
 
@@ -242,7 +263,7 @@ How a draft goes from a card to the server:
 ### 5.3 Later exporters
 
 - monday.com: post an update on an item, after approval.
-- Calendar: write an `.ics` file for a deadline, for the person to open.
+- Calendar (reading one is built, 4.5): write an `.ics` file for a deadline, for the person to open.
 - Others when a binder needs them, each a plugin with a small instruction schema.
 
 ## 6. In the app

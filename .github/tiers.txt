@@ -33,7 +33,8 @@ B Sources/Capture/{BinderWrite,CaptureInbox+Carry,CaptureInbox+Handoff,CaptureIn
 # Network and data leaving the Mac
 B Sources/Capture/IMAP/**
 B Sources/Services/Jobs/DraftPlacing.swift
-B Sources/Services/Jobs/{ScriptActions,ScriptRunner,MondayIntake}.swift
+B Sources/Services/Jobs/{ScriptActions,ScriptRunner,MondayIntake,CalendarIntake,IntakePublishing}.swift
+B Sources/Services/Jobs/Calendar/**
 B Sources/Services/XPCPeer.swift
 B Sources/Services/Remote/**
 B Sources/sprava-mcp/**

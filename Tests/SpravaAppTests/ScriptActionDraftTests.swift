@@ -20,11 +20,24 @@ struct ScriptActionDraftTests {
     }
 
     @Test func mondayDraftNeedsNoScriptOrArguments() {
-        var draft = ScriptDraft(monday: true)
+        var draft = ScriptDraft(kind: .monday)
         draft.board = " 1234 "
         #expect(draft.settings.mondayBoard == "1234")
         #expect(draft.settings.script.isEmpty && draft.settings.arguments.isEmpty)
         #expect(draft.settings.dailyMinute == nil)
+    }
+
+    @Test func aCalendarDraftIsDailyAndNeverCarriesItsAddress() throws {
+        let settings = ScriptDraft(kind: .calendar).settings
+        #expect(settings.calendar == true && settings.imports && settings.mondayBoard == nil && settings.script.isEmpty)
+        #expect(settings.dailyMinute == 540)
+        // Editing keeps the kind, the name and the choice of time.
+        struct Reply: Encodable { let id = UUID(), settings: ScriptAction.Settings, history: [ScriptAction.Run] = [] }
+        var action = try JSONDecoder().decode(ScriptAction.self, from: JSONEncoder().encode(Reply(settings: settings)))
+        action.settings.name = "Family birthdays"
+        action.settings.dailyMinute = nil
+        let draft = ScriptDraft(action)
+        #expect(draft.kind == .calendar && draft.settings == action.settings)
     }
 
     @MainActor @Test func onlyTheListCanRetryAfterConnectionLoss() {

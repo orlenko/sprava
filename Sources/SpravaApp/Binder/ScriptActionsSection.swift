@@ -9,7 +9,7 @@ struct ScriptActionsSection: View {
     @State private var showing = false
 
     var body: some View {
-        Section("Scripts and Monday.com") {
+        Section("Scripts and Imports") {
             Button("Manage Actions…") { showing = true }
                 .sheet(isPresented: $showing) { ScriptList(folder: folder, client: client) }
         }
@@ -29,7 +29,7 @@ private struct ScriptList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Binder Actions").font(.title2.bold())
-            Text("Run scripts or import Monday.com updates on this Mac. Daily runs catch up the same day when the Mac wakes. Each run can take up to one hour.")
+            Text("Run scripts, or import a calendar or Monday.com updates, on this Mac. Daily runs catch up the same day when the Mac wakes. Each run can take up to one hour.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List(actions) { action in
                 row(action).padding(.vertical, 6)
@@ -43,7 +43,8 @@ private struct ScriptList: View {
             if let errorText { Text(errorText).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Button("Add Script…") { editor = ScriptDraft() }.disabled(busy)
-                Button("Add Monday.com…") { editor = ScriptDraft(monday: true) }.disabled(busy)
+                Button("Add Calendar…") { editor = ScriptDraft(kind: .calendar) }.disabled(busy)
+                Button("Add Monday.com…") { editor = ScriptDraft(kind: .monday) }.disabled(busy)
                 Spacer()
                 Button("Refresh") { Task { await send("script_actions") } }.disabled(busy)
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -62,7 +63,7 @@ private struct ScriptList: View {
             Button("Remove", role: .destructive) { Task { await send("script_action_remove", id: action.id) } }
             Button("Cancel", role: .cancel) {}
         } message: { action in
-            Text(action.settings.mondayBoard == nil ? "The script file stays in the binder." : "The saved token will be removed. Imported files stay in the binder.")
+            Text(action.settings.imports ? "The saved token or address will be removed. Imported files stay in the binder." : "The script file stays in the binder.")
         }
         .task {
             await send("script_actions")
@@ -87,6 +88,8 @@ private struct ScriptList: View {
             .buttonStyle(.borderless).disabled(busy || action.running)
             if let board = action.settings.mondayBoard {
                 Text("Monday.com · Board \(board)").foregroundStyle(.secondary)
+            } else if action.settings.calendar == true {
+                Text("Calendar").foregroundStyle(.secondary)
             } else {
                 Text(action.settings.script).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             }
@@ -132,25 +135,28 @@ private struct ScriptList: View {
 }
 
 struct ScriptDraft: Identifiable {
+    enum Kind { case script, calendar, monday }
+
     let id = UUID()
     let actionID: UUID?
     var name: String
     var script: String
     var arguments: String
-    let monday: Bool
+    let kind: Kind
     var board: String
     var daily: Bool
     var time: Date
 
-    init(_ action: ScriptAction? = nil, monday: Bool = false) {
+    init(_ action: ScriptAction? = nil, kind: Kind = .script) {
         actionID = action?.id
         let settings = action?.settings ?? ScriptAction.Settings()
-        self.monday = monday || settings.mondayBoard != nil
+        self.kind = action == nil ? kind : settings.calendar == true ? .calendar : settings.mondayBoard != nil ? .monday : .script
         board = settings.mondayBoard ?? ""
-        name = monday ? "Monday.com updates" : settings.name
+        name = action != nil || kind == .script ? settings.name : kind == .calendar ? "Calendar" : "Monday.com updates"
         script = settings.script
         arguments = settings.arguments.joined(separator: "\n")
-        daily = settings.dailyMinute != nil
+        // A calendar is worth importing for what is added to it later, so a new one starts daily.
+        daily = settings.dailyMinute != nil || (action == nil && kind == .calendar)
         time = Self.clock(settings.dailyMinute ?? 540)
     }
 
@@ -162,7 +168,8 @@ struct ScriptDraft: Identifiable {
     var settings: ScriptAction.Settings {
         var value = ScriptAction.Settings()
         value.name = name
-        if monday { value.mondayBoard = board.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if kind == .monday { value.mondayBoard = board.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if kind == .calendar { value.calendar = true }
         value.script = script
         value.arguments = arguments.split(whereSeparator: \.isNewline).map(String.init)
         if daily { value.dailyMinute = Calendar.current.component(.hour, from: time) * 60 + Calendar.current.component(.minute, from: time) }
@@ -181,17 +188,22 @@ private struct ScriptEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(draft.monday ? "Monday.com Updates" : (draft.actionID == nil ? "Add Script Action" : "Edit Script Action"))
+            Text(title)
                 .font(.title2.bold())
             Form {
                 TextField("Name", text: $draft.name)
-                if draft.monday {
+                switch draft.kind {
+                case .calendar:
+                    SecureField("iCal address", text: $token, prompt: Text(draft.actionID == nil ? "https:// or webcal://" : "Leave blank to keep the current address"))
+                    Text("In Google Calendar: the calendar’s settings, Integrate calendar, Secret address in iCal format. In Apple’s Calendar: share the calendar as a public calendar and copy its link. Whoever has this address can read the calendar, so Sprava stores it in this Mac’s Keychain.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                case .monday:
                     TextField("Board ID", text: $draft.board, prompt: Text("Number after /boards/ in the URL"))
                         .disabled(draft.actionID != nil)
                     SecureField("API token", text: $token, prompt: Text(draft.actionID == nil ? "Personal API token" : "Leave blank to keep current token"))
                     Text("Sprava stores this token in this Mac’s Keychain and uses it only to read Monday.com.")
                         .font(.callout).foregroundStyle(.secondary)
-                } else {
+                case .script:
                     HStack {
                         TextField("Script", text: $draft.script, prompt: Text("scripts/report.py"))
                         Button("Choose…", action: choose)
@@ -206,9 +218,7 @@ private struct ScriptEditor: View {
                 Toggle("Run daily", isOn: $draft.daily)
                 if draft.daily { DatePicker("Local time", selection: $draft.time, displayedComponents: .hourAndMinute) }
             }
-            Text(draft.monday
-                 ? "The first run imports the latest 25 updates as Markdown in intake. Later runs import new updates. Replies and attachments stay on Monday.com."
-                 : "Save only scripts you trust. They run with your permissions. If the script changes, review it and save again before it can run.")
+            Text(explanation)
                 .fixedSize(horizontal: false, vertical: true)
             if let errorText { Text(errorText).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
@@ -221,10 +231,36 @@ private struct ScriptEditor: View {
                         saving = false
                         if errorText == nil { dismiss() }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(draft.name.isEmpty || (draft.monday ? draft.board.isEmpty || (draft.actionID == nil && token.isEmpty) : draft.script.isEmpty))
+                }.keyboardShortcut(.defaultAction).disabled(incomplete)
             }
         }
         .padding(20).frame(width: 500).disabled(saving).interactiveDismissDisabled(saving)
+    }
+
+    private var title: String {
+        switch draft.kind {
+        case .calendar: "Calendar Import"
+        case .monday: "Monday.com Updates"
+        case .script: draft.actionID == nil ? "Add Script Action" : "Edit Script Action"
+        }
+    }
+
+    private var explanation: String {
+        switch draft.kind {
+        case .calendar: "After saving, choose Run Now for the first import. It puts one file in intake: every repeating event with its next date, and other events of the next 12 months. Later runs add a file only when something changed. Nothing in the calendar is changed."
+        case .monday: "The first run imports the latest 25 updates as Markdown in intake. Later runs import new updates. Replies and attachments stay on Monday.com."
+        case .script: "Save only scripts you trust. They run with your permissions. If the script changes, review it and save again before it can run."
+        }
+    }
+
+    private var incomplete: Bool {
+        if draft.name.isEmpty { return true }
+        let needsSecret = draft.actionID == nil && token.isEmpty
+        return switch draft.kind {
+        case .calendar: needsSecret
+        case .monday: draft.board.isEmpty || needsSecret
+        case .script: draft.script.isEmpty
+        }
     }
 
     private func choose() {

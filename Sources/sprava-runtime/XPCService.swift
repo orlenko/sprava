@@ -25,7 +25,7 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
         self.commands = commands
         let queues = RequestQueues(watch: watch)
         self.queues = queues
-        scripts = ScriptActions(commands: commands, mondayWriter: development ? nil : queues.commands, log: log)
+        scripts = ScriptActions(commands: commands, intakeWriter: development ? nil : queues.commands, log: log)
         self.companion = companion
         self.claude = claude
         self.imap = imap

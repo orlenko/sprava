@@ -52,7 +52,7 @@ import Testing
     }
 
     @Test func theOtherTemplatesStillWork() throws {
-        #expect(try TemplateLibrary(support: parent()).read().map(\.key).sorted() == ["blank", "condo-board", "instrument-trading", "tax-year"])
+        #expect(try TemplateLibrary(support: parent()).read().map(\.key).sorted() == ["blank", "condo-board", "instrument-trading", "occasions", "tax-year"])
         #expect(try create(try TemplateLibrary.bundled("blank"), name: "new-binder").checklistCard == nil)
         let tax = try create(try TemplateLibrary.bundled("tax-year"), name: "tax-2026")
         let card = try ProposalStore.load(try #require(tax.checklistCard), in: tax.folder, expectedDigest: nil)
