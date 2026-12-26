@@ -146,6 +146,19 @@ struct CalendarListingTests {
                 == ["2031-01-10 15:00 · Visits", "2031-01-12 09:00 · Visit, moved"])
     }
 
+    /// A repeat that lasts days is listed until its last day; one that only runs past midnight gives way to tonight's.
+    @Test(arguments: [
+        ("2031-01-10", ["DTSTART;VALUE=DATE:20310108", "DTEND;VALUE=DATE:20310112", "RRULE:FREQ=YEARLY;COUNT=2"], ["2031-01-08 to 2031-01-11 · Trip · every year"]),
+        ("2031-01-12", ["DTSTART;VALUE=DATE:20310108", "DTEND;VALUE=DATE:20310112", "RRULE:FREQ=YEARLY;COUNT=2"], ["2032-01-08 to 2032-01-11 · Trip · every year since 2031"]),
+        ("2032-01-11", ["DTSTART;VALUE=DATE:20310108", "DTEND;VALUE=DATE:20310112", "RRULE:FREQ=YEARLY;COUNT=2"], ["2032-01-08 to 2032-01-11 · Trip · every year since 2031"]),
+        ("2032-01-12", ["DTSTART;VALUE=DATE:20310108", "DTEND;VALUE=DATE:20310112", "RRULE:FREQ=YEARLY;COUNT=2"], []),
+        ("2031-01-10", ["DTSTART;VALUE=DATE:20310102", "DURATION:P3D", "RDATE;VALUE=DATE:20310108"], ["2031-01-08 to 2031-01-10 · Trip · on several dates"]),
+        ("2031-01-10", ["DTSTART;TZID=America/Toronto:20310101T200000", "DTEND;TZID=America/Toronto:20310102T060000", "RRULE:FREQ=DAILY"], ["2031-01-10 20:00 · Trip · every day"]),
+    ]) func listsARepeatThatIsStillOn(today: String, lines: [String], shown: [String]) throws {
+        let found = try Self.listing(Self.calendar(Self.event("a", "Trip", lines[0], lines[1], lines[2])), today: today)
+        #expect(found.coming.map(\.text) == shown && found.unclear.isEmpty)
+    }
+
     /// The date taken out was never the one shown before, so only the event's own mark can tell.
     @Test func saysThatALaterDateWasCalledOff() throws {
         let daily = ["DTSTART;VALUE=DATE:20310101", "RRULE:FREQ=DAILY"]

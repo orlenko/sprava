@@ -140,13 +140,16 @@ struct CalendarListing: Sendable {
         guard steps >= 0 else { return ("\(title) · from \(start.day) · next date not worked out", nil) }
         let gone = Taken(event.skipped, in: own)
         func out(_ day: CalendarDate, _ minute: Int?) -> Bool { gone.has(day, minute) || standins.has(day, minute) }
+        // One that lasts days is still on until its last. A single night is over by its second day, so tonight's is next.
+        let length = start.on(zone).day.days(to: lastDay(event.finish?.on(zone), after: start.on(zone)))
+        let span = start.minute == nil || length > 1 ? min(length, days) : 0
         // The day before today where the event is may be today here. Asking a zone is slow, so it is asked last.
-        let near = today.adding(days: -2)
-        func wanted(_ day: CalendarDate) -> Bool { day >= near && !out(day, start.minute) && here(day).day >= today }
+        let near = today.adding(days: -2 - span), oldest = today.adding(days: -span)
+        func wanted(_ day: CalendarDate) -> Bool { day >= near && !out(day, start.minute) && here(day).day >= oldest }
         // An added date has a time of its own. The start has the time of every date the rule makes.
         var words = "on several dates"
         var next = ([start] + event.added).map { $0.on(own) }
-            .filter { !out($0.day, $0.minute) && $0.on(zone).day >= today }
+            .filter { !out($0.day, $0.minute) && $0.on(zone).day >= oldest }
             .min { ($0.day, $0.minute ?? 0) < ($1.day, $1.minute ?? 0) }
         if let text = event.rule {
             guard let rule = CalendarRule(text) else {
@@ -164,7 +167,7 @@ struct CalendarListing: Sendable {
         guard let next else { return nil }
         let since = start.day.year < next.day.year ? " since \(start.day.year)" : ""
         let shown = next.on(zone)
-        return ("\(clock(shown)) · \(title) · \(words)\(since)\(place)", shown.day)
+        return ("\(clock(shown))\(span > 0 ? " to \(shown.day.checkedAdding(days: span) ?? shown.day)" : "") · \(title) · \(words)\(since)\(place)", shown.day)
     }
 
     /// An all-day event ends on the day before its end date, and one that ends at midnight on the day before too.
