@@ -42,7 +42,8 @@ struct CalendarListing: Sendable {
         var lines: [String: (line: Line, clear: Bool)] = [:]
         for event in feed.events where !event.cancelled {
             let title = event.title.isEmpty ? "Untitled event" : event.title
-            let mark = Self.hash(event.definition.sorted().joined(separator: "\n"))
+            let calledOff = event.replacement == nil ? replaced.calledOff[event.uid] : nil
+            let mark = Self.hash((event.definition.sorted() + (calledOff.map { [$0] } ?? [])).joined(separator: "\n"))
             let key = Self.hash(event.uid.isEmpty ? mark : event.uid + (event.replacement.map { "\n" + $0 } ?? ""))
             present[key] = mark
             guard let (text, next) = Self.describe(event, replaced: &replaced, today: today, zone: zone, steps: &steps) else { continue }
@@ -56,31 +57,57 @@ struct CalendarListing: Sendable {
         unclear = lines.values.filter { !$0.clear }.map(\.line).sorted { ($0.sort, $0.key) < ($1.sort, $1.key) }
     }
 
-    /// The dates of repeating events that other events stand in for. Any number of events may share a UID, so the days
+    /// Occurrences that are not to be listed. One given with a time takes out only the occurrence at that time, since a
+    /// day may have others; one given as a date takes out its whole day, and an all-day event has no time to compare.
+    private struct Taken {
+        private struct Time: Hashable { let day: CalendarDate; let minute: Int }
+        private var whole: Set<CalendarDate> = []
+        private var times: Set<Time> = []
+        private var days: Set<CalendarDate> = []
+
+        init(_ moments: [CalendarFeed.Moment] = [], in zone: TimeZone) {
+            for moment in moments.lazy.map({ $0.on(zone) }) {
+                days.insert(moment.day)
+                if let minute = moment.minute { times.insert(Time(day: moment.day, minute: minute)) } else { whole.insert(moment.day) }
+            }
+        }
+
+        func has(_ day: CalendarDate, _ minute: Int?) -> Bool {
+            guard let minute else { return days.contains(day) }
+            return whole.contains(day) || times.contains(Time(day: day, minute: minute))
+        }
+    }
+
+    /// The dates of repeating events that other events stand in for. Any number of events may share a UID, so the dates
     /// under one are worked out once for each zone, and charged, and never for an event that does not repeat.
     private struct Replaced {
         private struct Place: Hashable { let uid: String; let zone: TimeZone }
         private var dates: [String: [CalendarFeed.Moment]] = [:]
         /// The series that another event moves or ends from some date on.
         private(set) var moved: Set<String> = []
-        private var known: [Place: Set<CalendarDate>] = [:]
+        /// The single dates of a series that another event cancels, as one digest: a new one is a change of the series.
+        private(set) var calledOff: [String: String] = [:]
+        private var known: [Place: Taken] = [:]
 
         init(_ events: [CalendarFeed.Event]) {
+            var cancelled: [String: [String]] = [:]
             for event in events {
                 if let date = event.replaces { dates[event.uid, default: []].append(date) }
                 if event.replacesLater { moved.insert(event.uid) }
+                if event.cancelled, let date = event.replacement { cancelled[event.uid, default: []].append(date) }
             }
+            calledOff = cancelled.mapValues { CalendarListing.hash($0.sorted().joined(separator: "\n")) }
         }
 
-        mutating func days(_ uid: String, in zone: TimeZone, steps: inout Int) -> Set<CalendarDate> {
-            guard let all = dates[uid] else { return [] }
+        mutating func taken(_ uid: String, in zone: TimeZone, steps: inout Int) -> Taken {
+            guard let all = dates[uid] else { return Taken(in: zone) }
             let place = Place(uid: uid, zone: zone)
-            if let days = known[place] { return days }
+            if let taken = known[place] { return taken }
             steps -= all.count
-            guard steps >= 0 else { return [] }
-            let days = Set(all.map { $0.on(zone).day })
-            known[place] = days
-            return days
+            guard steps >= 0 else { return Taken(in: zone) }
+            let taken = Taken(all, in: zone)
+            known[place] = taken
+            return taken
         }
     }
 
@@ -109,16 +136,17 @@ struct CalendarListing: Sendable {
             return ("\(clock(first))\(last > first.day ? " to \(last)" : "") · \(title)\(place)", first.day)
         }
 
-        let standins = event.replacement == nil ? replaced.days(event.uid, in: own, steps: &steps) : []
+        let standins = event.replacement == nil ? replaced.taken(event.uid, in: own, steps: &steps) : Taken(in: own)
         guard steps >= 0 else { return ("\(title) · from \(start.day) · next date not worked out", nil) }
-        let gone = Set(event.skipped.map { $0.on(own).day })
+        let gone = Taken(event.skipped, in: own)
+        func out(_ day: CalendarDate, _ minute: Int?) -> Bool { gone.has(day, minute) || standins.has(day, minute) }
         // The day before today where the event is may be today here. Asking a zone is slow, so it is asked last.
         let near = today.adding(days: -2)
-        func wanted(_ day: CalendarDate) -> Bool { day >= near && !gone.contains(day) && !standins.contains(day) && here(day).day >= today }
+        func wanted(_ day: CalendarDate) -> Bool { day >= near && !out(day, start.minute) && here(day).day >= today }
         // An added date has a time of its own. The start has the time of every date the rule makes.
         var words = "on several dates"
         var next = ([start] + event.added).map { $0.on(own) }
-            .filter { !gone.contains($0.day) && !standins.contains($0.day) && $0.on(zone).day >= today }
+            .filter { !out($0.day, $0.minute) && $0.on(zone).day >= today }
             .min { ($0.day, $0.minute ?? 0) < ($1.day, $1.minute ?? 0) }
         if let text = event.rule {
             guard let rule = CalendarRule(text) else {

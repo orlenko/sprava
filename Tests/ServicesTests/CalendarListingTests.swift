@@ -128,6 +128,39 @@ struct CalendarListingTests {
                                              "2031-02-01 · Extra dates · on several dates since 2030"])
     }
 
+    /// A day may hold several occurrences: one taken out or moved by its time leaves the others.
+    @Test(arguments: [
+        (["EXDATE:20310110T090000Z"], ["2031-01-10 15:00 · Visits"]),
+        (["EXDATE;VALUE=DATE:20310110"], []),
+        (["EXDATE:20310110T090000Z,20310110T150000Z"], []),
+    ]) func aTimeTakenOutLeavesTheRestOfItsDay(lines: [String], shown: [String]) throws {
+        let start = "DTSTART:20310110T090000Z", added = "RDATE:20310110T150000Z"
+        func texts(_ calendar: Data) throws -> [String] {
+            try CalendarListing(CalendarFeed(calendar), today: Self.day("2031-01-10"), zone: .gmt).coming
+                .map { $0.text.components(separatedBy: " · ").prefix(2).joined(separator: " · ") }
+        }
+        #expect(try texts(Self.calendar(Self.event("a", "Visits", start, added, lines[0]))) == shown)
+        // A replacement takes the place of the one occurrence it names.
+        #expect(try texts(Self.calendar(Self.event("a", "Visits", start, added),
+                                        Self.event("a", "Visit, moved", "RECURRENCE-ID:20310110T090000Z", "DTSTART:20310112T090000Z")))
+                == ["2031-01-10 15:00 · Visits", "2031-01-12 09:00 · Visit, moved"])
+    }
+
+    /// The date taken out was never the one shown before, so only the event's own mark can tell.
+    @Test func saysThatALaterDateWasCalledOff() throws {
+        let daily = ["DTSTART;VALUE=DATE:20310101", "RRULE:FREQ=DAILY"]
+        let first = try Self.listing(Self.calendar(Self.event("a", "Walk", daily[0], daily[1])))
+        let excluded = Self.calendar(Self.event("a", "Walk", daily[0], daily[1], "EXDATE;VALUE=DATE:20310111"))
+        let cancelled = Self.calendar(Self.event("a", "Walk", daily[0], daily[1]),
+                                      Self.event("a", "Walk", "RECURRENCE-ID;VALUE=DATE:20310111", "DTSTART;VALUE=DATE:20310111", "STATUS:CANCELLED"))
+        for data in [excluded, cancelled] {
+            let next = try Self.listing(data, today: "2031-01-11")
+            #expect(try #require(next.changes(since: first.seen)).new.map(\.text) == ["2031-01-12 · Walk · every day"])
+            let again = try Self.listing(data, today: "2031-01-13")
+            #expect(try #require(again.changes(since: next.seen)).isEmpty)
+        }
+    }
+
     /// A replacement whose own date cannot be read stands beside its series, and neither hides the other.
     @Test(arguments: ["some day", ""]) func aReplacementWithNoReadableDateHidesNothing(date: String) throws {
         let series = Self.event("a", "Choir", "DTSTART;VALUE=DATE:20310113", "RRULE:FREQ=WEEKLY")

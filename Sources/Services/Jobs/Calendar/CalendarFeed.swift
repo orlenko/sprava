@@ -209,8 +209,7 @@ private extension CalendarFeed.Event {
             (replacement, replaces) = (p.value, p.moments.first)
             replacesLater = p.parameters["RANGE"]?.uppercased() == "THISANDFUTURE"
             return
-        // Taken out of the repeat; the listing sees it when the next date moves.
-        case "EXDATE": skipped += p.moments; return
+        case "EXDATE": skipped += p.moments
         case "STATUS": cancelled = p.value.uppercased() == "CANCELLED"; return
         case "SUMMARY": title = p.text(200)
         case "LOCATION": place = p.text(120)
