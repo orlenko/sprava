@@ -106,8 +106,9 @@ function withMentions(text, paths) {
     return lines.length ? text + (text === '' || text.endsWith('\n') ? '' : '\n') + lines.join('\n') + '\n' : text;
 }
 
-// What is left in the message box once a message went: nothing, or what was added to it meanwhile.
-function afterSending(now, sent) { return now.startsWith(sent) ? now.slice(sent.length).replace(/^\n+/, '') : now; }
+// What is left in the message box once a message went: nothing when the box still holds that message, else all the
+// person wrote since; then the files named meanwhile.
+function afterSending(now, sent, named) { return withMentions(now === sent ? '' : now, named); }
 
 // ---- Building the page ----
 
@@ -296,6 +297,8 @@ function inline(text) {
     // The files on their way to each binder, and what came of the last ones. It outlives the views: a person may look
     // at another page while a large file is sent.
     const adding = new Map();
+    // The files named for a binder's next message while one is on its way, by binder.
+    const naming = new Map();
     // The message box on the page now, so a file named in the message shows there.
     let writing = null;
     // The turns whose suggested to-do was added from this page, so its button is not offered twice.
@@ -576,8 +579,8 @@ function inline(text) {
 
     // Sends one file whole, and answers where it is in the binder.
     async function sendFile(id, one, now, progress) {
-        const started = await persist(now, () => ask('upload_start', { binder: id, name: one.name, size: one.file.size }));
-        const upload = started.upload;
+        const upload = newID();
+        await persist(now, () => ask('upload_start', { binder: id, upload, name: one.name, size: one.file.size }));
         let sent = 0, bytes = 512 * 1024;
         try {
             while (sent < one.file.size) {
@@ -623,10 +626,10 @@ function inline(text) {
     }
 
     function mention(id, paths) {
+        if (naming.has(id)) { naming.get(id).push(...paths); return; }
         const text = withMentions(messages.get(id) || '', paths);
         messages.set(id, text);
-        // A box that is shut holds a message on its way: what is added now shows once that went.
-        if (writing && writing.id === id && !writing.box.disabled) { writing.box.value = text; writing.box.scrollTop = writing.box.scrollHeight; }
+        if (writing && writing.id === id) { writing.box.value = text; writing.box.scrollTop = writing.box.scrollHeight; }
     }
 
     // ---- Dropping and pasting ----
@@ -1144,18 +1147,21 @@ function inline(text) {
             send.disabled = true;
             // Nothing is typed while the Mac decides whether it takes the message, so nothing typed is lost with it.
             box.disabled = true;
-            const request = newID();
+            const request = newID(), named = [];
+            naming.set(id, named);
             let turn;
             try { turn = await ask('chat_send', { binder: id, request_id: request, text }); }
             catch (error) {
                 box.disabled = false;
-                box.value = messages.get(id) || typed;
+                naming.delete(id);
+                mention(id, named);
                 if (mine === view) { say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message); send.disabled = false; }
                 return;
             }
-            const left = afterSending(messages.get(id) || '', typed);
+            naming.delete(id);
+            const left = afterSending(messages.get(id) || '', typed, named);
             if (left) messages.set(id, left); else messages.delete(id);
-            if (mine !== view) return;
+            if (mine !== view) { if (named.length && writing && writing.id === id) writing.box.value = left; return; }
             box.value = left;
             box.disabled = false;
             const node = add(turn);

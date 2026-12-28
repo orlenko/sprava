@@ -123,7 +123,7 @@ answered by the door itself.
   fixed line.
 
 - **A file is sent in parts.** A file may be 512 MB and a request at most 5 MiB, and a phone's connection drops, so
-  a page asks `upload_start` (the binder, the name, the size), sends the bytes in parts of 64 KiB to 4 MiB to
+  a page asks `upload_start` (an id of its own for the file, the binder, the name, the size), sends the bytes in parts of 64 KiB to 4 MiB to
   `/api/part`, and asks `upload_finish`. Every step may be sent again when its answer was lost: a part already here is
   not added twice, and the last step is done once. A name that is a key file's, a size over the limit and a full disk
   are refused before any of it is sent. The parts are kept in `remote/uploads/` in the support folder until the file

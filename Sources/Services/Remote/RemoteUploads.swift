@@ -64,9 +64,11 @@ public final class RemoteUploads: @unchecked Sendable {
 
     static func answer(_ fields: [(String, JSONValue)]) -> String { JSONWriter.compact(.obj([("ok", .bool(true))] + fields)) }
 
-    /// The first step: which binder, the file's name and its size. What the runtime would refuse at the end for the
+    /// The first step: the page's own id for the file, which binder, the file's name and its size. Asked again with
+    /// the same id, it is the same file. What the runtime would refuse at the end for the
     /// name or the size is refused here, before any of it is sent.
-    func start(binder: String, name: String, size: Int, now: Date) -> String {
+    func start(_ id: String, binder: String, name: String, size: Int, now: Date) -> String {
+        guard let given = UUID(uuidString: id), given.uuidString.lowercased() == id else { return Self.unknown }
         guard let target = RemoteReads.folder(of: binder, support: support) else { return RemoteCommands.unknownBinder }
         guard !name.isEmpty, name.utf8.count <= 1_024 else { return Self.badName }
         guard !DocumentPaths.isKeyFile(name), !DocumentPaths.isKeyFile(DocumentPaths.safeName(name)) else {
@@ -79,9 +81,12 @@ public final class RemoteUploads: @unchecked Sendable {
                 unlink(upload.url.path)
                 uploads[id] = nil
             }
+            if let known = uploads[id] {
+                return known.binder == binder && known.name == name && known.size == size ? Self.answer([]) : Self.unknown
+            }
             let open = uploads.values.filter { $0.finishing == nil }
             guard open.count < Self.maximumOpen else { return Self.busy }
-            let id = UUID().uuidString.lowercased(), url = folder.appendingPathComponent(id + ".part")
+            let url = folder.appendingPathComponent(id + ".part")
             do { try AtomicFile.makePrivateFolder(folder) } catch { return Self.notKept }
             // Beside this file, what the others still have to bring.
             let coming = Int64(size) + open.reduce(0) { $0 + Int64($1.size - $1.received) }
@@ -91,7 +96,7 @@ public final class RemoteUploads: @unchecked Sendable {
             guard fd >= 0 else { return Self.notKept }
             close(fd)
             uploads[id] = Upload(binder: binder, name: name, size: size, url: url, used: now)
-            return Self.answer([("upload", .str(id))])
+            return Self.answer([])
         }
     }
 

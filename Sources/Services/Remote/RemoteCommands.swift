@@ -100,12 +100,12 @@ public struct RemoteCommands: Sendable {
     }
 
     private func upload(_ command: String, _ request: JSONObject) async -> String {
+        guard case .string(let id)? = request["upload"] else { return RemoteUploads.unknown }
         if command == "upload_start" {
             guard case .string(let binder)? = request["binder"] else { return Self.unknownBinder }
             guard case .string(let name)? = request["name"], let size = request["size"]?.numberValue?.safeInteger else { return RemoteUploads.badName }
-            return uploads.start(binder: binder, name: name, size: Int(size), now: now())
+            return uploads.start(id, binder: binder, name: name, size: Int(size), now: now())
         }
-        guard case .string(let id)? = request["upload"] else { return RemoteUploads.unknown }
         return command == "upload_finish" ? await uploads.finish(id, now: now()) : uploads.cancel(id)
     }
 }

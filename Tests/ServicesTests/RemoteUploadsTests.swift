@@ -43,10 +43,14 @@ import Testing
         }
     }
 
+    var fresh: String { UUID().uuidString.lowercased() }
+
     func read(_ answer: String) throws -> JSONObject { try #require(try JSONParser.parse(answer).value.objectValue) }
 
     func started(_ uploads: RemoteUploads, _ name: String, _ size: Int, now: Date? = nil) throws -> String {
-        try #require(try read(uploads.start(binder: "b1", name: name, size: size, now: now ?? self.now))["upload"]?.stringValue)
+        let id = UUID().uuidString.lowercased()
+        #expect(try read(uploads.start(id, binder: "b1", name: name, size: size, now: now ?? self.now))["ok"] == .bool(true))
+        return id
     }
 
     @Test func aFileSentInPartsArrivesWholeInTheBindersIntake() async throws {
@@ -68,6 +72,10 @@ import Testing
         let uploads = uploads()
         let id = try started(uploads, "photo.jpg", 6)
         _ = uploads.part(id, offset: 0, data: Data("abc".utf8), now: now)
+        // The first step again is the same file, with what is here of it; the same id for another file is not.
+        #expect(try read(uploads.start(id, binder: "b1", name: "photo.jpg", size: 6, now: now))["ok"] == .bool(true))
+        #expect(uploads.start(id, binder: "b1", name: "other.jpg", size: 6, now: now) == RemoteUploads.unknown)
+        #expect(keptNames == [id + ".part"])
         // The same part again, a part that begins inside what is here, and one that would leave a gap.
         #expect(try read(uploads.part(id, offset: 0, data: Data("abc".utf8), now: now))["received"] == .int(3))
         #expect(try read(uploads.part(id, offset: 1, data: Data("zzz".utf8), now: now))["received"] == .int(3))
@@ -101,15 +109,18 @@ import Testing
 
     @Test func whatCannotBeTakenIsRefusedBeforeItIsSent() throws {
         let uploads = uploads()
-        #expect(uploads.start(binder: "b9", name: "a.txt", size: 1, now: now) == RemoteCommands.unknownBinder)
-        #expect(uploads.start(binder: folder.path, name: "a.txt", size: 1, now: now) == RemoteCommands.unknownBinder)
+        #expect(uploads.start(fresh, binder: "b9", name: "a.txt", size: 1, now: now) == RemoteCommands.unknownBinder)
+        #expect(uploads.start(fresh, binder: folder.path, name: "a.txt", size: 1, now: now) == RemoteCommands.unknownBinder)
         for name in ["", String(repeating: "n", count: 1_025)] {
-            #expect(uploads.start(binder: "b1", name: name, size: 1, now: now) == RemoteUploads.badName)
+            #expect(uploads.start(fresh, binder: "b1", name: name, size: 1, now: now) == RemoteUploads.badName)
         }
-        #expect(uploads.start(binder: "b1", name: "a.txt", size: -1, now: now) == RemoteUploads.badName)
-        #expect(uploads.start(binder: "b1", name: "server.pem", size: 1, now: now).contains("key or credential"))
-        #expect(uploads.start(binder: "b1", name: "film.mov", size: IntakeDrop.fileLimit + 1, now: now).contains("larger than 512 MB"))
-        #expect(self.uploads(free: IntakeDrop.reserve + 9).start(binder: "b1", name: "a.txt", size: 10, now: now) == RemoteUploads.noSpace)
+        for id in ["", "../devices", UUID().uuidString.uppercased()] {
+            #expect(uploads.start(id, binder: "b1", name: "a.txt", size: 1, now: now) == RemoteUploads.unknown)
+        }
+        #expect(uploads.start(fresh, binder: "b1", name: "a.txt", size: -1, now: now) == RemoteUploads.badName)
+        #expect(uploads.start(fresh, binder: "b1", name: "server.pem", size: 1, now: now).contains("key or credential"))
+        #expect(uploads.start(fresh, binder: "b1", name: "film.mov", size: IntakeDrop.fileLimit + 1, now: now).contains("larger than 512 MB"))
+        #expect(self.uploads(free: IntakeDrop.reserve + 9).start(fresh, binder: "b1", name: "a.txt", size: 10, now: now) == RemoteUploads.noSpace)
         #expect(keptNames.isEmpty)
     }
 
@@ -117,7 +128,7 @@ import Testing
         let uploads = uploads()
         var ids: [String] = []
         for n in 0..<RemoteUploads.maximumOpen { ids.append(try started(uploads, "\(n).txt", 1)) }
-        #expect(uploads.start(binder: "b1", name: "one more.txt", size: 1, now: now) == RemoteUploads.busy)
+        #expect(uploads.start(fresh, binder: "b1", name: "one more.txt", size: 1, now: now) == RemoteUploads.busy)
         _ = uploads.cancel(ids[0])
         _ = try started(uploads, "one more.txt", 1)
         #expect(keptNames.count == RemoteUploads.maximumOpen)

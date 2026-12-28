@@ -49,9 +49,10 @@ import Testing
 
         #expect(try value("withMentions('', ['intake/a b.pdf'])") == "\"intake/a b.pdf\"\n")
         #expect(try value("withMentions('What is this?', ['intake/a', 'intake/b'])") == "What is this?\n\"intake/a\"\n\"intake/b\"\n")
-        // A file named while a message is on its way stays in the box for the next one.
-        #expect(try value("afterSending('Hello', 'Hello')") == "")
-        #expect(try value("afterSending(withMentions('Hello', ['intake/a']), 'Hello')") == "\"intake/a\"\n")
+        // A file named while a message is on its way is for the next one, and what the person wrote since stays whole.
+        #expect(try value("afterSending('Hello', 'Hello', [])") == "" && value("afterSending('Hello again', 'Hello', [])") == "Hello again")
+        #expect(try value("afterSending('Hello', 'Hello', ['intake/a'])") == "\"intake/a\"\n")
+        #expect(try value("afterSending('Hello again', 'Hello', ['intake/a'])") == "Hello again\n\"intake/a\"\n")
 
         // Parts grow on a fast connection and shrink on a slow one, within the door's limit on a request.
         #expect(try value("nextPart(524288, 100)") == "1048576" && value("nextPart(524288, 3000)") == "524288")
