@@ -77,6 +77,19 @@ struct HealthSummary: Equatable {
     }
 }
 
+/// One thing that makes the status line say "Needs a look": what it is, and what to do about it when there is more to say.
+struct HealthLook: Equatable {
+    let text: String
+    var next: String?
+}
+
+extension Doctor.Finding {
+    /// Whether the finding changes the status line. The app reads the checks without the hub folder or lifeproj's
+    /// registry, so the two that say those checks could not run would be there for everyone with an adopted binder,
+    /// and are left to the Checks on the Health page (#573).
+    var needsLook: Bool { level == .fix && (binder != nil || !unavailableCheck) }
+}
+
 extension HealthModel {
     /// One binder's backup, for its dot on the Health page and for the status line, so the two always agree: amber after
     /// 48 hours, red after 7 days (architecture 3.4). A binder not backed up yet has no age: a backup newly set up is not a
@@ -111,12 +124,37 @@ extension HealthModel {
         let grades = backups.map(grade)
         facts.backupVeryOld = !facts.backupFailed && !facts.backupStateUnreadable && grades.contains(.red)
         facts.backupOld = grades.contains(.amber)
-        // A finding about a binder or the whole Mac. The app reads the checks without the hub folder or lifeproj's
-        // registry, so the two that say those checks could not run would be there for everyone with an adopted binder
-        // and are left to the Health page (#573).
-        facts.otherFindings = findings.contains { $0.level == .fix && ($0.binder != nil || !$0.unavailableCheck) } || deviceIDError != nil
+        facts.otherFindings = findings.contains(where: \.needsLook) || deviceIDError != nil
             || watcherRepairFailure != nil || staleRuntimeBuild != nil
         return facts
+    }
+
+    /// Everything that makes the line say "Needs a look", for the top of the Health page: whatever `summaryFacts` counts
+    /// towards those words has its own entry here. `location` is apart for the tests, which run outside an app bundle.
+    func looks(location: String?) -> [HealthLook] {
+        var looks: [HealthLook] = []
+        if let location, notice?.title != location { looks.append(HealthLook(text: location)) }
+        looks += [staleRuntimeBuild, watcherRepairFailure].compactMap { $0 }.map { HealthLook(text: $0) }
+        if case .success(let beat) = heartbeat {
+            let started = ISOTime.date(beat.started_at) ?? now
+            let wake = [lastWake, ISOTime.date(beat.last_wake_at)].compactMap { $0 }.max()
+            for key in beat.jobs.keys.sorted() {
+                guard let job = beat.jobs[key], HealthGrade.job(job, key: key, startedAt: started, lastWake: wake, now: now) == .amber else { continue }
+                let words = JobWords.of(job, key: key, grade: .amber, now: now)
+                looks.append(HealthLook(text: words.name + ": " + words.lastRan, next: words.problem))
+            }
+        }
+        if summaryFacts.alertsOff {
+            looks.append(HealthLook(text: "Notifications are off for Sprava, so its reminders may not reach you.",
+                                    next: "Turn them on in System Settings › Notifications › Sprava."))
+        }
+        for line in backups where grade(line) == .amber {
+            looks.append(HealthLook(text: "\(line.name): " + (line.at.map { "backed up \($0.formatted(.relative(presentation: .named)))" } ?? "not backed up yet"),
+                                    next: "If this stays, see Backup below."))
+        }
+        if let error = deviceIDError { looks.append(HealthLook(text: "This Mac's device id cannot be read: \(error)")) }
+        looks += findings.filter(\.needsLook).map { HealthLook(text: $0.sentence, next: $0.next) }
+        return looks
     }
 
     var summary: HealthSummary { .of(summaryFacts) }

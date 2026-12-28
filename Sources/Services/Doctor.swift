@@ -77,8 +77,9 @@ public enum Doctor {
                                    next: "Remove one of them from the Shelf if it was added there by hand (right-click it in the sidebar); there is no way to rename a binder in Sprava yet."))
             }
             switch ManualAddendum.isPresent(in: row.folder) {
-            case false?: out.append(Finding(level: .fix, binder: name, text: "the manual for coding agents lacks Sprava's addendum",
-                next: "Copy the addendum from the binder's Settings and paste it into its CLAUDE.md or AGENTS.md."))
+            // Matters only to an agent the person starts in the folder by hand, so it is never a fault of the binder's.
+            case false?: out.append(Finding(level: .note, binder: name, text: "the manual for coding agents lacks Sprava's addendum",
+                next: "Only if you run a coding agent in the binder's folder yourself: copy the addendum from the binder's Settings into its CLAUDE.md or AGENTS.md."))
             case nil: out.append(Finding(level: .note, binder: name, text: "no CLAUDE.md or AGENTS.md",
                 next: "Only if a coding agent works in the binder's folder: copy the addendum from the binder's Settings into one."))
             default: break
