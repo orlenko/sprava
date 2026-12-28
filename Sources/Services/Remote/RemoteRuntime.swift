@@ -38,6 +38,7 @@ public final class RemoteRuntime: @unchecked Sendable {
     private let devices: RemoteDevices
     private let pages: [String: RemoteDoor.Page]
     private let commands: RemoteCommands
+    private let uploads: RemoteUploads
     private let refusals: RemoteRefusals
     private let log: @Sendable (String) -> Void
     /// How long after the port could not be taken it is tried again.
@@ -49,14 +50,15 @@ public final class RemoteRuntime: @unchecked Sendable {
     private var retrying = false, stopped = false
 
     /// `route` is the runtime's routing of one app request, without a log line of its own: a remote request is
-    /// logged here, by a name from the list (`RemoteCommands.logName`).
+    /// logged here, by a name from the list (`RemoteCommands.logName`). `importFile` is the runtime's way in for a file.
     public init(support: URL, pages: [String: RemoteDoor.Page], retryEvery: TimeInterval = 15, log: @escaping @Sendable (String) -> Void,
-                route: @escaping @Sendable (String) async -> String) {
+                importFile: @escaping RemoteUploads.Import, route: @escaping @Sendable (String) async -> String) {
         self.retryEvery = retryEvery
         url = support.appendingPathComponent("remote/settings.json")
         devices = RemoteDevices(support: support)
         self.pages = pages
-        commands = RemoteCommands(support: support, route: route)
+        uploads = RemoteUploads(support: support, importFile: importFile)
+        commands = RemoteCommands(support: support, uploads: uploads, route: route)
         refusals = RemoteRefusals(log: log)
         self.log = log
     }
@@ -67,6 +69,7 @@ public final class RemoteRuntime: @unchecked Sendable {
 
     /// At the runtime's start: listens when the person had remote access on.
     public func start() {
+        uploads.removeLeftovers()
         lock.withLock {
             stopped = false
             guard let settings = try? settings() else { problem = Self.unreadable; log("remote failed reason=settings"); return }
@@ -117,8 +120,13 @@ public final class RemoteRuntime: @unchecked Sendable {
             log("remote failed reason=names")
             return
         }
-        let commands = commands, log = log, refusals = refusals
-        let door = RemoteDoor(gate: gate, devices: devices, pages: pages, refusals: refusals) { request, _ in
+        let commands = commands, uploads = uploads, log = log, refusals = refusals
+        let door = RemoteDoor(gate: gate, devices: devices, pages: pages, refusals: refusals, part: { id, offset, data in
+            // A large file comes in hundreds of parts: only one that was not taken is worth a line.
+            let answer = uploads.part(id, offset: offset, data: data)
+            if (try? JSONParser.parse(answer).value["ok"]) != .bool(true) { log("job=remote_request command=upload_part ok=false") }
+            return answer
+        }) { request, _ in
             let started = ContinuousClock.now
             let answer = await commands.ask(request)
             let ok = (try? JSONParser.parse(answer).value["ok"]) == .bool(true)

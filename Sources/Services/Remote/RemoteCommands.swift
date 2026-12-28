@@ -24,6 +24,8 @@ public struct RemoteCommands: Sendable {
     /// can (docs/remote.md section 3), so it can let in another of theirs: the laptop at work, from the phone, with
     /// nobody at the Mac.
     public static let newDevice = "new_device"
+    /// A file for a binder's `intake/`, as `RemoteUploads` takes it; its parts have a path of their own at the door.
+    public static let uploadCommands: Set<String> = ["upload_start", "upload_finish", "upload_cancel"]
     /// What `apply` may carry from a page: a to-do's changes. A binder's settings, what it discloses and its
     /// documents are not changed from a page in this step.
     public static let todoOps: Set<String> = ["add_item", "edit_item", "update_item", "set_status", "complete", "drop", "reopen"]
@@ -31,17 +33,18 @@ public struct RemoteCommands: Sendable {
     /// The name to log for a request: one from the lists above, or `other`. Never text a page sent.
     public static func logName(_ request: JSONObject) -> String {
         guard case .string(let command)? = request["command"],
-              forwarded.contains(command) || reads.contains(command) || command == newDevice else { return "other" }
+              forwarded.contains(command) || reads.contains(command) || uploadCommands.contains(command) || command == newDevice else { return "other" }
         return command
     }
 
     let support: URL
     /// The runtime's routing of one app request: the request's text in, the answer's text out.
     let route: @Sendable (String) async -> String
+    let uploads: RemoteUploads
     let now: @Sendable () -> Date
 
-    public init(support: URL, now: @escaping @Sendable () -> Date = { Date() }, route: @escaping @Sendable (String) async -> String) {
-        self.support = support; self.route = route; self.now = now
+    public init(support: URL, uploads: RemoteUploads, now: @escaping @Sendable () -> Date = { Date() }, route: @escaping @Sendable (String) async -> String) {
+        self.support = support; self.uploads = uploads; self.route = route; self.now = now
     }
 
     static func refusal(_ line: String) -> String { JSONWriter.compact(.obj([("ok", .bool(false)), ("error", .str(line))])) }
@@ -73,6 +76,7 @@ public struct RemoteCommands: Sendable {
             return JSONWriter.compact(.obj([("ok", .bool(true)), ("code", .str(RemoteDevices.shown(key))),
                                             ("expires", .str(ISOTime.string(now().addingTimeInterval(RemoteDevices.keyLife))))]))
         }
+        if Self.uploadCommands.contains(command) { return await upload(command, request) }
         guard Self.forwarded.contains(command) || Self.reads.contains(command) else { return Self.unknownCommand }
         guard case .string(let id)? = request["binder"] else { return Self.unknownBinder }
         switch command {
@@ -93,5 +97,15 @@ public struct RemoteCommands: Sendable {
         // Said here, never by a page: the runtime tells a page's poll from the app's (`chat_poll`, the browser tools).
         passed.set("remote", .bool(true))
         return await route(JSONWriter.compact(.object(passed)))
+    }
+
+    private func upload(_ command: String, _ request: JSONObject) async -> String {
+        guard case .string(let id)? = request["upload"] else { return RemoteUploads.unknown }
+        if command == "upload_start" {
+            guard case .string(let binder)? = request["binder"] else { return Self.unknownBinder }
+            guard case .string(let name)? = request["name"], let size = request["size"]?.numberValue?.safeInteger else { return RemoteUploads.badName }
+            return uploads.start(id, binder: binder, name: name, size: Int(size), now: now())
+        }
+        return command == "upload_finish" ? await uploads.finish(id, now: now()) : uploads.cancel(id)
     }
 }

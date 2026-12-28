@@ -125,16 +125,30 @@ final class XPCService: NSObject, NSXPCListenerDelegate, SpravaRuntimeXPC, @unch
 
     /// A dropped file (conversation.md 5.1): copied on the command queue, so it is serialized with every binder change.
     func importFile(_ request: String, file: FileHandle, reply: @escaping (String) -> Void) {
-        let commands = self.commands, log = self.log, support = commands.support
         nonisolated(unsafe) let reply = reply
+        importFile(request, file: file, logged: true) { reply($0) }
+    }
+
+    /// The same for a file a remote page sent, once it is here whole. The door logs its own requests.
+    func importFile(_ request: String, file: FileHandle) async -> String {
+        await withCheckedContinuation { continuation in
+            importFile(request, file: file, logged: false) { continuation.resume(returning: $0) }
+        }
+    }
+
+    private func importFile(_ request: String, file: FileHandle, logged: Bool, done: @escaping (String) -> Void) {
+        let commands = self.commands, log = self.log, support = commands.support
+        nonisolated(unsafe) let done = done
         queue.async {
             let started = ContinuousClock.now
             let answer = commands.dropIntake(request, file: file, listed: { try ListedBinder.accepts($0, support: support) })
             try? file.close()
-            let ok = (try? JSONParser.parse(answer).value["ok"]) == .bool(true)
-            let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
-            log("job=app_request command=intake_drop ok=\(ok) ms=\(ms)")
-            reply(answer)
+            if logged {
+                let ok = (try? JSONParser.parse(answer).value["ok"]) == .bool(true)
+                let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
+                log("job=app_request command=intake_drop ok=\(ok) ms=\(ms)")
+            }
+            done(answer)
         }
     }
 }

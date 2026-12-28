@@ -18,7 +18,7 @@ import Testing
         // What the Mac sends is put into the page as text, never as markup.
         for word in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("] { #expect(!script.contains(word), "\(word)") }
         // Everything is asked of this door, by `fetch`, and a binder is named by its id.
-        #expect(script.contains("'/api/ask'") && script.contains("'/api/sign-in'") && !script.contains("XMLHttpRequest"))
+        #expect(script.contains("'/api/ask'") && script.contains("'/api/sign-in'") && script.contains("'\(RemoteDoor.partPath)'") && !script.contains("XMLHttpRequest"))
     }
 
     /// The page's script, as far as it runs without a browser: the functions that stand before the rest.
@@ -28,6 +28,37 @@ import Testing
         context.exceptionHandler = { _, _ in }
         context.evaluateScript(script)
         return context
+    }
+
+    /// Files for a binder: what a paste is for, how a drop is reported, and a file named in a message.
+    @Test func filesForABinderAreToldFromTextAndReportedAsTheAppDoes() throws {
+        let context = try script()
+        func value(_ call: String) throws -> String { try #require(context.evaluateScript("String(\(call))")?.toString()) }
+        // Files, a screenshot, and a picture copied from a page are for the binder even while the person writes.
+        #expect(try value("pasteKind(2, false, false, true)") == "files" && value("pasteKind(1, true, false, true)") == "files")
+        // An office app adds a picture of the text it copies: that is text, and the message's own while writing.
+        #expect(try value("pasteKind(1, true, true, true)") == "none" && value("pasteKind(1, true, true, false)") == "text")
+        #expect(try value("pasteKind(1, false, true, true)") == "files")
+        // Plain text pasted outside a field may be a password: it is left alone.
+        #expect(try value("pasteKind(0, true, false, false)") == "none")
+
+        #expect(try value("addedReport(['a.pdf'], [])") == "Added to intake: a.pdf. Each becomes a card to file within a minute.")
+        #expect(try value("addedReport([], [['server.pem', 'a key'], ['b', 'It is full.']])") == "Not added: server.pem, a key.\nNot added: b, It is full.")
+        #expect(try value("addedReport(Array(7).fill('x'), Array(7).fill(['y', 'z']))").contains("and 2 more. Each"))
+        #expect(try value("addedReport([], Array(7).fill(['y', 'z']))").hasSuffix("\n2 more not added."))
+
+        #expect(try value("withMentions('', ['intake/a b.pdf'])") == "\"intake/a b.pdf\"\n")
+        #expect(try value("withMentions('What is this?', ['intake/a', 'intake/b'])") == "What is this?\n\"intake/a\"\n\"intake/b\"\n")
+        // A file named while a message is on its way is for the next one, and what the person wrote since stays whole.
+        #expect(try value("afterSending('Hello', 'Hello', [])") == "" && value("afterSending('Hello again', 'Hello', [])") == "Hello again")
+        #expect(try value("afterSending('Hello', 'Hello', ['intake/a'])") == "\"intake/a\"\n")
+        #expect(try value("afterSending('Hello again', 'Hello', ['intake/a'])") == "Hello again\n\"intake/a\"\n")
+
+        // Parts grow on a fast connection and shrink on a slow one, within the door's limit on a request.
+        #expect(try value("nextPart(524288, 100)") == "1048576" && value("nextPart(524288, 3000)") == "524288")
+        #expect(try value("nextPart(524288, 9000)") == "262144" && value("nextPart(65536, Infinity)") == "65536")
+        let largest = try #require(Int(try value("nextPart(1e9, 0)")))
+        #expect(largest <= RemoteHTTP.maximumBody)
     }
 
     /// The page of every binder's to-dos filters as the app's To-dos page does.

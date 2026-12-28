@@ -122,6 +122,14 @@ button.group .count { font-weight: 400; }
 .toast .flash { margin: 0; border: 1px solid var(--line); }
 .flash { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 0; padding: 4px 6px 4px 12px;
     background: var(--said); border-radius: 10px; font-size: 15px; }
+.flash .lines { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.bar .top h2 { flex: 1; min-width: 0; }
+button.add-files { flex: none; }
+.dropping {
+    position: fixed; inset: 6px; z-index: 5; pointer-events: none; border: 2px solid var(--accent); border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+}
+.dropping span { background: var(--surface); border: 1px solid var(--accent); border-radius: 999px; padding: 8px 16px; }
 .turn { margin: 16px 0; }
 .said { background: var(--said); border-radius: 14px 14px 4px 14px; padding: 9px 13px; margin-left: 40px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply { padding: 10px 2px 0; overflow-wrap: anywhere; }
