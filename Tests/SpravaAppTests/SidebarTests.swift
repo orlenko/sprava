@@ -1,4 +1,5 @@
 import BinderFormat
+import BinderStore
 import Foundation
 @testable import Services
 import Shelf
@@ -107,6 +108,44 @@ import Testing
         checks.findings.append(.init(level: .fix, binder: nil, text: "the Shelf cannot be read; binder and hub privacy checks are unavailable",
                                      next: Doctor.noFix))
         #expect(word(try await model(checks)) == "Needs a look")
+    }
+
+    /// The line never says "Needs a look" without the Health page saying at its top what needs it, and the other way round.
+    @Test func whateverAsksForALookIsNamedAtTheTopOfHealth() async throws {
+        func agrees(_ model: HealthModel, _ words: String?, line: Int = #line) {
+            let looks = model.looks(location: nil)
+            #expect((word(model) == "Needs a look") == !looks.isEmpty, "line \(line)")
+            if let words { #expect(looks.contains { ($0.text + " " + ($0.next ?? "")).contains(words) }, "line \(line): \(looks)") }
+            else { #expect(looks.isEmpty, "line \(line)") }
+        }
+        // A binder whose manual has no addendum, on a Mac with no hub folder: nothing to look at.
+        let folder = try makeTeka(fixture: "sprava-v0")
+        try TekaStore(folder: folder).adopt(survey: JSONObject(), owner: JSONObject([(key: "device", value: .str("dev"))]), now: Date())
+        try Data("# Invented manual\n".utf8).write(to: folder.appendingPathComponent("AGENTS.md"))
+        let row = ShelfRow(folder: folder, source: .picked, archived: false, teka: Teka.read(folder))
+        var checks = HealthSnapshot.Checks()
+        checks.findings = Doctor.run(rows: [row], deviceID: "dev", registry: nil, support: try temporaryFolder())
+        #expect(checks.findings.contains { $0.text.contains("addendum") } && checks.findings.contains(where: \.unavailableCheck))
+        agrees(try await model(checks), nil)
+
+        checks.findings.append(.init(level: .fix, binder: "Garden shed", text: "invented fault", next: Doctor.noFix))
+        agrees(try await model(checks), "Garden shed: Invented fault")
+        #expect(try await model(checks).looks(location: "Invented place").count == 2)
+        let old = try await model({ var c = HealthSnapshot.Checks(); c.backupConfigured = true
+            c.backups = [.init(name: "Garden shed", at: Date().addingTimeInterval(-3 * 86_400), error: nil)]; return c }())
+        agrees(old, "Garden shed: backed up")
+        agrees(try await model({ var c = HealthSnapshot.Checks(); c.deviceIDError = "invented"; return c }()), "device id")
+        let failing = Heartbeat.Job(last_start: ISOTime.string(Date()), last_success: ISOTime.string(Date()), last_outcome: "error",
+                                    consecutive_failures: 1, expected_cadence_s: 60)
+        agrees(try await model(jobs: ["hub": failing]), "Sharing binders with the hub")
+        let quiet = try await model()
+        quiet.appNotificationsAllowed = false
+        agrees(quiet, "Notifications are off")
+        quiet.appNotificationsAllowed = nil
+        quiet.watcherRepairFailure = "Invented repair failure"
+        agrees(quiet, "Invented repair failure")
+        // The words are said for exactly these; a new one here needs its line on the page.
+        #expect(Mirror(reflecting: Facts()).children.count == 14)
     }
 
     @Test func aFailedRestartIsNotRunningEvenWithTheOldProcessBeating() async throws {

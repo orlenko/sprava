@@ -236,6 +236,18 @@ struct HealthView: View {
                     })
                     .listRowSeparator(.hidden)
                 }
+                let looks = model.starting ? [] : model.looks(location: model.locationProblem)
+                if !looks.isEmpty {
+                    Section("Needs a look") {
+                        ForEach(HealthLine.rows("look", looks)) { line in
+                            HStack(alignment: .top) {
+                                Image(systemName: "exclamationmark.circle").foregroundStyle(Self.needsYou)
+                                Self.finding(line.value.text, line.value.next)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
                 Section("Sprava's background part") { runtimeLines }
                 if case .success(let beat) = model.heartbeat {
                     Section("Background jobs") {
@@ -267,17 +279,13 @@ struct HealthView: View {
                     }
                 }
                 Section("Checks") {
-                    if let error = model.deviceIDError { Text("This Mac's device id cannot be read: \(error)").foregroundStyle(Self.broken) }
-                    else if model.findings.isEmpty { Text("Nothing to fix.").foregroundStyle(.secondary) }
-                    ForEach(HealthLine.rows("doctor", model.findings)) { line in
-                        let f = line.value
+                    // What needs fixing is at the top of the page; these are only for information.
+                    let notes = model.findings.filter { !$0.needsLook }
+                    if notes.isEmpty { Text(looks.isEmpty ? "Nothing to fix." : "Nothing else to report.").foregroundStyle(.secondary) }
+                    ForEach(HealthLine.rows("doctor", notes)) { line in
                         HStack(alignment: .top) {
-                            Text(f.level == .fix ? "Fix" : "Note").font(.caption.bold())
-                                .foregroundStyle(f.level == .fix ? Self.needsYou : .secondary).frame(width: 34, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.sentence)
-                                Text(f.next).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
+                            Text("Note").font(.caption.bold()).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
+                            Self.finding(line.value.sentence, line.value.next)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -290,6 +298,13 @@ struct HealthView: View {
         }
         // The Shelf re-reads health every ten seconds whichever page is open; opening the page reads it at once.
         .onAppear { model.refresh() }
+    }
+
+    static func finding(_ text: String, _ next: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            if let next { Text(next).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
     }
 
     var supportText: String {
@@ -322,12 +337,9 @@ struct HealthView: View {
             Spacer()
             buttons(grade)
         }
-        if let stale = model.staleRuntimeBuild { Text(stale).foregroundStyle(Self.needsYou) }
-        if let failure = model.watcherRepairFailure { Text(failure).foregroundStyle(Self.needsYou) }
         if let failure = model.startFailure, failure != model.locationProblem, model.notice?.title != failure {
             Text(failure).foregroundStyle(Self.needsYou)
         }
-        if let problem = model.locationProblem, model.notice?.title != problem { Text(problem).foregroundStyle(Self.needsYou) }
     }
 
     func statusText(_ grade: HealthGrade) -> String {

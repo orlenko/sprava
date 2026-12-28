@@ -227,6 +227,12 @@ import Testing
                                   next: "Copy the addendum from the binder's Settings and paste it into its CLAUDE.md or AGENTS.md.")]
         trouble.supportOpen = true
         try await render(trouble, "trouble")
+
+        let look = try await Self.model(Self.beat())
+        look.findings = [.init(level: .fix, binder: "Boat", text: "the history cannot be read; undo is limited until it is repaired", next: Doctor.noFix),
+                         .init(level: .note, binder: "Garden", text: "the manual for coding agents lacks Sprava's addendum",
+                               next: "Only if you run a coding agent in the binder's folder yourself: copy the addendum from the binder's Settings into its CLAUDE.md or AGENTS.md.")]
+        try await render(look, "look")
     }
 
     func render(_ model: HealthModel, _ name: String) async throws {
