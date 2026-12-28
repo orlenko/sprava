@@ -28,7 +28,10 @@ import Testing
         let gate = try #require(RemoteGate(authority: "mac.invented.example", login: "person@invented.example"))
         let pages = ["/index.html": RemoteDoor.Page(type: "text/html; charset=utf-8", body: Data("<p>invented page</p>".utf8)),
                      "/app.js": RemoteDoor.Page(type: "text/javascript", body: Data("// invented".utf8))]
-        let door = RemoteDoor(gate: gate, devices: devices, pages: pages, refusals: RemoteRefusals(log: { record.log($0) })) { request, device in
+        let door = RemoteDoor(gate: gate, devices: devices, pages: pages, refusals: RemoteRefusals(log: { record.log($0) }), part: { id, offset, data in
+            record.ask("part \(id) at \(offset): \(data.count)")
+            return #"{"ok":true}"#
+        }) { request, device in
             record.ask("\(request["command"]?.stringValue ?? "?") from \(device.name)")
             return #"{"ok":true}"#
         }
@@ -109,6 +112,27 @@ import Testing
         #expect(s.record.questions.isEmpty)
         #expect(s.record.logged == refused.map { "remote refused reason=\($0.2)" })
         #expect(await s.door.answer(request("POST", "/api/other", cookie: cookie, body: body), now: now) == .refusal(404))
+    }
+
+    /// A file's part is the one body that is not JSON, and passes the same checks.
+    @Test func aPartOfAFileIsTakenOnlyFromASignedInDevicesPage() async throws {
+        let s = try setup()
+        let cookie = try await signIn(s)
+        func part(origin: String? = "https://mac.invented.example", cookie: String?, type: String? = "application/octet-stream",
+                  upload: String? = "u1", offset: String? = "1024") -> RemoteRequest {
+            var one = request("POST", RemoteDoor.partPath, origin: origin, cookie: cookie, type: type, body: "\u{0}bytes, not JSON")
+            one.headers[RemoteDoor.uploadHeader] = upload; one.headers[RemoteDoor.offsetHeader] = offset
+            return one
+        }
+        #expect(await s.door.answer(part(cookie: cookie), now: now).status == 200)
+        #expect(s.record.questions == ["part u1 at 1024: 16"])
+        #expect(await s.door.answer(part(cookie: nil), now: now).status == 403)
+        #expect(await s.door.answer(part(origin: "https://other.invented.example", cookie: cookie), now: now).status == 403)
+        #expect(await s.door.answer(part(origin: nil, cookie: cookie), now: now).status == 403)
+        #expect(await s.door.answer(part(cookie: cookie, type: "application/json"), now: now).status == 400)
+        #expect(await s.door.answer(part(cookie: cookie, upload: nil), now: now).status == 400)
+        for bad in [nil, "", "-1", "1e3", "99999999999"] { #expect(await s.door.answer(part(cookie: cookie, offset: bad), now: now).status == 400) }
+        #expect(s.record.questions.count == 1)
     }
 
     @Test func aKeySignsInOnlyThroughTheDoorsOwnPage() async throws {

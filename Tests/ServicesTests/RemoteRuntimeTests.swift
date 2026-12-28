@@ -28,7 +28,7 @@ import Testing
     var runtime: RemoteRuntime {
         let record = record
         let pages = ["/index.html": RemoteDoor.Page(type: "text/html; charset=utf-8", body: Data("<p>invented page</p>".utf8))]
-        return RemoteRuntime(support: support, pages: pages, retryEvery: 0.05, log: { record.log($0) }) { text in
+        return RemoteRuntime(support: support, pages: pages, retryEvery: 0.05, log: { record.log($0) }, importFile: { _, _ in #"{"ok":false}"# }) { text in
             record.route(text)
             return #"{"ok":true,"from":"the runtime"}"#
         }

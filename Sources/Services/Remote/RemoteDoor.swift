@@ -51,7 +51,12 @@ public struct RemoteDoor: Sendable {
     /// Answers one request of a device that is let in: a JSON object in, the text of a JSON answer out.
     public typealias Ask = @Sendable (_ request: JSONObject, _ device: RemoteDevices.Device) async -> String
 
-    public static let signInPath = "/api/sign-in", askPath = "/api/ask"
+    /// Takes one part of a file (`RemoteUploads.part`): which file, where in it the part begins, and its bytes.
+    public typealias Part = @Sendable (_ upload: String, _ offset: Int, _ data: Data) async -> String
+
+    public static let signInPath = "/api/sign-in", askPath = "/api/ask", partPath = "/api/part"
+    /// The headers that name a part, since its body is the file's bytes and nothing else.
+    public static let uploadHeader = "x-sprava-upload", offsetHeader = "x-sprava-offset"
 
     public let gate: RemoteGate
     public let devices: RemoteDevices
@@ -59,9 +64,10 @@ public struct RemoteDoor: Sendable {
     public let pages: [String: Page]
     public let refusals: RemoteRefusals
     public let ask: Ask
+    public let part: Part
 
-    public init(gate: RemoteGate, devices: RemoteDevices, pages: [String: Page], refusals: RemoteRefusals, ask: @escaping Ask) {
-        self.gate = gate; self.devices = devices; self.pages = pages; self.refusals = refusals; self.ask = ask
+    public init(gate: RemoteGate, devices: RemoteDevices, pages: [String: Page], refusals: RemoteRefusals, part: @escaping Part, ask: @escaping Ask) {
+        self.gate = gate; self.devices = devices; self.pages = pages; self.refusals = refusals; self.part = part; self.ask = ask
     }
 
     private func refuse(_ reason: RemoteRefusals.Reason, now: Date) -> RemoteResponse {
@@ -76,8 +82,10 @@ public struct RemoteDoor: Sendable {
             guard let page = pages[request.path == "/" ? "/index.html" : request.path] else { return .refusal(404) }
             return RemoteResponse(status: 200, contentType: page.type, body: page.body)
         }
-        // Check 4, then the body: JSON said to be JSON, which no form on another site can send.
+        // Check 4, then the body: JSON said to be JSON, which no form on another site can send. A part of a file is
+        // the one other body there is.
         guard gate.sameOrigin(request) else { return refuse(.origin, now: now) }
+        if request.path == Self.partPath { return await takePart(request, now: now) }
         guard let type = request.header("content-type")?.lowercased(),
               type == "application/json" || type.hasPrefix("application/json;"),
               let parsed = try? JSONParser.parse(request.body), parsed.safety.isSafe, case .object(let body) = parsed.value else {
@@ -100,5 +108,18 @@ public struct RemoteDoor: Sendable {
         default:
             return .refusal(404)
         }
+    }
+
+    private func takePart(_ request: RemoteRequest, now: Date) async -> RemoteResponse {
+        guard let cookie = RemoteGate.cookie(of: request), devices.device(cookie: cookie, now: now) != nil else {
+            return refuse(.device, now: now)
+        }
+        guard request.header("content-type")?.lowercased() == "application/octet-stream",
+              let id = request.header(Self.uploadHeader), let stated = request.header(Self.offsetHeader),
+              !stated.isEmpty, stated.utf8.count <= 10, stated.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), let offset = Int(stated) else {
+            refusals.record(.request, now: now)
+            return .refusal(400)
+        }
+        return .json(await part(id, offset, request.body))
     }
 }

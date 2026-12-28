@@ -32,7 +32,7 @@ import Testing
 
     var commands: RemoteCommands {
         let routed = routed, noon = noon
-        return RemoteCommands(support: support, now: { noon }) { text in
+        return RemoteCommands(support: support, uploads: RemoteUploads(support: support, importFile: { _, _ in #"{"ok":false}"# }), now: { noon }) { text in
             routed.add(text)
             return #"{"ok":true,"from":"the runtime"}"#
         }

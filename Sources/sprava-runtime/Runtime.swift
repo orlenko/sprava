@@ -116,7 +116,9 @@ final class Runtime: @unchecked Sendable {
             claude?.todoWriter.attach(commands: commands, queue: service.queue)
             // The remote door: off until the person turns it on in Settings, then a listener on the loopback address
             // whose requests take the routing the app's do (docs/remote.md section 2).
-            let remote = RemoteRuntime(support: support, pages: RemotePages.load(), log: { [weak self] line in self?.log(line) }) { [weak service] request in
+            let remote = RemoteRuntime(support: support, pages: RemotePages.load(), log: { [weak self] line in self?.log(line) }, importFile: { [weak service] request, file in
+                await service?.importFile(request, file: file) ?? #"{"ok":false,"error":"Sprava is stopping."}"#
+            }) { [weak service] request in
                 await service?.route(request, logged: false) ?? #"{"ok":false,"error":"Sprava is stopping."}"#
             }
             service.remote = remote

@@ -66,6 +66,49 @@ function placeChoices(contexts, picked) {
     return typeof picked === 'string' && picked && !places.includes(picked) ? places.concat(picked) : places;
 }
 
+// ---- Files for a binder: what is decided without the page ----
+
+// The most files one drop brings, and their size together, as in the app. One file's own limit is the Mac's to say.
+const mostFiles = 200, mostBytes = 2 * 1024 * 1024 * 1024;
+
+// How large the next part of a file is, from how long the last one took: large on a fast connection, small on a
+// slow one, where the door gives a request 30 seconds to arrive.
+function nextPart(bytes, ms) {
+    if (ms < 1500) return Math.min(bytes * 2, 4 * 1024 * 1024);
+    if (ms > 6000) return Math.max(Math.floor(bytes / 2), 64 * 1024);
+    return bytes;
+}
+
+// What a paste is for: 'files' go to the binder, 'text' is kept there as a file, and 'none' is left to the browser.
+// `images`: every file on the clipboard is a picture. `words`: the clipboard also holds formatted text with words
+// in it, of which an office app adds a picture. `editing`: the person is writing, so text is that text's own.
+// Plain text pasted anywhere else is not kept: a password manager's copy looks the same.
+function pasteKind(files, images, words, editing) {
+    if (files > 0 && !(images && words)) return 'files';
+    return words && !editing ? 'text' : 'none';
+}
+
+// What one drop came to, in the app's words.
+function addedReport(added, held) {
+    const lines = [];
+    if (added.length) {
+        lines.push('Added to intake: ' + added.slice(0, 5).join(', ') + (added.length > 5 ? ' and ' + (added.length - 5) + ' more' : '')
+            + '. Each becomes a card to file within a minute.');
+    }
+    for (const [name, reason] of held.slice(0, 5)) lines.push('Not added: ' + name + ', ' + String(reason).replace(/\.$/, '') + '.');
+    if (held.length > 5) lines.push((held.length - 5) + ' more not added.');
+    return lines.join('\n');
+}
+
+// A message with files named in it: one path in quotes on a line, as the app does it.
+function withMentions(text, paths) {
+    const lines = paths.filter((path) => path && !/[\r\n]/.test(path)).map((path) => '"' + path + '"');
+    return lines.length ? text + (text === '' || text.endsWith('\n') ? '' : '\n') + lines.join('\n') + '\n' : text;
+}
+
+// What is left in the message box once a message went: nothing, or what was added to it meanwhile.
+function afterSending(now, sent) { return now.startsWith(sent) ? now.slice(sent.length).replace(/^\n+/, '') : now; }
+
 // ---- Building the page ----
 
 function h(tag, props, ...children) {
@@ -250,12 +293,18 @@ function inline(text) {
     // The page of every binder's to-dos: its filters, the groups shut, and the binder a new to-do goes to.
     const filter = { query: '', high: false, context: '' };
     const shut = new Set();
+    // The files on their way to each binder, and what came of the last ones. It outlives the views: a person may look
+    // at another page while a large file is sent.
+    const adding = new Map();
+    // The message box on the page now, so a file named in the message shows there.
+    let writing = null;
     // The turns whose suggested to-do was added from this page, so its button is not offered twice.
     const addedFrom = new Set();
 
     class SignedOut extends Error {}
     // The request may or may not have reached the Mac.
     class NoAnswer extends Error {}
+    const noAnswer = 'The Mac did not answer. Check that it is awake and that Tailscale is on here.';
 
     function post(path, body) {
         return fetch(path, {
@@ -269,11 +318,19 @@ function inline(text) {
         try {
             response = await post('/api/ask', Object.assign({ command }, fields));
         } catch (error) {
-            throw new NoAnswer('The Mac did not answer. Check that it is awake and that Tailscale is on here.');
+            throw new NoAnswer(noAnswer);
         }
+        return answered(response);
+    }
+
+    async function answered(response) {
         if (response.status === 403) throw new SignedOut();
+        // Too slow to arrive, or the runtime was not there for a moment (`tailscale serve` answers for it then).
+        if ([408, 502, 503, 504].includes(response.status)) throw new NoAnswer(noAnswer);
         if (!response.ok) throw new Error('The Mac refused this request (' + response.status + ').');
-        const answer = await response.json();
+        let answer;
+        // An answer cut off on its way is no answer.
+        try { answer = await response.json(); } catch (error) { throw new NoAnswer(noAnswer); }
         if (answer.ok !== true) throw new Error(typeof answer.error === 'string' ? answer.error : 'The Mac could not do that.');
         return answer;
     }
@@ -400,12 +457,279 @@ function inline(text) {
 
     // ---- One binder: the bar every tab shares ----
 
-    function bar(id, name, tab, cards) {
+    // `writable` is false for a binder that takes no files from here; until that is known, the Mac is asked.
+    function bar(id, name, tab, cards, writable) {
         const link = (key, words) => h('a', { href: '#/' + id + (key ? '/' + key : ''), class: tab === key ? 'here' : null, text: words });
         return h('div', { class: 'bar' },
-            h('div', { class: 'top' }, h('a', { href: '#/binders', text: '‹ Binders' }), h('h2', { text: name || '' })),
-            h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards'), link('docs', 'Docs')));
+            h('div', { class: 'top' }, h('a', { href: '#/binders', text: '‹ Binders' }), h('h2', { text: name || '' }),
+                writable === false ? null : picker(id, false, 'Add Files', 'quiet add-files')),
+            h('div', { class: 'tabs' }, link('', 'To-dos'), link('talk', 'Talk'), link('cards', cards > 0 ? 'Cards (' + cards + ')' : 'Cards'), link('docs', 'Docs')),
+            addingLine(id));
     }
+
+    // ---- Files for a binder ----
+    //
+    // A file dropped on a binder's page, picked with its button, or pasted goes to that binder's `intake/`, as one
+    // dropped on it in the app does. It is sent in parts, one file after another, and a part that got no answer is
+    // sent again: the Mac says how much it has.
+
+    class Stopped extends Error {}
+
+    function filesOf(id) {
+        if (!adding.has(id)) adding.set(id, { waiting: [], running: false, stop: false, line: '', report: '', problem: false, node: null });
+        return adding.get(id);
+    }
+
+    function addingLine(id) {
+        const node = h('div', { class: 'adding', role: 'status' });
+        filesOf(id).node = node;
+        drawAdding(id);
+        return node;
+    }
+
+    function drawAdding(id) {
+        const now = filesOf(id);
+        if (!now.node) return;
+        const line = (text, problem, button) => h('div', { class: 'flash' + (problem ? ' problem' : '') }, h('span', { class: 'lines', text }), button);
+        now.node.replaceChildren(...[
+            now.running ? line(now.line, false, h('button', { class: 'quiet', type: 'button', text: 'Stop', disabled: now.stop,
+                onclick: () => { now.stop = true; drawAdding(id); } })) : null,
+            now.report ? line(now.report, now.problem, h('button', { class: 'quiet', type: 'button', text: 'Dismiss',
+                onclick: () => { now.report = ''; drawAdding(id); } })) : null,
+        ].filter(Boolean));
+    }
+
+    function picker(id, mention, words, look) {
+        const input = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => {
+            addFiles(id, Array.from(input.files, (file) => ({ file, name: file.name })), [], mention);
+            input.value = '';
+        } });
+        return [input, h('button', { class: look, type: 'button', text: words, onclick: () => input.click() })];
+    }
+
+    // One drop, pick or paste: `files` are {file, name}, `held` what was already found not to be a file to take.
+    function addFiles(id, files, held, mention) {
+        const now = filesOf(id);
+        if (!files.length && !held.length) return;
+        const total = files.reduce((sum, one) => sum + one.file.size, 0);
+        if (files.length > mostFiles || total > mostBytes) {
+            now.report = 'Nothing was added: this drop has ' + files.length + ' files, ' + size(total) + '. One drop takes at most ' + mostFiles + ' files and 2 GB.';
+            now.problem = true;
+            drawAdding(id);
+            return;
+        }
+        now.waiting.push(...files.map((one) => Object.assign({ mention }, one)));
+        if (now.running) { now.held.push(...held); drawAdding(id); return; }
+        now.report = '';
+        now.held = held;
+        sendAll(id);
+    }
+
+    async function sendAll(id) {
+        const now = filesOf(id), added = [];
+        now.running = true;
+        now.stop = false;
+        let done = 0;
+        while (now.waiting.length) {
+            const one = now.waiting.shift();
+            done += 1;
+            const count = done + now.waiting.length;
+            const progress = (sent) => {
+                now.line = 'Adding ' + (count > 1 ? done + ' of ' + count + ': ' : '') + one.name
+                    + (one.file.size > 0 ? ' · ' + Math.floor(100 * sent / one.file.size) + '%' : '');
+                drawAdding(id);
+            };
+            progress(0);
+            try {
+                if (now.stop) throw new Stopped();
+                const path = await sendFile(id, one, now, progress);
+                added.push(path.split('/').pop());
+                if (one.mention) mention(id, [path]);
+            } catch (error) {
+                if (error instanceof Stopped) {
+                    now.held.push([one.name, 'you stopped it'], ...now.waiting.map((left) => [left.name, 'you stopped it']));
+                    now.waiting = [];
+                } else if (error instanceof SignedOut) {
+                    now.held.push([one.name, 'this device is no longer signed in'], ...now.waiting.map((left) => [left.name, 'this device is no longer signed in']));
+                    now.waiting = [];
+                } else {
+                    now.held.push([one.name, error.message || 'it could not be sent']);
+                }
+            }
+        }
+        now.running = false;
+        now.report = addedReport(added, now.held);
+        now.problem = now.held.length > 0;
+        drawAdding(id);
+    }
+
+    // Asks again when no answer came. Only for the steps of a file, each of which the Mac may be asked twice.
+    async function persist(now, step) {
+        for (let tries = 0; ; tries += 1) {
+            try { return await step(); } catch (error) {
+                if (!(error instanceof NoAnswer) || tries >= 5) throw error;
+                await new Promise((resolve) => setTimeout(resolve, 1000 * Math.min(2 ** tries, 15)));
+                if (now.stop) throw new Stopped();
+            }
+        }
+    }
+
+    // Sends one file whole, and answers where it is in the binder.
+    async function sendFile(id, one, now, progress) {
+        const started = await persist(now, () => ask('upload_start', { binder: id, name: one.name, size: one.file.size }));
+        const upload = started.upload;
+        let sent = 0, bytes = 512 * 1024;
+        try {
+            while (sent < one.file.size) {
+                if (now.stop) throw new Stopped();
+                const from = sent;
+                let data;
+                try { data = await one.file.slice(from, from + bytes).arrayBuffer(); } catch (error) { data = null; }
+                if (!data || !data.byteLength) throw new Error('it could not be read here');
+                const began = Date.now();
+                let answer;
+                try { answer = await sendPart(upload, from, data); } catch (error) {
+                    if (!(error instanceof NoAnswer)) throw error;
+                    // It may have been too much for the time there is: the next try is smaller.
+                    bytes = nextPart(bytes, Infinity);
+                    now.misses = (now.misses || 0) + 1;
+                    if (now.misses > 6) throw error;
+                    await new Promise((resolve) => setTimeout(resolve, 1000 * Math.min(2 ** now.misses, 15)));
+                    continue;
+                }
+                now.misses = 0;
+                sent = answer.received;
+                bytes = nextPart(bytes, Date.now() - began);
+                progress(sent);
+            }
+            const answer = await persist(now, () => ask('upload_finish', { upload }));
+            return answer.path;
+        } catch (error) {
+            now.misses = 0;
+            ask('upload_cancel', { upload }).catch(() => {});
+            throw error;
+        }
+    }
+
+    async function sendPart(upload, from, data) {
+        let response;
+        try {
+            response = await fetch('/api/part', {
+                method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Sprava-Upload': upload, 'X-Sprava-Offset': String(from) },
+                body: data, credentials: 'same-origin', cache: 'no-store',
+            });
+        } catch (error) { throw new NoAnswer(noAnswer); }
+        return answered(response);
+    }
+
+    function mention(id, paths) {
+        const text = withMentions(messages.get(id) || '', paths);
+        messages.set(id, text);
+        // A box that is shut holds a message on its way: what is added now shows once that went.
+        if (writing && writing.id === id && !writing.box.disabled) { writing.box.value = text; writing.box.scrollTop = writing.box.scrollHeight; }
+    }
+
+    // ---- Dropping and pasting ----
+
+    // The binder of the page shown, or null on a page that is about every binder.
+    function here() {
+        const match = /^#\/(b[1-9][0-9]{0,8})(?:\/|$)/.exec(location.hash);
+        return match && filesOf(match[1]).node && filesOf(match[1]).node.isConnected ? match[1] : null;
+    }
+    const isEditable = (node) => node instanceof Element && Boolean(node.closest('textarea, input, select'));
+    const overMessage = (node) => Boolean(writing && writing.box.isConnected && node instanceof Node && writing.box.closest('.composer').contains(node));
+    // A drag that began on this page is the page's own text or a link of it: nothing new for the binder.
+    let ownDrag = false;
+    const brings = (event, kind) => Array.from(event.dataTransfer ? event.dataTransfer.types : []).includes(kind);
+    const takes = (event) => !ownDrag && (brings(event, 'Files') || (!isEditable(event.target) && (brings(event, 'text/html') || brings(event, 'text/plain'))));
+
+    function marked(words) {
+        const old = document.querySelector('.dropping');
+        if (!words) { if (old) old.remove(); return; }
+        if (old) { old.firstChild.textContent = words; return; }
+        document.body.append(h('div', { class: 'dropping' }, h('span', { text: words })));
+    }
+
+    function stamp() {
+        const now = new Date(), two = (number) => String(number).padStart(2, '0');
+        return now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) + ' ' + two(now.getHours()) + '.' + two(now.getMinutes()) + '.' + two(now.getSeconds());
+    }
+    // Text kept as one file, as the app keeps it: with its formatting when there is some.
+    function textFile(verb, html, plain) {
+        const name = verb + ' text ' + stamp() + (html ? '.html' : '.txt');
+        return { name, file: new File([html ? '<!doctype html><meta charset="utf-8">\n' + html : plain], name) };
+    }
+
+    // The files of a drop; a folder gives its plain files, one level deep, as in the app. The entries are read from
+    // the drop at once: the browser empties it when the event is over.
+    async function dropped(transfer) {
+        const files = [], held = [];
+        const entries = Array.from(transfer.items || []).filter((item) => item.kind === 'file')
+            .map((item) => ({ entry: item.webkitGetAsEntry ? item.webkitGetAsEntry() : null, file: item.getAsFile() }));
+        for (const { entry, file } of entries) {
+            if (!entry || !entry.isDirectory) { if (file) files.push({ file, name: file.name }); continue; }
+            try {
+                const reader = entry.createReader(), inside = [];
+                // A folder is read some entries at a time, until none are left.
+                for (;;) {
+                    const some = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+                    if (!some.length) break;
+                    inside.push(...some);
+                    if (inside.length > 10000) break;
+                }
+                inside.sort((a, b) => (a.name < b.name ? -1 : 1));
+                for (const child of inside) {
+                    if (child.name.startsWith('.')) continue;
+                    if (!child.isFile) { held.push([entry.name + '/' + child.name, 'only plain files one level inside a folder are taken']); continue; }
+                    files.push({ name: child.name, file: await new Promise((resolve, reject) => child.file(resolve, reject)) });
+                }
+            } catch (error) { held.push([entry.name, 'the folder could not be read']); }
+        }
+        return { files, held };
+    }
+
+    window.addEventListener('dragstart', () => { ownDrag = true; });
+    window.addEventListener('dragend', () => { ownDrag = false; });
+    window.addEventListener('dragover', (event) => {
+        if (!takes(event)) return;
+        // Always taken from the browser, which would open the file in place of this page.
+        event.preventDefault();
+        const id = here();
+        event.dataTransfer.dropEffect = id ? 'copy' : 'none';
+        marked(!id ? '' : overMessage(event.target) && brings(event, 'Files') ? 'Release to add to intake and to your message' : 'Release to add to this binder’s intake');
+    });
+    window.addEventListener('dragleave', (event) => { if (!event.relatedTarget) marked(''); });
+    window.addEventListener('drop', async (event) => {
+        marked('');
+        if (!takes(event)) { ownDrag = false; return; }
+        event.preventDefault();
+        const id = here();
+        if (!id) return;
+        if (!brings(event, 'Files')) {
+            const html = event.dataTransfer.getData('text/html'), plain = event.dataTransfer.getData('text/plain');
+            if (html || plain) addFiles(id, [textFile('Dropped', html, plain)], [], false);
+            return;
+        }
+        const mentioned = overMessage(event.target);
+        const { files, held } = await dropped(event.dataTransfer);
+        addFiles(id, files, held, mentioned);
+    });
+    window.addEventListener('paste', (event) => {
+        const id = here();
+        if (!id || !event.clipboardData) return;
+        const files = Array.from(event.clipboardData.files), html = event.clipboardData.getData('text/html');
+        const words = Boolean(html && new DOMParser().parseFromString(html, 'text/html').body.textContent.trim());
+        const kind = pasteKind(files.length, files.every((file) => file.type.startsWith('image/')), words, isEditable(event.target));
+        if (kind === 'none') return;
+        event.preventDefault();
+        if (kind === 'text') { addFiles(id, [textFile('Pasted', html, '')], [], false); return; }
+        // A picture that was never a file has a name of the browser's: it gets one that says what it is and when it came.
+        const named = files.map((file) => ({ file, name: /^image\.[a-z]+$/i.test(file.name) ? 'Pasted image ' + stamp() + file.name.slice(5) : file.name }));
+        addFiles(id, named, [], overMessage(event.target));
+    });
+    window.addEventListener('beforeunload', (event) => {
+        if (Array.from(adding.values()).some((one) => one.running)) event.preventDefault();
+    });
 
     // ---- To-dos ----
 
@@ -464,7 +788,7 @@ function inline(text) {
         const reload = (line) => todos(id, mine, line);
         const change = changer(id, id, mine, reload);
 
-        const parts = [bar(id, state.name, '', state.cards)];
+        const parts = [bar(id, state.name, '', state.cards, state.writable)];
         if (!state.writable) parts.push(h('p', { class: 'note', text: 'This binder cannot be changed from here: ' + (state.state || 'it is read-only') + '.' }));
         if (flash) parts.push(flashLine(flash, mine, reload));
         if (state.writable) parts.push(addForm(id, [], (item, sent) => change('add_item', { item }, 'Added: ' + item.title + '.', sent)));
@@ -700,7 +1024,7 @@ function inline(text) {
         } catch (error) { if (mine === view) show(bar(id, '', 'talk', 0), failure(error)); return; }
         if (mine !== view) return;
         if (!connection.enabled) {
-            show(bar(id, state.name, 'talk', state.cards), h('p', { class: 'note', text: whyOff[connection.reason] || whyOff.unavailable }));
+            show(bar(id, state.name, 'talk', state.cards, state.writable), h('p', { class: 'note', text: whyOff[connection.reason] || whyOff.unavailable }));
             return;
         }
 
@@ -709,6 +1033,7 @@ function inline(text) {
         const box = h('textarea', { rows: '2', placeholder: 'Write to this binder’s Claude', 'aria-label': 'Message',
             oninput: () => messages.set(id, box.value) });
         box.value = messages.get(id) || '';
+        writing = { id, box };
         const send = h('button', { class: 'main', text: 'Send' });
         const stop = h('button', { text: 'Stop', hidden: true });
         let running = null;
@@ -813,7 +1138,7 @@ function inline(text) {
         }
 
         send.addEventListener('click', async () => {
-            const text = box.value.trim();
+            const typed = box.value, text = typed.trim();
             if (!text || running) return;
             say('');
             send.disabled = true;
@@ -824,12 +1149,14 @@ function inline(text) {
             try { turn = await ask('chat_send', { binder: id, request_id: request, text }); }
             catch (error) {
                 box.disabled = false;
+                box.value = messages.get(id) || typed;
                 if (mine === view) { say(error instanceof SignedOut ? 'This device is no longer signed in.' : error.message); send.disabled = false; }
                 return;
             }
-            if (messages.get(id) === box.value) messages.delete(id);
+            const left = afterSending(messages.get(id) || '', typed);
+            if (left) messages.set(id, left); else messages.delete(id);
             if (mine !== view) return;
-            box.value = '';
+            box.value = left;
             box.disabled = false;
             const node = add(turn);
             toBottom();
@@ -842,10 +1169,10 @@ function inline(text) {
             catch (error) { if (mine === view) { say(error.message); stop.disabled = false; } }
         });
 
-        show(bar(id, state.name, 'talk', state.cards),
+        show(bar(id, state.name, 'talk', state.cards, state.writable),
             history.more ? h('p', { class: 'note', text: 'Earlier turns are in Sprava on the Mac.' }) : null,
             (history.turns || []).length ? null : h('p', { class: 'note', text: 'Nothing was said here yet.' }),
-            turns, problem, h('div', { class: 'composer' }, box, stop, send));
+            turns, problem, h('div', { class: 'composer' }, state.writable === false ? null : picker(id, true, 'Attach', null), box, stop, send));
         let last = null, lastNode = null;
         for (const turn of history.turns || []) { last = turn; lastNode = add(turn, settled.includes(turn.phase)); }
         toBottom();
@@ -870,7 +1197,7 @@ function inline(text) {
                 if (mine === view) await cards(id, mine, { line: error instanceof SignedOut ? 'This device is no longer signed in.' : error.message, problem: true });
             }
         };
-        show(bar(id, state.name, 'cards', list.length),
+        show(bar(id, state.name, 'cards', list.length, state.writable),
             flash ? h('div', { class: 'flash' + (flash.problem ? ' problem' : '') }, h('span', { text: flash.line })) : null,
             list.length ? null : h('p', { class: 'note', text: 'No card is waiting in this binder.' }),
             list.map((card) => {
@@ -917,7 +1244,8 @@ function inline(text) {
         const days = Math.round((now - then) / 86400000);
         return days === 0 ? 'today' : days === 1 ? 'yesterday' : days === -1 ? 'tomorrow' : days > 1 ? days + ' days ago' : 'in ' + (-days) + ' days';
     }
-    function size(bytes) { return bytes < 1024 ? bytes + ' bytes' : Math.max(1, Math.round(bytes / 1024)) + ' KB'; }
+    function size(bytes) { return bytes < 1024 ? bytes + ' bytes' : bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + ' KB'
+        : bytes < 1073741824 ? Math.round(bytes / 1048576) + ' MB' : (bytes / 1073741824).toFixed(1) + ' GB'; }
     const hue = (id) => Number(String(id).slice(1)) % 6 || 0;
 
     async function briefs(mine) {
@@ -978,7 +1306,7 @@ function inline(text) {
         };
         const search = h('input', { type: 'text', placeholder: 'Find a document', 'aria-label': 'Find a document', autocomplete: 'off', oninput: (event) => draw(event.target.value) });
         draw('');
-        show(bar(id, state.name, 'docs', state.cards),
+        show(bar(id, state.name, 'docs', state.cards, state.writable),
             all.length ? h('div', { class: 'filters' }, search) : null,
             all.some((one) => !one.text) ? h('p', { class: 'note', text: 'Documents that are text open here. The others are read on the Mac.' }) : null,
             list,
@@ -986,7 +1314,7 @@ function inline(text) {
     }
 
     async function reader(id, ref, mine) {
-        const top = (name) => h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/' + id + '/docs', text: '‹ Docs' }), h('h2', { text: name || '' })));
+        const top = (name) => h('div', { class: 'bar' }, h('div', { class: 'top' }, h('a', { href: '#/' + id + '/docs', text: '‹ Docs' }), h('h2', { text: name || '' })), addingLine(id));
         show(top(''), h('p', { class: 'note', text: 'Loading…' }));
         let one;
         try { one = await ask('document', { binder: id, document: ref }); } catch (error) { if (mine === view) show(top(''), failure(error)); return; }

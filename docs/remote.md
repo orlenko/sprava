@@ -47,7 +47,7 @@ phone or laptop ── the private network (Tailscale) ──> `tailscale serve`
 ## 3. Who is let in
 
 `GET` serves the static pages and nothing else. Everything that reads or changes a binder is a `POST` with a JSON
-body, and must pass all of these; a request that fails one gets a bare refusal that says nothing more.
+body (a part of a file, section 4, is a `POST` of its bytes), and must pass all of these; a request that fails one gets a bare refusal that says nothing more.
 
 1. **The name.** `Host` is the tailnet name the person entered in Settings. This stops a web page elsewhere from
    reaching the port through a name of its own (DNS rebinding).
@@ -103,6 +103,8 @@ A page that works at phone width, with:
 - the cards that wait: read, approve, reject;
 - a binder's documents: the list of its records, and the text of one that is Markdown or plain text, shown as
   text. Any other document (a PDF, a scan, a photo) is listed and read at the Mac;
+- files for a binder (built 2026-12-28): dropped anywhere on its pages, picked with **Add Files**, or pasted, they
+  go to its `intake/` as a drop on the app does (below);
 - a code that signs in one more device of the person's.
 
 The conversation and the cards use the commands the app already sends: `chat_history`, `chat_send`, `chat_poll`,
@@ -120,6 +122,22 @@ answered by the door itself.
   only when its name ends as Markdown or plain text does, and only up to 1 MiB. Anything else is refused with one
   fixed line.
 
+- **A file is sent in parts.** A file may be 512 MB and a request at most 5 MiB, and a phone's connection drops, so
+  a page asks `upload_start` (the binder, the name, the size), sends the bytes in parts of 64 KiB to 4 MiB to
+  `/api/part`, and asks `upload_finish`. Every step may be sent again when its answer was lost: a part already here is
+  not added twice, and the last step is done once. A name that is a key file's, a size over the limit and a full disk
+  are refused before any of it is sent. The parts are kept in `remote/uploads/` in the support folder until the file
+  is whole; then the runtime copies it into `intake/` with the command the app's drop uses (conversation.md 5.1), so
+  what is refused, how a taken name is numbered, and the card that follows are the same. What was kept is removed
+  then, when the person stops it, after an hour with nothing sent once another file is started, and at the
+  runtime's start. At most 16 files are on their way at once.
+- **What a page takes, as the app does:** up to 200 files and 2 GB in one drop; a folder's plain files, one level
+  deep; text dragged from another window, as one `.html` or `.txt` file; a pasted file or picture. A file dropped or
+  pasted on the message box, or picked with **Attach** beside it, is also named in the message, by its path in the
+  binder. Pasted text with formatting is kept as a file when the person is not writing; plain text is not, since a
+  browser does not say when a password manager put it there. Sending goes on while the person looks at another page
+  of the door, and stops when the browser closes the tab.
+
 - **A binder is named by an id, never by a path.** The app's requests name a binder by its folder's absolute path,
   and most commands take any path. The list of binders gives each one the id Sprava already keeps for it; a
   remote request carries that id, and the runtime resolves it against the binders on the shelf at that moment.
@@ -134,9 +152,9 @@ answered by the door itself.
 - A command's own error text is passed on as the app shows it; a refusal by the server itself is a fixed line.
 
 Left out of the first step, and done at the Mac or through macOS Screen Sharing meanwhile: reading a document
-that is not text (the app has no viewer of its own either), dropping a file into a binder, Health, settings,
-backup, the phone list's settings, sign-ins. One known gap: a turn in which Claude uses the binder's built-in browser needs the
-app's window; with no window open that tool call is told so after 20 seconds and the turn goes on without it.
+that is not text (the app has no viewer of its own either), Health, settings, backup, the phone list's settings,
+sign-ins. One known gap: a turn in which Claude uses the binder's built-in browser needs the app's window; with no
+window open that tool call is told so after 20 seconds and the turn goes on without it.
 
 ## 5. What leaves the Mac, and what does not
 
@@ -145,7 +163,7 @@ inside their tailnet, over the HTTPS that Tailscale provides. The author decided
 the hub, the companion relay, offsite storage and outside MCP clients get what they got before.
 
 - The log line for a remote request is the command's name, whether it succeeded and how long it took, as for the
-  app's requests. The name is one from the list of section 4 or the word `other`, never text taken from the
+  app's requests. A part of a file has a line only when it was not taken. The name is one from the list of section 4 or the word `other`, never text taken from the
   request. Never a path, a query, a body or an address.
 - A refused request is logged as a reason code only (`host`, `login`, `device`, `origin`, `limit`), never with the
   name or the login it offered, and at most a few lines a minute.
@@ -160,7 +178,7 @@ the hub, the companion relay, offsite storage and outside MCP clients get what t
 3. The listed commands through the app's routing in the runtime.
 4. Settings › Remote in the app: on and off, the name and login, the command for `tailscale serve`, devices.
 5. The pages: binders, to-dos, conversation, cards.
-6. Later, each when daily use asks for it: documents that are not text, dropping a file, Health.
+6. Later, each when daily use asks for it: documents that are not text, Health. Dropping a file is built (section 4).
 
 ## 7. Open
 
